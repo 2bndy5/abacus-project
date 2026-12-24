@@ -83,7 +83,7 @@ proptest! {
     fn the_fast_path_agrees_with_the_precise_one(text in expression()) {
         let typed = parse(&text, &L).unwrap();
         let Ok(expr) = tidy(&text) else { return Ok(()) };
-        let fast = expr.compile("x").unwrap();
+        let fast = expr.compile("x", &L).unwrap();
         for (x, x_text) in POINTS {
             // Only where rounding on the way is harmless.
             if value_of(&typed, x).is_none() { continue }
@@ -167,7 +167,7 @@ proptest! {
         let typed = parse(&text, &L).unwrap();
         let Ok(expr) = tidy(&text) else { return Ok(()) };
         let Ok(derivative) = expr.diff("x", &L) else { return Ok(()) };
-        let derivative = derivative.compile("x").unwrap();
+        let derivative = derivative.compile("x", &L).unwrap();
         for (x, _) in POINTS {
             let slope = |step: f64| {
                 let above = value_of(&typed, x + step)?;
@@ -204,7 +204,7 @@ proptest! {
             let one = Expr::integer(1);
             let values = [("x", &one), ("y", &one)];
             let _ = expr.approx(20, &values, &L);
-            if let Ok(fast) = expr.compile("x") {
+            if let Ok(fast) = expr.compile("x", &L) {
                 fast.at(1.0);
             }
         }

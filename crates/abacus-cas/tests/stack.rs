@@ -26,7 +26,9 @@ fn input_nested_to_the_limit_fits_in_a_small_stack() {
                 let _ = expr.expand(&Limits::DEFAULT);
                 let _ = expr.diff("x", &Limits::DEFAULT);
                 expr.simplify(&Limits::DEFAULT);
-                expr.compile("x").map(|fast| fast.at(1.0)).ok();
+                expr.compile("x", &Limits::DEFAULT)
+                    .map(|fast| fast.at(1.0))
+                    .ok();
                 let _ = expr.approx(
                     10,
                     &[("x", &Expr::integer(2)), ("y", &Expr::integer(3))],

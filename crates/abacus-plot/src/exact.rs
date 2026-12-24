@@ -28,7 +28,7 @@ pub(crate) struct Place {
 
 impl Probe {
     pub fn new(expr: Expr, variable: &'static str) -> Option<Self> {
-        let fast = expr.compile(variable).ok()?;
+        let fast = expr.compile(variable, LIMITS).ok()?;
         Some(Self {
             expr,
             variable,

@@ -3,12 +3,12 @@
 
 mod common;
 
-use abacus_cas::ErrorKind;
+use abacus_cas::{ErrorKind, Limits};
 use common::expr;
 
 #[track_caller]
 fn at(text: &str, x: f64) -> f64 {
-    expr(text).compile("x").unwrap().at(x)
+    expr(text).compile("x", &Limits::DEFAULT).unwrap().at(x)
 }
 
 #[test]
@@ -79,6 +79,26 @@ fn undefined_points_are_not_numbers() {
 
 #[test]
 fn other_variables_have_no_value() {
-    let error = expr("x+y").compile("x").err().unwrap();
+    let error = expr("x+y").compile("x", &Limits::DEFAULT).err().unwrap();
     assert_eq!(error.kind(), &ErrorKind::MissingValue("y".into()));
+}
+
+#[test]
+fn constants_keep_to_the_given_limits() {
+    // e^5000 has 2172 digits.
+    let sum = expr("x+exp(5000)");
+    let large = sum.compile("x", &Limits::DEFAULT).unwrap();
+    assert_eq!(large.at(0.0), f64::INFINITY);
+    let small = sum.compile("x", &Limits::SMALL).unwrap();
+    assert!(small.at(0.0).is_nan());
+}
+
+#[test]
+fn few_allowed_digits_still_give_a_constant() {
+    let few = Limits {
+        decimal_digits: 5,
+        ..Limits::DEFAULT
+    };
+    let value = expr("x+sqrt(2)").compile("x", &few).unwrap().at(0.0);
+    assert!((value - 2_f64.sqrt()).abs() < 1e-4, "{value}");
 }
