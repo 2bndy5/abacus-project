@@ -6,6 +6,7 @@ mod common;
 
 use abacus_cas::{Error, ErrorKind, Expr, Limits, Settings, parse};
 use common::expr;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 const L: Limits = Limits::DEFAULT;
@@ -116,6 +117,39 @@ fn slow_cases_stay_bounded() {
         "sqrt(10^400+7)*sqrt(10^400+9)",
     ] {
         let _ = within(millis(1_000), text, || tidy(text));
+    }
+}
+
+thread_local! {
+    static END: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+#[test]
+#[ignore = "needs a release build"]
+fn a_calculation_stops_soon_after_it_is_asked_to() {
+    let limits = Limits {
+        should_stop: || END.get().is_some_and(|end| Instant::now() > end),
+        ..L
+    };
+    let settings = Settings {
+        limits: limits.clone(),
+        ..Settings::default()
+    };
+    let roots: Vec<String> = (1..40).map(|n| format!("sqrt(10^9000+{n})")).collect();
+    let roots = roots.join("+");
+    let dense = expr("(x^50+3x^7+1)/(7x^49+5x^3+2)");
+    let sine = expr("tan(ln(2)^20)+sin(sqrt(2))");
+    let tidy = || drop(parse(&roots, &L).unwrap().tidy(&settings));
+    let works: [(&str, &dyn Fn()); 3] = [
+        ("39 long roots", &tidy),
+        ("cancel high degrees", &|| drop(dense.simplify(&limits))),
+        ("1,000 digits", &|| drop(sine.approx(1_000, &[], &limits))),
+    ];
+    for (name, work) in works {
+        within(millis(100), name, || {
+            END.set(Some(Instant::now() + millis(5)));
+            work();
+        });
     }
 }
 

@@ -3,11 +3,13 @@
 
 use abacus::session::Edit::{self, *};
 use abacus::session::{
-    Action, DecimalText, Line, MemoryKey, Mode, Session, Settings, Shown, Theme, Work, Worker,
-    calculate,
+    Action, DecimalText, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown, Theme,
+    Work, Worker, calculate,
 };
 use abacus_cas::AngleUnit;
 use std::ops::Range;
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 
 /// Reads a line where `|` is the cursor, or `[` and `]` surround a selection.
 fn line(marked: &str) -> Line {
@@ -438,7 +440,7 @@ fn copying_gives_text_that_can_be_pasted() {
 
 #[test]
 fn the_worker_answers_and_skips_old_jobs() {
-    let (wake, woken) = std::sync::mpsc::channel();
+    let (wake, woken) = channel();
     let worker = Worker::new(move || {
         let _ = wake.send(());
     });
@@ -727,6 +729,62 @@ fn a_slow_calculation_does_not_hold_up_the_next() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(session.copy().as_deref(), Some("4"));
+}
+
+/// A calculation that tells when it is over.
+struct Told {
+    job: Job,
+    is_over: Sender<()>,
+}
+
+impl Work for Told {
+    type Outcome = Outcome;
+
+    fn work(&mut self) -> Option<Outcome> {
+        let outcome = calculate(&self.job);
+        let _ = self.is_over.send(());
+        Some(outcome)
+    }
+
+    fn is_optional(&self) -> bool {
+        self.job.is_optional()
+    }
+
+    fn failed(&mut self) -> Option<Outcome> {
+        self.job.failed()
+    }
+}
+
+#[test]
+fn a_calculation_ends_once_nobody_waits_for_it() {
+    let roots: Vec<_> = (0..1000)
+        .map(|i| format!("√(10^200+{})", 2 * i + 1))
+        .collect();
+    let job = |line: &str| {
+        let mut session = Session::default();
+        let _ = session.act(Action::Edit(insert(line)));
+        session.act(Action::Equals).unwrap()
+    };
+    for is_replaced in [true, false] {
+        let worker = Worker::new(|| ());
+        let (is_over, over) = channel();
+        let told = |line: &str| Told {
+            job: job(line),
+            is_over: is_over.clone(),
+        };
+        worker.send(told(&roots.join("+")));
+        assert!(over.recv_timeout(Duration::from_millis(100)).is_err());
+        if is_replaced {
+            worker.send(told("2+2"));
+            over.recv_timeout(Duration::from_millis(500)).unwrap();
+        } else {
+            worker.stop();
+        }
+        over.recv_timeout(Duration::from_millis(500)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let outcomes: Vec<_> = std::iter::from_fn(|| worker.receive()).collect();
+        assert_eq!(outcomes.len(), usize::from(is_replaced));
+    }
 }
 
 #[test]

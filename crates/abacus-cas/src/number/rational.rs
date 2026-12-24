@@ -134,7 +134,7 @@ impl Rational {
 
     /// Splits a positive whole number into factors with their multiplicities, smallest first.
     /// Factors above `limits.root_factor`, or less for long numbers, may be left multiplied
-    /// together.
+    /// together. So may all that are left when the calculation should stop.
     pub(crate) fn factor(&self, limits: &Limits) -> Vec<(Self, u32)> {
         let mut rest = self.0.numerator().unsigned_abs();
         let mut found = Vec::new();
@@ -162,7 +162,13 @@ impl Rational {
         try_factor(&mut rest, 3);
         let mut p = 5u32;
         let mut finished = false;
+        // Not each time, since a division of a short number is quick.
+        let mut tries = 0_u32;
         while p <= most {
+            tries += 1;
+            if tries.is_multiple_of(256) && (limits.should_stop)() {
+                break;
+            }
             if let Ok(small) = u64::try_from(&rest)
                 && u64::from(p) * u64::from(p) > small
             {
@@ -209,6 +215,9 @@ impl Rational {
         let longest = bits_for(limits.integer_digits).saturating_add(64);
         let mut product = UBig::ONE;
         for factor in 2..=n {
+            if factor.is_multiple_of(256) {
+                limits.go_on()?;
+            }
             product *= factor;
             if product.bit_len() > longest {
                 return Err(ErrorKind::TooLarge.into());

@@ -260,6 +260,9 @@ impl App {
     pub fn act(&mut self, ctx: &Context, action: Action) {
         if let Some(job) = self.session.act(action) {
             self.worker.send(job);
+        } else if !self.session.is_calculating() {
+            // The line was cleared, for example.
+            self.worker.stop();
         }
         self.receive(ctx);
         ctx.request_repaint();

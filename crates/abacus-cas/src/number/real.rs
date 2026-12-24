@@ -199,6 +199,7 @@ impl<'a> Work<'a> {
         inherited: Option<i64>,
         scale: Option<i64>,
     ) -> Outcome {
+        self.limits.go_on()?;
         let exact = matches!(result, Rounded::Exact(_));
         let value = result.value().into_repr();
         if no_value(&value) && inherited.is_none() {
