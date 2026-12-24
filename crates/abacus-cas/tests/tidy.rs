@@ -170,6 +170,10 @@ fn numeric_roots_are_exact_and_unique() {
         ("2^(3/2)", "2sqrt(2)"),
         ("sqrt(2)*cbrt(2)", "2^(5/6)"),
         ("root(32,5)", "2"),
+        ("root(8,1/2)", "64"),
+        ("root(-8,1/2)", "64"),
+        ("root(8,3/2)", "4"),
+        ("root(8,-3)", "1/2"),
         ("sqrt(0)", "0"),
         ("sqrt(2)^2", "2"),
         ("sqrt(2)+sqrt(8)", "3sqrt(2)"),
@@ -295,13 +299,22 @@ fn integer_functions() {
 }
 
 #[test]
+fn a_degree_gives_the_same_root_as_a_number_and_as_a_variable() {
+    for degree in ["2", "3", "-3", "1/2", "3/2"] {
+        let number = expr(degree);
+        let later = expr("root(64,n)").substitute(&[("n", &number)], &Limits::DEFAULT);
+        assert_eq!(expr(&format!("root(64,{degree})")), later.unwrap(), "{degree}");
+    }
+}
+
+#[test]
 fn values_outside_a_domain_are_errors() {
     for (text, reason) in [
         ("sqrt(-1)", Undefined::EvenRootOfNegative),
         ("(-1)^(1/4)", Undefined::EvenRootOfNegative),
         ("0^(-1/2)", Undefined::DivisionByZero),
         ("root(8,0)", Undefined::DivisionByZero),
-        ("root(8,1/2)", Undefined::NeedsInteger("root")),
+        ("root(-8,2/3)", Undefined::EvenRootOfNegative),
         ("ln(0)", Undefined::LogOfNonPositive),
         ("log(-1)", Undefined::LogOfNonPositive),
         ("asin(2)", Undefined::OutOfDomain("asin")),

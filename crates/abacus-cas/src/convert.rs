@@ -170,9 +170,6 @@ fn call(function: Builtin, args: &[Typed], context: &Context<'_>) -> Result<Expr
         Builtin::Cbrt => return root(&tidy, &Expr::integer(3)),
         Builtin::Root => {
             let degree = tidy.pop().unwrap_or_else(|| Expr::integer(0));
-            if degree.as_number().is_some_and(|n| !n.is_integer()) {
-                return Err(Undefined::NeedsInteger(function.name()).into());
-            }
             return root(&tidy, &degree);
         }
         Builtin::Exp => {
