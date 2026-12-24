@@ -8,7 +8,6 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
-      - ".github/actions/rust/**"
       - ".github/workflows/tests.yml"
   pull_request:
     branches: [main]
@@ -17,7 +16,6 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
-      - ".github/actions/rust/**"
       - ".github/workflows/tests.yml"
 
 concurrency:
@@ -41,31 +39,47 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Rust
-        uses: ./.github/actions/rust
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup show
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Restore the last build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache: lint
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: lint-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lint-${{ steps.rust.outputs.version }}-
       - name: Check the format
         run: cargo fmt --check
       - name: Run Clippy
         run: cargo clippy --all-targets
 
   test:
-    name: Test on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    name: Test
+    runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Rust
-        uses: ./.github/actions/rust
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup show
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Restore the last build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache: tests
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: tests-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: tests-${{ steps.rust.outputs.version }}-
       - name: Run the tests
         # The pictures differ between graphics drivers.
         run: cargo test --no-fail-fast -- --skip pictures

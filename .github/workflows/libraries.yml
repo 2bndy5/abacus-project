@@ -4,28 +4,18 @@ on:
   push:
     branches: [main]
     paths:
-      - "crates/abacus-cas/**"
-      - "crates/abacus-icons/**"
-      - "crates/abacus-plot/**"
-      - "crates/abacus-units/**"
-      - "crates/abacus-words/**"
+      - "crates/abacus-*/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
-      - ".github/actions/rust/**"
       - ".github/workflows/libraries.yml"
   pull_request:
     branches: [main]
     paths:
-      - "crates/abacus-cas/**"
-      - "crates/abacus-icons/**"
-      - "crates/abacus-plot/**"
-      - "crates/abacus-units/**"
-      - "crates/abacus-words/**"
+      - "crates/abacus-*/**"
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
-      - ".github/actions/rust/**"
       - ".github/workflows/libraries.yml"
 
 concurrency:
@@ -44,21 +34,29 @@ jobs:
   embedded:
     name: Build for the Raspberry Pi Pico
     runs-on: ubuntu-latest
-    env:
-      LIBRARIES: -p abacus-cas -p abacus-icons -p abacus-plot -p abacus-units -p abacus-words
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Rust
-        uses: ./.github/actions/rust
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup show
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Restore the last build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache: embedded
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: embedded-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: embedded-${{ steps.rust.outputs.version }}-
       - name: Build for the Pico
-        run: cargo build $LIBRARIES --no-default-features --target thumbv6m-none-eabi
+        run: cargo build -p 'abacus-*' --no-default-features --target thumbv6m-none-eabi
       - name: Build for the Pico 2
-        run: cargo build $LIBRARIES --target thumbv8m.main-none-eabihf
+        run: cargo build -p 'abacus-*' --target thumbv8m.main-none-eabihf
       - name: Test without the sync feature
         run: cargo test -p abacus-cas --no-default-features
 
@@ -70,10 +68,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Rust
-        uses: ./.github/actions/rust
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup show
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Restore the last build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache: speed
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: speed-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: speed-${{ steps.rust.outputs.version }}-
       - name: Check the math library
         run: cargo test --release -p abacus-cas --test budget -- --ignored
       - name: Check the curves

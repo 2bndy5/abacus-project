@@ -2920,8 +2920,7 @@ fn a_waiting_sum_asks_for_its_frame() {
     assert!(window.state().session().is_working(), "it was not slow");
     let start = Instant::now();
     while window.state().session().memory().is_empty() {
-        // Machines in the CI take several times as long as a desktop.
-        assert!(start.elapsed() < Duration::from_secs(60), "it stopped");
+        assert!(start.elapsed() < Duration::from_secs(10), "it stopped");
         let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
         if window.ctx.has_requested_repaint() || delay < Duration::from_secs(1) {
             window.step();
