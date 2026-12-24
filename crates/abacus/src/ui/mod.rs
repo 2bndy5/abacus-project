@@ -546,18 +546,22 @@ impl App {
     /// The line always has the focus, for which a phone would always show its keyboard, over our
     /// keys. With fingers, only touching the line shows it, and touching anything else hides it.
     fn hide_keyboard(&mut self, ctx: &Context) {
-        let (is_pressed, is_touch) = ctx.input(|input| {
-            let is_touch = |event: &Event| matches!(event, Event::Touch { .. });
+        let (is_pressed, is_finger, is_moved) = ctx.input(|input| {
+            let has = |is: fn(&Event) -> bool| input.events.iter().any(is);
             (
                 input.pointer.any_pressed(),
-                input.any_touches() || input.events.iter().any(is_touch),
+                input.any_touches() || has(|event| matches!(event, Event::Touch { .. })),
+                has(|event| matches!(event, Event::PointerMoved(_))),
             )
         });
         let view = &mut self.view;
+        // Browsers press the pointer before they tell of a finger. Only a mouse moves without one.
+        if is_finger || is_moved {
+            view.is_touch = is_finger;
+        }
         if is_pressed {
             let line = ctx.read_response(display::line_id());
             let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
-            view.is_touch = is_touch;
             view.is_typing = line.is_some_and(is_on_line);
         }
         if view.is_touch && !view.is_typing {

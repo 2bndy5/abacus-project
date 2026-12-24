@@ -2987,8 +2987,8 @@ fn wants_keyboard(window: &Window) -> bool {
     window.output().platform_output.ime.is_some()
 }
 
-/// A finger on the screen also moves the pointer.
-fn tap(window: &mut Window, name: &str) {
+/// Touches a widget. Returns whether the system was asked for its keyboard at any time.
+fn tap(window: &mut Window, name: &str) -> bool {
     let pos = window.get_by_label(name).rect().center();
     let touch = |phase| Event::Touch {
         device_id: TouchDeviceId(0),
@@ -3003,29 +3003,38 @@ fn tap(window: &mut Window, name: &str) {
         pressed,
         modifiers: Modifiers::NONE,
     };
-    window.event(touch(TouchPhase::Start));
-    window.event(Event::PointerMoved(pos));
-    window.event(button(true));
-    window.event(button(false));
-    window.event(Event::PointerGone);
-    window.event(touch(TouchPhase::End));
+    let mut is_wanted = false;
+    // In a browser, the pointer is pressed before anything tells that it is a finger.
+    for event in [
+        button(true),
+        touch(TouchPhase::Start),
+        button(false),
+        Event::PointerGone,
+        touch(TouchPhase::End),
+    ] {
+        window.event(event);
+        window.step();
+        is_wanted |= wants_keyboard(window);
+    }
     settle(window);
+    is_wanted
 }
 
 #[test]
 fn a_finger_on_a_key_does_not_open_the_keyboard() {
-    let mut window = window();
-    tap(&mut window, "7");
+    let mut window = phone();
     assert!(!wants_keyboard(&window));
+    assert!(!tap(&mut window, "7"));
+    assert!(!tap(&mut window, "8"));
     // Keys of a real keyboard still work.
     type_in(&mut window, "+1");
-    assert_eq!(answer(&window), "8");
+    assert_eq!(answer(&window), "79");
     assert!(!wants_keyboard(&window));
 }
 
 #[test]
 fn a_finger_on_the_line_opens_the_keyboard() {
-    let mut window = window();
+    let mut window = phone();
     tap(&mut window, "7");
     tap(&mut window, "Calculation");
     assert!(wants_keyboard(&window));
@@ -3035,6 +3044,7 @@ fn a_finger_on_the_line_opens_the_keyboard() {
     assert!(!wants_keyboard(&window));
     // It was touched left of the 7.
     assert_eq!(line(&window), "+127");
+    assert!(!tap(&mut window, "3"));
 }
 
 #[test]
@@ -3048,12 +3058,17 @@ fn a_mouse_keeps_text_input_on() {
 }
 
 #[test]
-fn a_phone_starts_without_the_keyboard() {
+fn a_finger_hides_the_keyboard_on_a_computer_too() {
+    let mut window = window();
+    tap(&mut window, "7");
+    assert!(!wants_keyboard(&window));
+    assert!(!tap(&mut window, "8"));
+}
+
+fn phone() -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(360.0, 640.0))
         .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
     settle(&mut window);
-    assert!(!wants_keyboard(&window));
-    tap(&mut window, "Calculation");
-    assert!(wants_keyboard(&window));
+    window
 }
