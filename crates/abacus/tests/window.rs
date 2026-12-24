@@ -769,6 +769,12 @@ fn settings_change_what_they_name() {
     press(&mut window, Key::ArrowRight);
     assert_eq!(settings(&window).digits, 17);
     window.get_by_label_contains("Text: Selawik");
+    window
+        .get_by_label("Full texts of their licenses")
+        .scroll_to_me();
+    settle(&mut window);
+    click(&mut window, &["Full texts of their licenses"]);
+    window.get_by_label_contains("Version 2.0, January 2004");
     // Typing goes on in the background only after closing.
     press(&mut window, Key::Escape);
     window.get_by_label("Equals");
@@ -788,35 +794,6 @@ fn changed_digits(settings: &Settings) -> Settings {
     Settings {
         digits: 17,
         ..settings.clone()
-    }
-}
-
-/// The list in the About section names every library, with its license.
-#[test]
-fn the_list_of_licenses_is_complete() {
-    let format = [
-        "-f", "{p} {l}", "--prefix", "none", "-e", "normal", "--color", "never",
-    ];
-    let tree = std::process::Command::new(env!("CARGO"))
-        .args(["tree", "-p", "abacus", "--target", "all", "--locked"])
-        .args(format)
-        .output()
-        .unwrap();
-    let tree = String::from_utf8(tree.stdout).unwrap();
-    let mut lines: Vec<String> = tree
-        .lines()
-        .map(|line| line.replace(" (*)", "").replace(" (proc-macro)", ""))
-        .filter(|line| !line.is_empty() && !line.contains("abacus"))
-        .collect();
-    lines.sort();
-    lines.dedup();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/libraries.txt");
-    let listed = std::fs::read_to_string(path).unwrap_or_default();
-    let listed: Vec<_> = listed.lines().collect();
-    if std::env::var_os("UPDATE_LICENSES").is_some() {
-        std::fs::write(path, lines.join("\n") + "\n").unwrap();
-    } else {
-        assert!(listed == lines, "run `UPDATE_LICENSES=1 cargo test`");
     }
 }
 

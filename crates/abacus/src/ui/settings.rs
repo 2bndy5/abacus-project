@@ -20,6 +20,7 @@ const ACCENTS: [(&str, [u8; 3]); 8] = [
 ];
 
 const LIBRARIES: &str = include_str!("../../assets/libraries.txt");
+const TEXTS: &str = include_str!("../../assets/library-licenses.txt");
 const SELAWIK: &str = include_str!("../../assets/selawik-license.txt");
 
 /// Draws the settings. Returns what was changed.
@@ -122,6 +123,7 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
     for (name, content) in [
         ("License of Selawik", SELAWIK),
         ("Libraries and their licenses", LIBRARIES),
+        ("Full texts of their licenses", TEXTS),
     ] {
         let header = RichText::new(name).font(fonts::text(13.0));
         CollapsingHeader::new(header).show(ui, |ui| ui.label(text(content)));
