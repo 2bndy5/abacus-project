@@ -161,6 +161,10 @@ struct View {
     full_size: Option<Vec2>,
     /// The mode to go back to then, if the small window has another one.
     full_mode: Option<Mode>,
+    /// Whether fingers were used last, not a mouse.
+    is_touch: bool,
+    /// Whether a finger asked for the on-screen keyboard.
+    is_typing: bool,
 }
 
 /// The calculator's window.
@@ -233,6 +237,13 @@ impl App {
             field: None,
             held: VecDeque::new(),
         }
+    }
+
+    /// Prepares for a device that is used with fingers, before the first touch tells.
+    #[must_use]
+    pub fn for_touch(mut self) -> Self {
+        self.view.is_touch = true;
+        self
     }
 
     /// The state of the calculator.
@@ -532,6 +543,28 @@ impl App {
         self.catch_up(ctx, commands);
     }
 
+    /// The line always has the focus, for which a phone would always show its keyboard, over our
+    /// keys. With fingers, only touching the line shows it, and touching anything else hides it.
+    fn hide_keyboard(&mut self, ctx: &Context) {
+        let (is_pressed, is_touch) = ctx.input(|input| {
+            let is_touch = |event: &Event| matches!(event, Event::Touch { .. });
+            (
+                input.pointer.any_pressed(),
+                input.any_touches() || input.events.iter().any(is_touch),
+            )
+        });
+        let view = &mut self.view;
+        if is_pressed {
+            let line = ctx.read_response(display::line_id());
+            let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
+            view.is_touch = is_touch;
+            view.is_typing = line.is_some_and(is_on_line);
+        }
+        if view.is_touch && !view.is_typing {
+            ctx.output_mut(|output| output.ime = None);
+        }
+    }
+
     fn copy(&self, ctx: &Context) {
         let line = match &self.field {
             Some((_, line)) => line,
@@ -643,6 +676,7 @@ impl eframe::App for App {
         ui.painter().rect_filled(window, 0.0, colors.background);
         let commands = self.draw(ui, window.shrink(MARGIN), &colors);
         self.catch_up(&ctx, commands);
+        self.hide_keyboard(&ctx);
         if let Some(job) = self.session.memory_job() {
             self.memory_worker.send(job);
         }

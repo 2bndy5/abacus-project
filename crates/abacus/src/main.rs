@@ -54,14 +54,21 @@ fn icon() -> eframe::egui::IconData {
 fn main() {
     use wasm_bindgen::JsCast;
 
-    let page = web_sys::window().and_then(|window| window.document());
+    let window = web_sys::window();
+    // Fingers are not as fine as a mouse.
+    let fingers = window
+        .as_ref()
+        .and_then(|window| window.match_media("(pointer: coarse)").ok()?);
+    let is_touch = fingers.is_some_and(|query| query.matches());
+    let page = window.and_then(|window| window.document());
     let canvas = page.and_then(|page| page.get_element_by_id("abacus"));
     let Some(canvas) = canvas.and_then(|canvas| canvas.dyn_into().ok()) else {
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
-        let start = |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
-            Ok(Box::new(abacus::ui::App::new(cc)))
+        let start = move |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
+            let app = abacus::ui::App::new(cc);
+            Ok(Box::new(if is_touch { app.for_touch() } else { app }))
         };
         let runner = eframe::WebRunner::new();
         // The browser's console shows what went wrong.
