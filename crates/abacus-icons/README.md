@@ -18,7 +18,8 @@ An icon fills a square as wide and as high as the text size.
    character of an existing icon, since apps may have stored it.
 3. Run `cargo run -p icon-builder`.
 4. Run `cargo run -p icon-builder -- preview target/icons.png` to see every icon at real sizes, then
-   commit the changed files with your drawing.
+   commit the changed files with your drawing. Run it from the top folder of the repository, since the
+   picture's path starts there.
 
 ## Style
 
@@ -26,6 +27,17 @@ An icon fills a square as wide and as high as the text size.
 - Lines are 1.25 units thick with rounded ends and corners. Small raised or lowered characters use
   lines of 1 unit.
 - One color, without transparency, gradients or text. Draw letters as lines.
+
+The builder refuses what it cannot turn into a font, and says why:
+
+| Not possible | What to do instead |
+|---|---|
+| Even-odd fill rule | Use the nonzero rule, and draw holes in the opposite direction |
+| Parts of one filled shape that overlap and cancel out | Draw the parts as separate shapes |
+| Dashed lines | Draw each dash as a line |
+| Clips, masks and filters | Draw only what is to be seen |
+| Symbols (`<symbol>`) | Use the shapes themselves. Copies of a shape (`<use>`) are fine |
+| Style sheets (`<style>`) | Set the style on each shape |
 
 ## Signs
 
