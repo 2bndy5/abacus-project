@@ -1,6 +1,6 @@
 //! Calculating a line.
 
-use super::{Answer, Converted, DecimalText, Mistake, Pair, line, units};
+use super::{Answer, Converted, DecimalText, Mistake, Pair, line, units, worker::is_unwanted};
 use abacus_cas::{AngleUnit, Error, ErrorKind, Expr, Limits, Settings, Undefined, parse};
 
 /// Exact forms longer than this are left out when there is a decimal to show instead.
@@ -77,6 +77,10 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         Limits::DEFAULT
     } else {
         Limits::SMALL
+    };
+    let limits = Limits {
+        should_stop: is_unwanted,
+        ..limits
     };
     let settings = Settings {
         angle: job.angle,

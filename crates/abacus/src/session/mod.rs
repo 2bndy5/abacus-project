@@ -425,6 +425,12 @@ impl Session {
         self.is_waiting && !self.is_apart()
     }
 
+    /// Whether a job is under way whose outcome is of use, also if it is for another mode than the
+    /// one that is shown.
+    pub fn is_calculating(&self) -> bool {
+        self.is_waiting
+    }
+
     /// The part of the line whose value is shown in place of the answer, after a bracket was closed.
     pub fn closed(&self) -> Option<Range<usize>> {
         match self.mode {
