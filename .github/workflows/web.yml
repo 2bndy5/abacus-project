@@ -1,0 +1,79 @@
+name: Web
+
+# Each commit on main is published at https://2bndy5.github.io/abacus-project/
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/web.yml"
+
+# On main, a deployment that has started is finished, and the newest commit always comes last.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  build:
+    name: Build for the web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup show
+      - name: Restore the downloaded crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: crates-web-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-web-
+      - name: Build the app
+        run: cargo build --release --locked -p abacus --target wasm32-unknown-unknown
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - name: Make the page
+        run: |
+          # The tool must have the version of the library.
+          bindgen="$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
+          cargo binstall --no-confirm "wasm-bindgen-cli@$bindgen"
+          wasm-bindgen --target web --no-typescript --out-dir target/web target/wasm32-unknown-unknown/release/abacus.wasm
+          cp LICENSE crates/abacus/web/index.html target/web/
+      - name: Keep the page for the deployment
+        if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: target/web
+
+  deploy:
+    name: Publish the page
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # publish the page
+      id-token: write # prove that it comes from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

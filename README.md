@@ -1,7 +1,9 @@
 # Abacus
 
-A calculator with exact answers and the look of Windows Calculator. It is still in the making. These are its
-parts:
+A calculator with exact answers and the look of Windows Calculator. It is still in the making.
+[Try it in the browser](https://2bndy5.github.io/abacus-project/), where each commit on `main` is published.
+
+These are its parts:
 
 - [`abacus`](crates/abacus/README.md): the app, with standard, scientific, graphing and programmer mode, and a
   unit converter.
@@ -15,7 +17,7 @@ parts:
 - [`abacus-icons`](crates/abacus-icons/README.md): the icon font, drawn for this calculator.
 - `icon-builder`: the tool that builds the font from its SVG files.
 
-Known gaps are listed in the [backlog](BACKLOG.md).
+Known gaps are listed as [issues](https://github.com/2bndy5/abacus-project/issues).
 
 A mode like the TI-89 comes next.
 
@@ -30,7 +32,16 @@ cargo test --release -p abacus-cas --test budget -- --ignored
 cargo test --release -p abacus-plot --test speed -- --ignored
 ```
 
-The last two commands check time limits, which need a release build. No C compiler is needed, and CI checks that.
+The last two commands check time limits, which need a release build. No C compiler is needed.
+
+## Contributing
+
+A pull request is squashed into one commit with its title, and the changelogs are made from those. So the title must
+follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix(abacus-cas): …`.
+
+After each merge, [release-plz](https://release-plz.dev) opens or renews a pull request with the next versions and
+changelogs. Merging that one makes the releases, with tags such as `abacus-cas/v0.2.0`. The release of the app has the
+programs for Windows, Linux, macOS and the web.
 
 ## License
 

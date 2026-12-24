@@ -794,7 +794,9 @@ fn changed_digits(settings: &Settings) -> Settings {
 /// The list in the About section names every library, with its license.
 #[test]
 fn the_list_of_licenses_is_complete() {
-    let format = ["-f", "{p} {l}", "--prefix", "none", "-e", "normal"];
+    let format = [
+        "-f", "{p} {l}", "--prefix", "none", "-e", "normal", "--color", "never",
+    ];
     let tree = std::process::Command::new(env!("CARGO"))
         .args(["tree", "-p", "abacus", "--target", "all", "--locked"])
         .args(format)

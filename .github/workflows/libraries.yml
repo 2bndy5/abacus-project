@@ -1,0 +1,81 @@
+name: Libraries
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/abacus-*/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/libraries.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/abacus-*/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/libraries.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  embedded:
+    name: Build for the Raspberry Pi Pico
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup show
+      - name: Restore the downloaded crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: crates-libraries-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-libraries-
+      - name: Build for the Pico
+        run: cargo build -p 'abacus-*' --no-default-features --target thumbv6m-none-eabi
+      - name: Build for the Pico 2
+        run: cargo build -p 'abacus-*' --target thumbv8m.main-none-eabihf
+      - name: Test without the sync feature
+        run: cargo test -p abacus-cas --no-default-features
+
+  speed:
+    name: Check the time limits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup show
+      - name: Restore the downloaded crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: crates-libraries-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-libraries-
+      - name: Check the math library
+        run: cargo test --release -p abacus-cas --test budget -- --ignored
+      - name: Check the curves
+        run: cargo test --release -p abacus-plot --test speed -- --ignored

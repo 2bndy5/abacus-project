@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Builds the Abacus icon font from its SVG files"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [lints]
