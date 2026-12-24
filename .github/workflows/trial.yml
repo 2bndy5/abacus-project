@@ -35,7 +35,7 @@ jobs:
         env:
           GIT_TOKEN: ${{ github.token }}
         run: |
-          echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          echo "version=" >> "$GITHUB_OUTPUT"
           release-plz release --help | grep -i -A2 token
           echo ==== first; release-plz update --config .config/release-plz.toml; git diff --stat; cat crates/*/CHANGELOG.md
           git config user.name t; git config user.email t@t; git add -A; git commit -qm "chore: release"
