@@ -2,7 +2,7 @@
 
 use super::answer::{both_forms, decimal_form, explain};
 use super::{Answer, DecimalText, Mistake, Quantity, Unit, Value};
-use abacus_cas::{AngleUnit, ErrorKind, Expr, Limits};
+use abacus_cas::{AngleUnit, ErrorKind, Expr, Limits, Node, Settings, parse};
 use abacus_units::Problem;
 
 /// Two different units of the same quantity.
@@ -109,6 +109,58 @@ pub(super) fn convert_one(
     Ok(answer)
 }
 
+/// Two decimal numbers with a value between them that takes longer to work with.
+struct Near {
+    ends: [Expr; 2],
+    digits: usize,
+    limits: Limits,
+}
+
+impl Near {
+    /// Finds numbers near a value, unless it is a number itself or has no decimal form.
+    fn new(value: &Expr, digits: usize, limits: &Limits) -> Option<Self> {
+        if matches!(value.view(), Node::Number(_)) {
+            return None;
+        }
+        // The more digits, the rarer it is that the two ends do not round to the same.
+        let more = digits + 10;
+        let limits = Limits {
+            decimal_digits: limits.decimal_digits.max(more),
+            ..limits.clone()
+        };
+        let settings = Settings {
+            limits: limits.clone(),
+            ..Settings::default()
+        };
+        let read = |text: &str| parse(text, &limits).ok()?.tidy(&settings).ok();
+        let decimal = read(&value.approx(more, &[], &limits).ok()?.to_string())?;
+        // The decimal is off by half of its last digit at most, which is less than this part of it.
+        let part = |sign: char| read(&format!("1{sign}10^(-{})", more - 1));
+        let end = |sign| Expr::product(vec![decimal.clone(), part(sign)?], &limits).ok();
+        let ends = [end('-')?, end('+')?];
+        Some(Self {
+            ends,
+            digits,
+            limits,
+        })
+    }
+
+    /// Converts both numbers. If they are the same after rounding, so is the value between them.
+    fn convert(&self, from: &Unit, to: &Unit) -> Option<DecimalText> {
+        let [low, high] = self.ends.each_ref().map(|end| {
+            let converted = from.convert(end, to, &self.limits).ok()?;
+            let decimal = converted.approx(self.digits, &[], &self.limits).ok()?;
+            Some(decimal.to_string())
+        });
+        let text = low.filter(|low| Some(low) == high.as_ref())?;
+        // The value is not a plain number, so no decimal is known to be exact.
+        Some(DecimalText {
+            text,
+            rounded: true,
+        })
+    }
+}
+
 /// Converts to every unit of a quantity. Other units than the chosen one are left out if their
 /// values are past the limits.
 pub(super) fn convert(
@@ -121,9 +173,14 @@ pub(super) fn convert(
     let answer = convert_one(value, pair, angle, digits, limits)?;
     let units = pair.from.quantity().units().iter();
     let others = units.filter(|unit| **unit != *pair.from && **unit != *pair.to);
+    let near = Near::new(value, digits, limits);
     let others = others.filter_map(|unit| {
-        let expr = pair.from.convert(value, unit, limits).ok()?;
-        Some((unit, decimal_form(&expr, digits, limits).ok()?))
+        let quick = near.as_ref().and_then(|near| near.convert(pair.from, unit));
+        let slow = || {
+            let expr = pair.from.convert(value, unit, limits).ok()?;
+            decimal_form(&expr, digits, limits).ok()
+        };
+        Some((unit, quick.or_else(slow)?))
     });
     Ok(Converted {
         pair,
