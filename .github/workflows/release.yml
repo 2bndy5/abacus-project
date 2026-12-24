@@ -16,6 +16,7 @@ permissions:
   contents: read
 
 env:
+  CARGO_TERM_COLOR: always
   RELEASE_PLZ_VERSION: 0.5.0
 
 jobs:
