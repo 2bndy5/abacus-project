@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Exact arithmetic, simplification and derivatives without the standard library"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 default = ["sync"]

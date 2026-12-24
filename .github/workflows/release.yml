@@ -1,0 +1,164 @@
+name: Release
+
+# How a release is made:
+# 1. Each push to main opens or renews one pull request with the new versions and changelogs.
+# 2. Merging it tags the changed packages, such as `abacus-cas/v0.2.0`, each with a GitHub release.
+# 3. If the app is among them, its programs are built and added to its release, which is a draft until then.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_PLZ_VERSION: 0.5.0
+
+jobs:
+  tag:
+    name: Tag merged versions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push tags and make releases
+      pull-requests: read # see whether the commit comes from the release pull request
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - name: Install release-plz
+        run: cargo binstall --no-confirm "release-plz@$RELEASE_PLZ_VERSION"
+      - name: Tag and release
+        id: release
+        shell: bash
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          release-plz release --config .config/release-plz.toml -o json | tee releases.json
+          version="$(jq -r '.releases[]? | select(.package_name == "abacus") | .version' releases.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: Renew the release pull request
+    needs: tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the release branch
+      pull-requests: write # open the pull request
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - name: Install release-plz
+        run: cargo binstall --no-confirm "release-plz@$RELEASE_PLZ_VERSION"
+      - name: Open or renew the pull request
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: release-plz release-pr --config .config/release-plz.toml
+
+  build:
+    name: Build for ${{ matrix.target }}
+    needs: tag
+    if: needs.tag.outputs.version != ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            # Without this, the program needs a runtime that some computers lack.
+            rustflags: -C target-feature=+crt-static
+          - os: ubuntu-22.04 # An older system, so that the program also runs on those.
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: ubuntu-latest
+            target: wasm32-unknown-unknown
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup show
+          rustup target add "$TARGET"
+      - name: Build the app
+        run: cargo build --release --locked -p abacus --target "$TARGET"
+      - name: Install cargo-binstall
+        if: matrix.target == 'wasm32-unknown-unknown'
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - name: Compress it
+        run: |
+          name="abacus-$VERSION-$TARGET"
+          built="target/$TARGET/release"
+          mkdir -p "dist/$name"
+          cp LICENSE "dist/$name/"
+          case "$TARGET" in
+            wasm32-*)
+              # The tool must have the version of the library.
+              bindgen="$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
+              cargo binstall --no-confirm "wasm-bindgen-cli@$bindgen"
+              wasm-bindgen --target web --no-typescript --out-dir "dist/$name" "$built/abacus.wasm"
+              cp crates/abacus/web/index.html "dist/$name/"
+              (cd dist && zip -qr "$name.zip" "$name")
+              ;;
+            *-windows-*)
+              cp "$built/abacus.exe" "dist/$name/"
+              (cd dist && 7z a -bso0 "$name.zip" "$name")
+              ;;
+            *)
+              cp "$built/abacus" "dist/$name/"
+              tar -C dist -czf "dist/$name.tar.gz" "$name"
+              ;;
+          esac
+      - name: Keep it for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish the app's release
+    needs: [tag, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # add the files to the release
+    steps:
+      - name: Collect the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Add them, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: abacus/v${{ needs.tag.outputs.version }}
+        run: |
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false --latest

@@ -1,0 +1,80 @@
+name: Libraries
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/abacus-cas/**"
+      - "crates/abacus-icons/**"
+      - "crates/abacus-plot/**"
+      - "crates/abacus-units/**"
+      - "crates/abacus-words/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
+      - ".github/workflows/libraries.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/abacus-cas/**"
+      - "crates/abacus-icons/**"
+      - "crates/abacus-plot/**"
+      - "crates/abacus-units/**"
+      - "crates/abacus-words/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
+      - ".github/workflows/libraries.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  embedded:
+    name: Build for the Raspberry Pi Pico
+    runs-on: ubuntu-latest
+    env:
+      LIBRARIES: -p abacus-cas -p abacus-icons -p abacus-plot -p abacus-units -p abacus-words
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: embedded
+      - name: Build for the Pico
+        run: cargo build $LIBRARIES --no-default-features --target thumbv6m-none-eabi
+      - name: Build for the Pico 2
+        run: cargo build $LIBRARIES --target thumbv8m.main-none-eabihf
+      - name: Test without the sync feature
+        run: cargo test -p abacus-cas --no-default-features
+
+  speed:
+    name: Check the time limits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: speed
+      - name: Check the math library
+        run: cargo test --release -p abacus-cas --test budget -- --ignored
+      - name: Check the curves
+        run: cargo test --release -p abacus-plot --test speed -- --ignored

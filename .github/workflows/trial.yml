@@ -1,0 +1,120 @@
+name: Release trial
+
+# How a release is made:
+# 1. Each push to main opens or renews one pull request with the new versions and changelogs.
+# 2. Merging it tags the changed packages, such as `abacus-cas/v0.2.0`, each with a GitHub release.
+# 3. If the app is among them, its programs are built and added to its release, which is a draft until then.
+on:
+  push:
+    branches: [ci/workflows-and-releases]
+
+concurrency:
+  group: trial
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_PLZ_VERSION: 0.5.0
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - run: cargo binstall --no-confirm "release-plz@$RELEASE_PLZ_VERSION"
+      - id: release
+        shell: bash
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          release-plz release --help | grep -i -A2 token
+          echo ==== first; release-plz update --config .config/release-plz.toml; git diff --stat; cat crates/*/CHANGELOG.md
+          git config user.name t; git config user.email t@t; git add -A; git commit -qm "chore: release"
+          release-plz release --dry-run --config .config/release-plz.toml -o json
+          for p in abacus abacus-cas abacus-icons abacus-plot abacus-units abacus-words; do git tag "$p/v0.1.0"; done
+          echo >> crates/abacus-cas/src/lib.rs; git commit -qam "feat(abacus-cas): add a thing (#7)"
+          echo >> crates/abacus-words/src/lib.rs; git commit -qam "docs(abacus-words): say a thing"
+          echo ==== second; release-plz update --config .config/release-plz.toml; git diff --stat; git diff
+
+  build:
+    name: Build for ${{ matrix.target }}
+    needs: tag
+    if: needs.tag.outputs.version != ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            # Without this, the program needs a runtime that some computers lack.
+            rustflags: -C target-feature=+crt-static
+          - os: ubuntu-22.04 # An older system, so that the program also runs on those.
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: ubuntu-latest
+            target: wasm32-unknown-unknown
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup show
+          rustup target add "$TARGET"
+      - name: Build the app
+        run: cargo build --release --locked -p abacus --target "$TARGET"
+      - name: Install cargo-binstall
+        if: matrix.target == 'wasm32-unknown-unknown'
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
+      - name: Compress it
+        run: |
+          name="abacus-$VERSION-$TARGET"
+          built="target/$TARGET/release"
+          mkdir -p "dist/$name"
+          cp LICENSE "dist/$name/"
+          case "$TARGET" in
+            wasm32-*)
+              # The tool must have the version of the library.
+              bindgen="$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
+              cargo binstall --no-confirm "wasm-bindgen-cli@$bindgen"
+              wasm-bindgen --target web --no-typescript --out-dir "dist/$name" "$built/abacus.wasm"
+              cp crates/abacus/web/index.html "dist/$name/"
+              (cd dist && zip -qr "$name.zip" "$name")
+              ;;
+            *-windows-*)
+              cp "$built/abacus.exe" "dist/$name/"
+              (cd dist && 7z a -bso0 "$name.zip" "$name")
+              ;;
+            *)
+              cp "$built/abacus" "dist/$name/"
+              tar -C dist -czf "dist/$name.tar.gz" "$name"
+              ;;
+          esac
+      - name: Keep it for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+

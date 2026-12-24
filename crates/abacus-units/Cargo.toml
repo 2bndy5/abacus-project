@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Converts exact values between units"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
