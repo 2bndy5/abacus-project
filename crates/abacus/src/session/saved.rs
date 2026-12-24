@@ -12,6 +12,12 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 /// second no converter, and the third no graph.
 const VERSION: u32 = 4;
 
+/// Taking factors out of a root is by far the slowest step. In a saved value, this was done.
+const ALREADY_TIDY: Limits = Limits {
+    root_factor: 100,
+    ..Limits::DEFAULT
+};
+
 /// What is written.
 #[derive(Serialize)]
 struct File {
@@ -392,9 +398,14 @@ impl SavedValue {
 
     fn read(&self) -> Option<Value> {
         let typed = parse(&self.exact, &Limits::DEFAULT).ok()?;
-        let expr: Expr = typed.tidy(&abacus_cas::Settings::default()).ok()?;
+        let tidy = |limits| {
+            let angle = AngleUnit::Radians;
+            typed.tidy(&abacus_cas::Settings { angle, limits }).ok()
+        };
+        // It was tidy when it was written, and it still is if it reads the same.
+        let quick = tidy(ALREADY_TIDY).filter(|expr: &Expr| expr.to_string() == self.exact);
         Some(Value {
-            expr,
+            expr: quick.or_else(|| tidy(Limits::DEFAULT))?,
             is_decimal: self.is_decimal,
         })
     }
@@ -422,7 +433,7 @@ impl SavedAnswer {
             }
             None => None,
         };
-        written(value, self.angle.into(), decimal, &Limits::DEFAULT).ok()
+        written(value, self.angle.into(), decimal, &ALREADY_TIDY).ok()
     }
 }
 
