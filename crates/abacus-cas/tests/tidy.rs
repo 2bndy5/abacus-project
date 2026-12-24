@@ -303,7 +303,11 @@ fn a_degree_gives_the_same_root_as_a_number_and_as_a_variable() {
     for degree in ["2", "3", "-3", "1/2", "3/2"] {
         let number = expr(degree);
         let later = expr("root(64,n)").substitute(&[("n", &number)], &Limits::DEFAULT);
-        assert_eq!(expr(&format!("root(64,{degree})")), later.unwrap(), "{degree}");
+        assert_eq!(
+            expr(&format!("root(64,{degree})")),
+            later.unwrap(),
+            "{degree}"
+        );
     }
 }
 
