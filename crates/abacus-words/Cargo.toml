@@ -1,0 +1,12 @@
+[package]
+name = "abacus-words"
+version = "0.1.0"
+description = "Calculates in words of fixed size, and says what did not fit"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

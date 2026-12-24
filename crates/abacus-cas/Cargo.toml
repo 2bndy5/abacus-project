@@ -1,0 +1,23 @@
+[package]
+name = "abacus-cas"
+version = "0.1.0"
+description = "Exact arithmetic, simplification and derivatives without the standard library"
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["sync"]
+# Lets expressions move between threads. Needs a target with atomic pointers.
+sync = []
+
+[lints]
+workspace = true
+
+[dependencies]
+dashu-float = { version = "0.6", default-features = false }
+dashu-int = { version = "0.6", default-features = false }
+dashu-ratio = { version = "0.6", default-features = false }
+libm = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

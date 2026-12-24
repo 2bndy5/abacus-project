@@ -1,0 +1,1059 @@
+//! The window.
+
+mod curves;
+mod display;
+mod fonts;
+mod graph;
+mod grid;
+pub mod keypad;
+mod panel;
+mod settings;
+mod shade;
+mod theme;
+mod units;
+mod words;
+
+use crate::session::{
+    Action, Area, Base, Edit, Entry, GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode,
+    Place, Session, Size, Worker,
+};
+use abacus_cas::AngleUnit;
+use abacus_icons::icons;
+use eframe::egui::{
+    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response, Ui,
+    Vec2, ViewportCommand, WindowLevel, pos2, vec2,
+};
+use keypad::{Button, Label, cell};
+pub use panel::Panel;
+use std::collections::VecDeque;
+use std::time::Duration;
+use theme::Colors;
+
+/// Where the state is saved.
+const STORAGE: &str = "abacus";
+/// Where a state is kept that could not be read as a whole, with a number after it.
+const STORAGE_UNREAD: &str = "abacus-unread";
+/// Where the size to go back to is saved, while the window is small.
+const STORAGE_SIZE: &str = "abacus-size";
+/// How long a calculation may take before the window says so, in seconds.
+const SLOW: f64 = 0.15;
+/// The space around everything.
+const MARGIN: f32 = 4.0;
+/// From this width on, the lists are beside the keys.
+const WIDE: f32 = 600.0;
+/// The smallest useful window.
+pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
+/// The window that stays on top, and how far it can shrink.
+const SMALL: [Vec2; 2] = [vec2(260.0, 380.0), vec2(220.0, 300.0)];
+
+/// What a key or a menu asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Something that changes the calculation or the settings.
+    Act(Action),
+    /// Switches between the first and second functions.
+    Second,
+    /// Sets the switches of the trigonometry menu.
+    Switch {
+        /// Whether it lists inverse functions.
+        is_inverse: bool,
+        /// Whether it lists hyperbolic functions.
+        is_hyperbolic: bool,
+    },
+    /// Shows the bits in place of the keys of programmer mode, or the keys again.
+    Bits(bool),
+    /// Opens a list, or closes it if it covers the keys.
+    Open(Panel),
+    /// Opens the settings.
+    Settings,
+    /// Closes what covers the keys.
+    Close,
+    /// Switches between the small window on top and the full one.
+    Small,
+    /// Shows the keys of graphing mode, or hides them.
+    Keypad,
+    /// Starts typing in a field beside the lines of a graph.
+    Field(Field),
+    /// Ends that, or else clears the line.
+    Leave,
+    /// Copies the selection, or else the answer.
+    Copy,
+    /// Copies the answer.
+    CopyAnswer,
+    /// Copies a text.
+    CopyText(String),
+}
+
+/// A field beside the lines of a graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// The start of the range of a curve.
+    From,
+    /// Its end.
+    To,
+    /// The first edge of the area.
+    First,
+    /// The second one.
+    Second,
+}
+
+/// What must be there before a command can be followed.
+enum WaitsFor {
+    Nothing,
+    /// The answer to `=`.
+    Finished,
+    /// The answer of the line, also while it is only a preview.
+    Answer,
+}
+
+impl Command {
+    fn waits_for(&self) -> WaitsFor {
+        match self {
+            Self::Copy
+            | Self::CopyAnswer
+            | Self::Act(Action::Memory(
+                MemoryKey::Store | MemoryKey::Add(_) | MemoryKey::Subtract(_),
+            )) => WaitsFor::Answer,
+            // The text field changes the line as it is.
+            Self::Act(Action::Edit(Edit::Select { .. } | Edit::Write { .. })) => WaitsFor::Nothing,
+            Self::Act(
+                Action::Edit(_)
+                | Action::Equals
+                | Action::Angle(_)
+                | Action::Memory(_)
+                | Action::Recall(_)
+                // What was typed before it belongs to the mode that was on then.
+                | Action::Mode(_)
+                | Action::Quantity(_)
+                | Action::From(_)
+                | Action::To(_)
+                | Action::Swap
+                | Action::Base(_)
+                | Action::Size(_)
+                | Action::Signed(_)
+                | Action::Flip(_),
+            ) => WaitsFor::Finished,
+            _ => WaitsFor::Nothing,
+        }
+    }
+}
+
+/// What the window shows, apart from the calculation.
+#[derive(Default)]
+struct View {
+    is_second: bool,
+    is_inverse: bool,
+    is_hyperbolic: bool,
+    is_wide: bool,
+    /// Whether programmer mode shows bits in place of keys.
+    is_bits: bool,
+    /// Whether graphing mode shows its keys.
+    is_keypad: bool,
+    /// What the pointer is dragging in the graph.
+    dragged: Option<graph::Dragged>,
+    /// The place on a curve that it is at.
+    pointed: Option<Place>,
+    panel: Panel,
+    /// Whether the list covers the keys.
+    is_open: bool,
+    is_settings: bool,
+    /// The size to go back to, while the window is small.
+    full_size: Option<Vec2>,
+    /// The mode to go back to then, if the small window has another one.
+    full_mode: Option<Mode>,
+}
+
+/// The calculator's window.
+pub struct App {
+    session: Session,
+    worker: Worker<Job>,
+    memory_worker: Worker<MemoryJob>,
+    /// A state that could not be read as a whole, until it is kept elsewhere.
+    unread: Option<String>,
+    /// One for each kind of job, so that none waits for another.
+    graph_workers: [Worker<GraphJob>; GraphJob::KINDS],
+    /// When `=` was pressed, while its answer is not there.
+    working_since: Option<f64>,
+    /// Since when the answer of the line has been missing.
+    waiting_since: Option<f64>,
+    renames: u64,
+    answer_area: Rect,
+    view: View,
+    /// What is typed in a field of the graph, instead of its line.
+    field: Option<(Field, Line)>,
+    /// What was pressed or typed while an answer was about to come.
+    held: VecDeque<Command>,
+}
+
+impl App {
+    /// Prepares the window, with what was saved last time.
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::with_storage(&cc.egui_ctx, cc.storage)
+    }
+
+    /// Prepares the window with what is in a storage.
+    pub fn with_storage(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        let saved = storage.and_then(|storage| storage.get_string(STORAGE));
+        let read = saved.as_deref().map(Session::read);
+        let (session, is_whole) = read.unwrap_or((Session::default(), true));
+        // It was closed while small.
+        let size = storage.and_then(|storage| storage.get_string(STORAGE_SIZE));
+        if let Some((width, height)) = size.as_deref().and_then(|size| size.split_once(' '))
+            && let (Ok(width), Ok(height)) = (width.parse(), height.parse())
+        {
+            let size = vec2(width, height);
+            if size.is_finite() {
+                resize(ctx, size.max(SMALLEST));
+            }
+        }
+        Self {
+            unread: saved.filter(|_| !is_whole),
+            ..Self::with_session(ctx, session)
+        }
+    }
+
+    /// Prepares the window for a session.
+    pub fn with_session(ctx: &Context, session: Session) -> Self {
+        fonts::install(ctx);
+        let wake = || {
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        };
+        Self {
+            worker: Worker::new(wake()),
+            memory_worker: Worker::new(wake()),
+            unread: None,
+            graph_workers: std::array::from_fn(|_| Worker::new(wake())),
+            working_since: None,
+            waiting_since: None,
+            renames: session.renames(),
+            session,
+            answer_area: Rect::NOTHING,
+            view: View::default(),
+            field: None,
+            held: VecDeque::new(),
+        }
+    }
+
+    /// The state of the calculator.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// Where the answer was drawn last.
+    pub fn answer_area(&self) -> Rect {
+        self.answer_area
+    }
+
+    /// Does what a key would do.
+    pub fn act(&mut self, ctx: &Context, action: Action) {
+        if let Some(job) = self.session.act(action) {
+            self.worker.send(job);
+        }
+        self.receive(ctx);
+        ctx.request_repaint();
+    }
+
+    /// Does what was asked, in order. After `=`, the rest waits for the answer, or it would join
+    /// the finished line. Once the window says that it is working, new input goes to that line,
+    /// unless some is waiting already.
+    fn catch_up(&mut self, ctx: &Context, new: Vec<Command>) {
+        let now = ctx.input(|input| input.time);
+        for command in new {
+            if command == Command::Act(Action::Edit(Edit::Clear)) {
+                self.held.clear();
+                self.follow(ctx, command);
+                continue;
+            }
+            let is_slow = self.working_since.is_some_and(|since| now - since >= SLOW);
+            let is_held = match command.waits_for() {
+                WaitsFor::Nothing => false,
+                WaitsFor::Finished => {
+                    !self.held.is_empty() || self.session.is_working() && !is_slow
+                }
+                WaitsFor::Answer => !self.held.is_empty() || self.session.is_waiting(),
+            };
+            let is_held = is_held || self.waits_for_memory(&command);
+            if is_held {
+                self.held.push_back(command);
+            } else {
+                self.follow(ctx, command);
+            }
+        }
+        while let Some(command) = self.held.pop_front() {
+            let is_held = match command.waits_for() {
+                WaitsFor::Nothing => false,
+                WaitsFor::Finished => self.session.is_working(),
+                WaitsFor::Answer => self.session.is_waiting(),
+            };
+            let is_held = is_held || self.waits_for_memory(&command);
+            if is_held {
+                self.held.push_front(command);
+                break;
+            }
+            self.follow(ctx, command);
+        }
+    }
+
+    /// Whether a memory key has to wait, since something is still being added.
+    fn waits_for_memory(&self, command: &Command) -> bool {
+        matches!(command, Command::Act(Action::Memory(_))) && self.session.is_adding()
+    }
+
+    fn follow(&mut self, ctx: &Context, command: Command) {
+        if let Command::Act(Action::Recall(index)) = command
+            && self.view.full_size.is_some()
+            && let Some(entry) = self.session.history().get(index)
+            && match entry {
+                Entry::Word(_) => true,
+                Entry::Exact(entry) => entry.converted.is_some(),
+            }
+        {
+            // The small window cannot show it.
+            self.follow(ctx, Command::Small);
+        }
+        let view = &mut self.view;
+        match command {
+            Command::Act(Action::Mode(mode)) if view.full_size.is_some() => {
+                view.full_mode = Some(mode);
+            }
+            Command::Act(Action::Edit(edit)) if self.field.is_some() => self.edit_field(ctx, &edit),
+            Command::Act(Action::Equals) if self.field.is_some() => self.set_field(ctx, None),
+            Command::Act(action) => {
+                if ends_typing(&action) {
+                    self.set_field(ctx, None);
+                }
+                let view = &mut self.view;
+                // Choosing something from a list shows the keys again.
+                if let Action::Recall(_) | Action::Memory(MemoryKey::Recall(_)) = action {
+                    view.is_open = false;
+                }
+                self.act(ctx, action);
+            }
+            Command::Keypad => view.is_keypad ^= true,
+            Command::Field(field) => {
+                let graph = self.session.graph();
+                let range = graph.lines()[graph.chosen()].range();
+                let edges = graph.area().map_or(["", ""], Area::edges);
+                let text = match field {
+                    Field::From => &range[0],
+                    Field::To => &range[1],
+                    Field::First => edges[0],
+                    Field::Second => edges[1],
+                };
+                let line = Line::new(text);
+                self.set_field(ctx, Some((field, line)));
+            }
+            Command::Leave if self.field.is_some() => self.set_field(ctx, None),
+            // A point under the pointer is not in the way.
+            Command::Leave
+                if self.session.graph().is_pinned()
+                    || self.session.graph().asked().is_some() && view.pointed.is_none() =>
+            {
+                self.act(ctx, Action::Graph(GraphAction::Pin(false)));
+            }
+            Command::Leave if ctx.memory(|memory| memory.focused()) == Some(graph::id()) => {
+                ctx.memory_mut(|memory| memory.request_focus(display::line_id()));
+            }
+            Command::Leave => self.act(ctx, Action::Edit(Edit::Clear)),
+            Command::Copy => self.copy(ctx),
+            Command::CopyAnswer => {
+                if let Some(text) = self.session.copy() {
+                    ctx.copy_text(text);
+                }
+            }
+            Command::CopyText(text) => ctx.copy_text(text),
+            Command::Second => view.is_second ^= true,
+            Command::Switch {
+                is_inverse,
+                is_hyperbolic,
+            } => (view.is_inverse, view.is_hyperbolic) = (is_inverse, is_hyperbolic),
+            Command::Bits(is_bits) => (view.is_bits, view.is_open) = (is_bits, false),
+            Command::Open(panel) => {
+                view.is_open = !view.is_wide && !(view.is_open && view.panel == panel);
+                view.panel = panel;
+            }
+            Command::Settings => view.is_settings = true,
+            Command::Close if view.is_settings => view.is_settings = false,
+            Command::Close => view.is_open = false,
+            Command::Small => {
+                self.set_field(ctx, None);
+                let view = &mut self.view;
+                (view.is_open, view.is_settings) = (false, false);
+                let level = if let Some(size) = view.full_size.take() {
+                    resize(ctx, size);
+                    if let Some(mode) = view.full_mode.take() {
+                        self.act(ctx, Action::Mode(mode));
+                    }
+                    WindowLevel::Normal
+                } else {
+                    view.full_size = Some(ctx.content_rect().size());
+                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALL[1]));
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(SMALL[0]));
+                    // It has the keys of standard mode.
+                    let mode = self.session.mode();
+                    if !matches!(mode, Mode::Standard | Mode::Scientific) {
+                        view.full_mode = Some(mode);
+                        self.act(ctx, Action::Mode(self.session.exact_mode()));
+                    }
+                    WindowLevel::AlwaysOnTop
+                };
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Starts or ends typing in a field.
+    fn set_field(&mut self, ctx: &Context, field: Option<(Field, Line)>) {
+        if self.field.is_none() && field.is_none() {
+            return;
+        }
+        self.field = field;
+        display::forget_undo(ctx);
+        ctx.memory_mut(|memory| memory.request_focus(display::line_id()));
+    }
+
+    fn edit_field(&mut self, ctx: &Context, edit: &Edit) {
+        let Some((field, line)) = &mut self.field else {
+            return;
+        };
+        line.edit(edit);
+        let (field, text) = (*field, line.text().to_string());
+        let graph = self.session.graph();
+        let chosen = graph.chosen();
+        let [from, to] = graph.lines()[chosen].range().clone();
+        // While it is no number, nothing changes.
+        self.act(
+            ctx,
+            Action::Graph(match field {
+                Field::From => GraphAction::Range(chosen, [text, to]),
+                Field::To => GraphAction::Range(chosen, [from, text]),
+                Field::First => GraphAction::Edge(0, text),
+                Field::Second => GraphAction::Edge(1, text),
+            }),
+        );
+    }
+
+    fn receive(&mut self, ctx: &Context) {
+        while let Some(outcome) = self.worker.receive() {
+            self.session.finish(outcome);
+        }
+        while let Some(outcome) = self.memory_worker.receive() {
+            self.session.finish_memory(outcome);
+        }
+        for worker in &self.graph_workers {
+            while let Some(outcome) = worker.receive() {
+                self.session.finish_graph(outcome);
+            }
+        }
+        for job in self.session.graph_jobs() {
+            self.graph_workers[job.kind()].send(job);
+        }
+        let now = ctx.input(|input| input.time);
+        let since = |is_so: bool, since: Option<f64>| is_so.then(|| since.unwrap_or(now));
+        self.working_since = since(self.session.is_working(), self.working_since);
+        self.waiting_since = since(self.session.is_waiting(), self.waiting_since);
+    }
+
+    /// Turns what was typed into actions, before the text field sees it.
+    fn type_keys(&mut self, ctx: &Context) {
+        let line = display::line_id();
+        let focused = ctx.memory(|memory| memory.focused());
+        let is_settings = self.view.is_settings;
+        if focused.is_none() && !is_settings {
+            ctx.memory_mut(|memory| memory.request_focus(line));
+        }
+        let is_on_key = focused.is_some_and(|id| id != line);
+        let is_on_graph = focused == Some(graph::id());
+        let view = *self.session.graph().view();
+        let is_menu = Popup::is_any_open(ctx);
+        let is_covered = is_settings || self.view.is_open;
+        let mode = self.session.mode();
+        let mut commands = Vec::new();
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let command = match event {
+                    // A menu closes itself.
+                    Event::Key {
+                        key: Key::Escape, ..
+                    } if is_menu => None,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } if is_covered => Some(Command::Close),
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } if mode == Mode::Graphing => Some(Command::Leave),
+                    _ if is_settings => None,
+                    Event::Text(text) if is_on_graph && matches!(&**text, "+" | "-" | "−") => {
+                        Some(graph::zoom(view, text == "+"))
+                    }
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if is_on_graph && graph::key(*key, *modifiers, view).is_some() => {
+                        graph::key(*key, *modifiers, view)
+                    }
+                    // Space presses the key that has the focus.
+                    Event::Text(text) if is_on_key && text == " " => return false,
+                    Event::Text(text) => Some(typed(text, mode)),
+                    Event::Paste(text) => {
+                        Some(Command::Act(Action::Edit(Edit::Insert(text.clone()))))
+                    }
+                    Event::Copy => Some(Command::Copy),
+                    Event::Key {
+                        key: Key::Enter | Key::Space,
+                        ..
+                    } if is_on_key => None,
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => shortcut(*key, *modifiers, mode),
+                    _ => None,
+                };
+                let is_left = command.is_none();
+                commands.extend(command);
+                is_left
+            });
+        });
+        let is_edit = |command: &Command| matches!(command, Command::Act(Action::Edit(_)));
+        if is_on_graph && commands.iter().any(is_edit) {
+            // The rest of it goes there too.
+            ctx.memory_mut(|memory| memory.request_focus(line));
+        }
+        self.catch_up(ctx, commands);
+    }
+
+    fn copy(&self, ctx: &Context) {
+        let line = match &self.field {
+            Some((_, line)) => line,
+            None => self.session.line(),
+        };
+        let (anchor, cursor) = line.selection();
+        let selected = &line.text()[anchor.min(cursor)..anchor.max(cursor)];
+        let text = Some(selected.to_string()).filter(|text| !text.is_empty());
+        let is_graph = self.session.mode() == Mode::Graphing;
+        let asked = self.session.graph().asked().filter(|_| is_graph);
+        let point = asked.map(|asked| {
+            let [x, y] = asked.point.each_ref().map(graph::plain);
+            format!("({x}, {y})")
+        });
+        let text = text.or(point);
+        if let Some(text) = text.or_else(|| self.session.copy()) {
+            ctx.copy_text(text);
+        }
+    }
+}
+
+/// Whether something ends typing in a field of the graph.
+fn ends_typing(action: &Action) -> bool {
+    use GraphAction::{Add, Area, Choose, Derivative, Edge, Other, Remove};
+    match action {
+        Action::Graph(action) => matches!(
+            action,
+            Add | Area(_) | Choose(_) | Derivative(_) | Edge(..) | Other(_) | Remove(_)
+        ),
+        _ => true,
+    }
+}
+
+/// Gives the window its full size.
+fn resize(ctx: &Context, size: Vec2) {
+    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
+    ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+}
+
+/// What a typed character does.
+fn typed(text: &str, mode: Mode) -> Command {
+    Command::Act(match text {
+        "=" if mode != Mode::Graphing => Action::Equals,
+        "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
+        _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
+    })
+}
+
+/// What a key without a character does.
+fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
+    let action = if modifiers.command_only() && mode != Mode::Graphing {
+        match key {
+            Key::M => Action::Memory(MemoryKey::Store),
+            Key::R => Action::Memory(MemoryKey::Recall(0)),
+            Key::P => Action::Memory(MemoryKey::Add(0)),
+            Key::Q => Action::Memory(MemoryKey::Subtract(0)),
+            Key::L => Action::Memory(MemoryKey::Clear),
+            Key::H => return Some(Command::Open(Panel::History)),
+            _ => return None,
+        }
+    } else if modifiers.alt && !modifiers.ctrl && !modifiers.shift {
+        match key {
+            Key::Num1 => Action::Mode(Mode::Standard),
+            Key::Num2 => Action::Mode(Mode::Scientific),
+            Key::Num3 => Action::Mode(Mode::Graphing),
+            Key::Num4 => Action::Mode(Mode::Programmer),
+            Key::Num5 => Action::Mode(Mode::Converter),
+            _ => return None,
+        }
+    } else if modifiers.is_none() {
+        match key {
+            Key::Enter => Action::Equals,
+            Key::Escape => Action::Edit(Edit::Clear),
+            Key::Backspace => Action::Edit(Edit::Backspace),
+            Key::Delete => Action::Edit(Edit::Delete),
+            Key::F9 => Action::Edit(Edit::Negate),
+            _ if mode == Mode::Programmer => match key {
+                Key::F5 => Action::Base(Base::Hex),
+                Key::F6 => Action::Base(Base::Decimal),
+                Key::F7 => Action::Base(Base::Octal),
+                Key::F8 => Action::Base(Base::Binary),
+                Key::F12 => Action::Size(Size::Bits64),
+                Key::F2 => Action::Size(Size::Bits32),
+                Key::F3 => Action::Size(Size::Bits16),
+                Key::F4 => Action::Size(Size::Bits8),
+                _ => return None,
+            },
+            // They do not show the angle unit.
+            _ if matches!(mode, Mode::Converter | Mode::Graphing) => return None,
+            Key::F3 => Action::Angle(AngleUnit::Degrees),
+            Key::F4 => Action::Angle(AngleUnit::Radians),
+            Key::F5 => Action::Angle(AngleUnit::Gradians),
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    Some(Command::Act(action))
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let colors = theme::apply(&ctx, self.session.settings());
+        self.receive(&ctx);
+        self.type_keys(&ctx);
+
+        let window = ui.max_rect();
+        ui.painter().rect_filled(window, 0.0, colors.background);
+        let commands = self.draw(ui, window.shrink(MARGIN), &colors);
+        self.catch_up(&ctx, commands);
+        if let Some(job) = self.session.memory_job() {
+            self.memory_worker.send(job);
+        }
+
+        // Nothing else would draw the window when it is time to say that it is working.
+        let now = ctx.input(|input| input.time);
+        if let Some(since) = self.waiting_since
+            && now - since < SLOW
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64(since + SLOW - now));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if let Some(text) = self.unread.take() {
+            let mut keys = (1..=20).map(|number| format!("{STORAGE_UNREAD}-{number}"));
+            let free = keys.find(|key| storage.get_string(key).is_none_or(|kept| kept == text));
+            if let Some(key) = free {
+                storage.set_string(&key, text);
+            }
+        }
+        let mode = self.view.full_mode.unwrap_or(self.session.mode());
+        storage.set_string(STORAGE, self.session.to_text_in(mode));
+        let size = self.view.full_size;
+        let size = size.map(|size| format!("{} {}", size.x, size.y));
+        storage.set_string(STORAGE_SIZE, size.unwrap_or_default());
+    }
+
+    /// The session saves what matters itself.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+}
+
+impl App {
+    /// Draws everything. Returns what was pressed.
+    fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
+        let is_small = self.view.full_size.is_some();
+        let mut commands = Vec::new();
+        if self.view.is_settings {
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
+            let back = Button::new(Label::Icon(icons::BACK), "Back");
+            if back
+                .show(ui, square(header.left_center()), colors)
+                .clicked()
+            {
+                commands.push(Command::Close);
+            }
+            title(ui, header, "Settings", colors);
+            commands.extend(settings::show(ui, below, self.session.settings(), colors));
+            return commands;
+        }
+
+        self.view.is_wide = !is_small && rect.width() >= WIDE;
+        if !is_small && self.session.mode() == Mode::Graphing {
+            self.view.is_open = false;
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.graphing(ui, below, colors));
+            return commands;
+        }
+        if self.view.is_wide {
+            self.view.is_open = false;
+            let width = (rect.width() * 0.4).clamp(240.0, 340.0);
+            let (left, right) = rect.split_left_right_at_x(rect.right() - width);
+            rect = left;
+            let right = right.with_min_x(right.left() + 8.0);
+            let (tabs, list) = right.split_top_bottom_at_y(right.top() + 40.0);
+            commands.extend(panel::tabs(ui, tabs, self.view.panel, colors));
+            commands.extend(panel::show(
+                ui,
+                list,
+                self.view.panel,
+                &self.session,
+                colors,
+            ));
+        }
+
+        let is_programmer = !is_small && self.session.mode() == Mode::Programmer;
+        let mut top = rect.top();
+        let mut take = |height: f32| {
+            let part = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
+            top += height;
+            part
+        };
+        let header = take(40.0);
+        let line = take(32.0).shrink2(vec2(10.0, 0.0));
+        if is_programmer {
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.edit_line(ui, line, colors));
+            let below = rect.with_min_y(line.bottom());
+            commands.extend(self.programmer(ui, below, colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::Converter {
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.edit_line(ui, line, colors));
+            let below = rect.with_min_y(line.bottom());
+            commands.extend(self.converter(ui, below, colors));
+            return commands;
+        }
+        let height = (rect.height() * 0.24).clamp(84.0, 220.0);
+        self.answer_area = take(height).shrink2(vec2(10.0, 2.0));
+        let memory = (!is_small).then(|| take(32.0));
+        let is_scientific = !is_small && self.session.mode() == Mode::Scientific;
+        let functions = is_scientific.then(|| take(32.0));
+        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+
+        commands.extend(self.header(ui, header, colors));
+        commands.extend(self.edit_line(ui, line, colors));
+        let is_slow = self.is_slow(ui);
+        display::answer(ui, self.answer_area, &self.session, is_slow, colors);
+        commands.extend(self.copy_menu(ui, colors));
+        if let Some(memory) = memory {
+            commands.extend(keypad::memory(ui, memory, &self.session, colors));
+        }
+        if self.view.is_open {
+            let place = keys.with_min_y(functions.unwrap_or(keys).top());
+            commands.extend(panel::show(
+                ui,
+                place,
+                self.view.panel,
+                &self.session,
+                colors,
+            ));
+            return commands;
+        }
+        if let Some(functions) = functions {
+            commands.extend(self.functions(ui, functions, colors));
+        }
+        let is_second = self.view.is_second;
+        commands.extend(if is_scientific {
+            keypad::grid(ui, keys, &keypad::SCIENTIFIC, is_second, |_| true, colors)
+        } else {
+            keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, colors)
+        });
+        commands
+    }
+
+    fn edit_line(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+        if self.renames != self.session.renames() {
+            self.renames = self.session.renames();
+            display::forget_undo(ui.ctx());
+        }
+        display::line(ui, rect, &self.session, colors).map(Command::Act)
+    }
+
+    /// Whether the answer of the line takes long.
+    fn is_slow(&self, ui: &Ui) -> bool {
+        let now = ui.input(|input| input.time);
+        self.waiting_since.is_some_and(|since| now - since >= SLOW)
+    }
+
+    /// Everything below the line in the converter.
+    fn converter(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let mut top = rect.top();
+        let mut take = |height: f32| {
+            let part = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
+            top += height;
+            part
+        };
+        // Everything fits the smallest window. In taller ones, the list grows first.
+        let height = (0.1 * (rect.height() - 380.0) + 46.0).clamp(46.0, 100.0);
+        let from = take(30.0);
+        self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
+        let to = take(30.0);
+        let room = rect.height() - height - 60.0;
+        let rows = ((room - 180.0) / units::ROW).floor().clamp(3.0, 7.0);
+        let list = take(rows * units::ROW);
+        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+
+        let is_slow = self.is_slow(ui);
+        let session = &self.session;
+        commands.extend(units::from(ui, from, session, colors));
+        let (command, beside) = units::to(ui, to, session, colors);
+        commands.extend(command);
+        display::converted(ui, self.answer_area, beside, session, is_slow, colors);
+        commands.extend(self.copy_menu(ui, colors));
+        if self.view.is_open {
+            let place = keys.with_min_y(list.top());
+            commands.extend(panel::show(ui, place, self.view.panel, session, colors));
+            return commands;
+        }
+        commands.extend(units::list(ui, list, session, is_slow, colors));
+        let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, colors);
+        commands.extend(keys);
+        commands
+    }
+
+    /// Everything below the line in programmer mode.
+    fn programmer(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let mut top = rect.top();
+        let mut take = |height: f32| {
+            let part = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
+            top += height;
+            part
+        };
+        // Everything fits the smallest window. In taller ones, keys and answer grow.
+        let height = (0.15 * (rect.height() - 380.0) + 36.0).clamp(36.0, 140.0);
+        self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
+        let notes = take(28.0).shrink2(vec2(10.0, 0.0));
+        let (bases, tools, menus) = (take(words::BASES), take(30.0), take(30.0));
+        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+
+        words::answer(ui, self.answer_area, notes, &self.session, colors);
+        commands.extend(self.copy_menu(ui, colors));
+        commands.extend(words::bases(ui, bases, &self.session, colors));
+        commands.extend(words::tools(
+            ui,
+            tools,
+            &self.session,
+            self.view.is_bits,
+            colors,
+        ));
+        if self.view.is_open {
+            let place = keys.with_min_y(menus.top());
+            let panel = self.view.panel;
+            commands.extend(panel::show(ui, place, panel, &self.session, colors));
+            return commands;
+        }
+        commands.extend(words::menus(ui, menus, colors));
+        if self.view.is_bits {
+            commands.extend(words::bits(ui, keys, &self.session, colors));
+            return commands;
+        }
+        let base = self.session.words().base();
+        let is_on = |key: &keypad::Key| keypad::is_in_base(key, base);
+        let keys = keypad::grid(ui, keys, &keypad::PROGRAMMER, false, is_on, colors);
+        commands.extend(keys);
+        commands
+    }
+
+    /// Lets a right-click on the answer copy it.
+    fn copy_menu(&self, ui: &Ui, colors: &Colors) -> Option<Command> {
+        self.session.copy()?;
+        // Without the focus, which would be a stop for the Tab key.
+        let id = ui.scope_id().with("copy the answer");
+        let response = ui.interact(self.answer_area, id, egui::Sense::CLICK);
+        copy_menu(&response, colors).then_some(Command::CopyAnswer)
+    }
+
+    fn header(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+        let mut command = None;
+        let mut right = rect.right();
+        let mut switch = |ui: &mut Ui, icon, name, is_on: Option<bool>| {
+            right -= 36.0;
+            let place = square(pos2(right, rect.center().y));
+            let button = Button::new(Label::Icon(icon), name);
+            let button = is_on.map_or(button, |is_on| button.marked(is_on));
+            if is_on == Some(true) {
+                ui.painter().rect_filled(place, 4.0, colors.flat[1]);
+            }
+            button.show(ui, place, colors).clicked()
+        };
+        let mode = self.session.mode();
+        if mode == Mode::Graphing {
+            if switch(ui, icons::SHOW_EVERYTHING, "Show everything", None) {
+                command = Some(Command::Act(Action::Graph(GraphAction::Everything)));
+            }
+            let is_keypad = Some(self.view.is_keypad);
+            if switch(ui, icons::KEYPAD, "Keypad", is_keypad) {
+                command = Some(Command::Keypad);
+            }
+        }
+        let mut button = |ui: &mut Ui, icon, name| switch(ui, icon, name, None);
+        if self.view.full_size.is_some() {
+            if button(ui, icons::BACK_TO_FULL_VIEW, "Back to full view") {
+                command = Some(Command::Small);
+            }
+            return command;
+        }
+        if !self.view.is_wide && mode != Mode::Graphing && button(ui, icons::HISTORY, "History") {
+            command = Some(Command::Open(Panel::History));
+        }
+        // A page in a browser cannot stay on top.
+        if !cfg!(target_arch = "wasm32") && button(ui, icons::KEEP_ON_TOP, "Keep on top") {
+            command = Some(Command::Small);
+        }
+        if mode == Mode::Converter {
+            let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+            command = units::quantity(ui, place, &self.session, colors).or(command);
+        } else {
+            title(ui, rect, mode_name(mode), colors);
+        }
+
+        let menu = Button::new(Label::Icon(icons::MENU), "Menu");
+        let menu = menu.show(ui, square(rect.left_center()), colors);
+        Popup::from_toggle_button_response(&menu).show(|ui| {
+            let size = vec2(200.0, 36.0);
+            for (icon, name, item) in [
+                (
+                    "",
+                    mode_name(Mode::Standard),
+                    Command::Act(Action::Mode(Mode::Standard)),
+                ),
+                (
+                    "",
+                    mode_name(Mode::Scientific),
+                    Command::Act(Action::Mode(Mode::Scientific)),
+                ),
+                (
+                    "",
+                    mode_name(Mode::Graphing),
+                    Command::Act(Action::Mode(Mode::Graphing)),
+                ),
+                (
+                    "",
+                    mode_name(Mode::Programmer),
+                    Command::Act(Action::Mode(Mode::Programmer)),
+                ),
+                (
+                    "",
+                    mode_name(Mode::Converter),
+                    Command::Act(Action::Mode(Mode::Converter)),
+                ),
+                (icons::SETTINGS, "Settings", Command::Settings),
+            ] {
+                let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let button = Button::new(Label::Item(icon, name), name);
+                if button.show(ui, place, colors).clicked() {
+                    command = Some(item);
+                    ui.close();
+                }
+                if name == mode_name(mode) {
+                    mark(ui, place, colors);
+                }
+            }
+        });
+        command
+    }
+
+    /// The row above the scientific keys.
+    fn functions(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+        let mut command = None;
+        let (label, name, next) = match self.session.angle() {
+            AngleUnit::Degrees => ("DEG", "Angle unit: degrees", AngleUnit::Radians),
+            AngleUnit::Radians => ("RAD", "Angle unit: radians", AngleUnit::Gradians),
+            AngleUnit::Gradians => ("GRAD", "Angle unit: gradians", AngleUnit::Degrees),
+        };
+        let button = Button::new(Label::Text(label), name).size(13.0);
+        if button.show(ui, cell(rect, 5, 1, 0, 0), colors).clicked() {
+            command = Some(Command::Act(Action::Angle(next)));
+        }
+        let place = |column| cell(rect, 5, 1, column, 0).union(cell(rect, 5, 1, column + 1, 0));
+        self.function_menus(ui, [place(1), place(3)], colors)
+            .or(command)
+    }
+
+    /// The menus of functions.
+    fn function_menus(&self, ui: &mut Ui, places: [Rect; 2], colors: &Colors) -> Option<Command> {
+        let menu = |ui: &mut Ui, place: Rect, icon, name| {
+            // In a small window, only the text fits.
+            let icon = if place.width() < 112.0 { "" } else { icon };
+            let button = Button::new(Label::Menu(icon, name), name).size(13.0);
+            button.show(ui, place, colors)
+        };
+        let button = menu(ui, places[0], icons::TRIGONOMETRY, "Trigonometry");
+        let popup = Popup::from_toggle_button_response(&button);
+        let popup = popup.close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let (is_inverse, is_hyperbolic) = (self.view.is_inverse, self.view.is_hyperbolic);
+        let pressed = popup.show(|ui| keypad::trigonometry(ui, is_inverse, is_hyperbolic, colors));
+        let command = pressed.and_then(|pressed| pressed.inner);
+        let button = menu(ui, places[1], icons::FUNCTION, "Functions");
+        let popup = Popup::from_toggle_button_response(&button);
+        let pressed = popup.show(|ui| keypad::functions(ui, colors));
+        pressed.and_then(|pressed| pressed.inner).or(command)
+    }
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Standard => "Standard",
+        Mode::Scientific => "Scientific",
+        Mode::Programmer => "Programmer",
+        Mode::Converter => "Converter",
+        Mode::Graphing => "Graphing",
+    }
+}
+
+/// Opens a menu with "Copy" on a right-click or a long press. Returns whether that was chosen.
+fn copy_menu(response: &Response, colors: &Colors) -> bool {
+    let popup = Popup::context_menu(response);
+    let pressed = popup.show(|ui| {
+        let (place, _) = ui.allocate_exact_size(vec2(120.0, 34.0), egui::Sense::hover());
+        let button = Button::new(Label::Text("Copy"), "Copy");
+        let is_pressed = button.show(ui, place, colors).clicked();
+        if is_pressed {
+            ui.close();
+        }
+        is_pressed
+    });
+    pressed.is_some_and(|pressed| pressed.inner)
+}
+
+/// Marks the chosen line of a menu.
+fn mark(ui: &Ui, place: Rect, colors: &Colors) {
+    let mark = place.left_center() + vec2(5.0, 0.0);
+    let mark = Rect::from_center_size(mark, vec2(3.0, 16.0));
+    ui.painter().rect_filled(mark, 1.5, colors.accent[0]);
+}
+
+/// The place of a button in the header, from the middle of its left edge.
+fn square(left: egui::Pos2) -> Rect {
+    Rect::from_min_size(left - vec2(0.0, 17.0), vec2(34.0, 34.0))
+}
+
+fn title(ui: &Ui, rect: Rect, text: &str, colors: &Colors) {
+    let place = rect.left_center() + vec2(44.0, 0.0);
+    let font = fonts::semibold(19.0);
+    ui.painter()
+        .text(place, Align2::LEFT_CENTER, text, font, colors.text);
+}

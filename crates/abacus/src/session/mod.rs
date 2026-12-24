@@ -1,0 +1,1011 @@
+//! Everything the calculator remembers, and how keys change it.
+
+mod answer;
+mod graph;
+mod graph_work;
+mod line;
+mod memory;
+mod saved;
+mod units;
+mod words;
+mod worker;
+
+pub use abacus_plot::{Found, Look, Measured, Number, Plane, Refused, Slope, Special, TooMany};
+pub use abacus_units::{Quantity, Unit};
+pub use abacus_words::{Answer as WordAnswer, Base, Exact, Kind, Note, Size, Word};
+pub use answer::{Job, Known, Outcome, Value, calculate};
+pub use graph::{Area, Asked, CURVES, Graph, GraphAction, GraphLine, Place, read_number};
+pub use graph_work::{GraphJob, GraphOutcome};
+pub use line::{Edit, Line};
+pub use memory::{MemoryJob, MemoryOutcome};
+pub use units::{Converted, Pair};
+pub use words::{WordEntry, WordShown, Words};
+pub use worker::{Work, Worker};
+
+use abacus_cas::{AngleUnit, Expr, Limits, Typed};
+use memory::Addition;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::ops::{Range, RangeInclusive};
+use units::Units;
+
+/// How many digits decimals can have.
+pub const DIGITS: RangeInclusive<usize> = 6..=50;
+
+/// How many entries the history can have.
+pub const HISTORY: RangeInclusive<usize> = 0..=1000;
+
+/// Which keys there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// The four operations and a few more.
+    #[default]
+    Standard,
+    /// Functions and powers too.
+    Scientific,
+    /// Whole numbers of a fixed size, in several bases.
+    Programmer,
+    /// Calculations with a unit, shown in other units.
+    Converter,
+    /// Curves in the plane.
+    Graphing,
+}
+
+/// Which colors the window has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    /// The same as other windows.
+    #[default]
+    System,
+    /// Always light.
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+/// What the owner can choose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Which colors the window has.
+    pub theme: Theme,
+    /// The color of the equals key, in red, green and blue.
+    pub accent: [u8; 3],
+    /// The mode at the start. `None` is the one used last.
+    pub start_mode: Option<Mode>,
+    /// How many digits decimals have, within [`DIGITS`].
+    pub digits: usize,
+    /// How many entries the history keeps, within [`HISTORY`].
+    pub history_limit: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            accent: [0, 95, 184],
+            start_mode: None,
+            digits: 16,
+            history_limit: 200,
+        }
+    }
+}
+
+impl Settings {
+    fn in_range(self) -> Self {
+        Self {
+            digits: self.digits.clamp(*DIGITS.start(), *DIGITS.end()),
+            history_limit: self.history_limit.min(*HISTORY.end()),
+            ..self
+        }
+    }
+}
+
+/// A memory key. The numbers count from the newest value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryKey {
+    /// Adds the answer as a new value.
+    Store,
+    /// Types a value.
+    Recall(usize),
+    /// Adds the answer to a value.
+    Add(usize),
+    /// Subtracts the answer from a value.
+    Subtract(usize),
+    /// Removes a value.
+    Forget(usize),
+    /// Removes all.
+    Clear,
+}
+
+/// A key, or a choice in a menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Changes the line.
+    Edit(Edit),
+    /// Finishes the calculation.
+    Equals,
+    /// Sets the unit of angles for what is typed next.
+    Angle(AngleUnit),
+    /// Changes the mode. Programmer mode has its own line, answer and memory.
+    Mode(Mode),
+    /// Sets the base of programmer mode, and writes its line in it.
+    Base(Base),
+    /// Sets the size of words.
+    Size(Size),
+    /// Sets whether words can be negative.
+    Signed(bool),
+    /// Changes one bit of the answer in programmer mode, counted from the lowest.
+    Flip(u32),
+    /// Chooses what the converter converts. Each quantity remembers its units.
+    Quantity(Quantity),
+    /// Chooses the unit of the line. That of the answer swaps both.
+    From(&'static Unit),
+    /// Chooses the unit of the answer. That of the line swaps both.
+    To(&'static Unit),
+    /// Exchanges the units.
+    Swap,
+    /// Changes the settings.
+    Change(Settings),
+    /// Does something with the memory.
+    Memory(MemoryKey),
+    /// Brings back an entry of the history, counted from the oldest.
+    Recall(usize),
+    /// Removes an entry of the history.
+    Forget(usize),
+    /// Removes the whole history.
+    ClearHistory,
+    /// Changes the graph.
+    Graph(GraphAction),
+}
+
+/// An answer in its exact and decimal forms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The exact value. Its angles are in radians.
+    pub expr: Expr,
+    /// The unit of angles that the exact form is written in.
+    pub angle: AngleUnit,
+    /// The exact form as text. Left out when it is very long.
+    pub exact: Option<String>,
+    /// The same, taken apart for drawing.
+    pub drawn: Option<Typed>,
+    /// The decimal form. Left out when there is none, as for `2x`.
+    pub decimal: Option<DecimalText>,
+    /// Whether the decimal form is the main one.
+    pub decimal_first: bool,
+}
+
+impl Answer {
+    /// The exact value.
+    pub fn value(&self) -> Value {
+        Value {
+            expr: self.expr.clone(),
+            is_decimal: self.decimal_first,
+        }
+    }
+}
+
+/// A finished line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    /// One of standard or scientific mode.
+    Exact(ExactEntry),
+    /// One of programmer mode.
+    Word(WordEntry),
+}
+
+impl Entry {
+    /// The text of the line.
+    pub fn line(&self) -> &str {
+        match self {
+            Self::Exact(entry) => &entry.line,
+            Self::Word(entry) => &entry.line,
+        }
+    }
+
+    /// Whether both are the same calculation.
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Exact(a), Self::Exact(b)) => {
+                // The unit of the answer makes no difference, but that of the line does.
+                let from =
+                    |entry: &ExactEntry| entry.converted.as_ref().map(|converted| converted.0.from);
+                a.line == b.line
+                    && a.known == b.known
+                    && a.answer.angle == b.answer.angle
+                    && from(a) == from(b)
+            }
+            (Self::Word(a), Self::Word(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// A finished line of standard or scientific mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExactEntry {
+    /// The text.
+    pub line: String,
+    /// The values of the names it uses, such as `ans`.
+    pub known: Vec<Known>,
+    /// The answer.
+    pub answer: Answer,
+    /// The units of the converter, and the answer in the second one.
+    pub converted: Option<Box<(Pair, Answer)>>,
+}
+
+/// A decimal number as text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecimalText {
+    /// The number.
+    pub text: String,
+    /// Whether it differs from the exact value.
+    pub rounded: bool,
+}
+
+impl DecimalText {
+    /// The number, with `…` after its digits if it was rounded.
+    pub fn marked(&self) -> String {
+        let end = self.text.find('e').unwrap_or(self.text.len());
+        let (digits, exponent) = self.text.split_at(end);
+        let mark = if self.rounded { "…" } else { "" };
+        format!("{digits}{mark}{exponent}")
+    }
+}
+
+/// Why a line has no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+    /// What is wrong, in plain words.
+    pub message: String,
+    /// Which part of the line is wrong, in bytes. It is empty when something is missing there.
+    pub span: Option<Range<usize>>,
+}
+
+/// What stands below the line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Shown {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// The answer so far, while typing.
+    Preview(Answer),
+    /// The answer after `=`.
+    Final(Answer),
+    /// What is wrong, after `=`.
+    Mistake(Mistake),
+}
+
+/// The state of the calculator.
+pub struct Session {
+    line: Line,
+    shown: Shown,
+    /// Whether the line is finished, so that typing starts the next one.
+    is_done: bool,
+    is_working: bool,
+    /// Whether the outcome of the newest job is still to come.
+    is_waiting: bool,
+    /// The part of the line that was just closed with a bracket. Its value is shown until something
+    /// else happens.
+    closed: Option<Range<usize>>,
+    /// The number of the newest job.
+    newest: u64,
+    /// The latest answer.
+    latest: Option<Value>,
+    /// What `ans` and recalled memory stand for in the line.
+    known: Vec<Known>,
+    /// How often a name lost its value.
+    renames: u64,
+    angle: AngleUnit,
+    /// The unit the line was finished with.
+    line_angle: AngleUnit,
+    mode: Mode,
+    /// The mode to go back to for a line that is not of programmer mode.
+    exact_mode: Mode,
+    words: Words,
+    units: Units,
+    graph: Graph,
+    /// Whether the line is finished, but typing changes it: it came from the history, or its
+    /// cursor was moved.
+    is_recalled: bool,
+    /// The units that the newest job was sent with.
+    job_pair: Option<Pair>,
+    /// The units of a line that is being finished after the converter was left.
+    left_pair: Option<Pair>,
+    /// The latest answer in other units.
+    converted: Option<Converted>,
+    /// The same for 0, which an empty line stands for.
+    zero: Option<Converted>,
+    settings: Settings,
+    /// The oldest is first.
+    history: Vec<Entry>,
+    /// The newest is first.
+    memory: Vec<Answer>,
+    /// What is still to be added to it. The oldest is first.
+    additions: VecDeque<Addition>,
+    /// Where the sum goes that is being calculated.
+    adding_to: Option<usize>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            line: Line::default(),
+            shown: Shown::Nothing,
+            is_done: false,
+            is_working: false,
+            is_waiting: false,
+            closed: None,
+            newest: 0,
+            latest: None,
+            known: Vec::new(),
+            renames: 0,
+            angle: AngleUnit::Degrees,
+            line_angle: AngleUnit::Degrees,
+            mode: Mode::Standard,
+            exact_mode: Mode::Standard,
+            words: Words::default(),
+            units: Units::default(),
+            graph: Graph::default(),
+            is_recalled: false,
+            job_pair: None,
+            left_pair: None,
+            converted: None,
+            zero: None,
+            settings: Settings::default(),
+            history: Vec::new(),
+            memory: Vec::new(),
+            additions: VecDeque::new(),
+            adding_to: None,
+        }
+    }
+}
+
+impl Session {
+    /// The line of the mode that is on.
+    pub fn line(&self) -> &Line {
+        match self.mode {
+            Mode::Programmer => &self.words.line,
+            Mode::Graphing => self.graph.line(),
+            _ => &self.line,
+        }
+    }
+
+    /// The graph.
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    /// What has to be worked out for the graph since the last time. Give the outcomes to
+    /// [`Session::finish_graph`]. Outside of graphing mode there is nothing to do.
+    pub fn graph_jobs(&mut self) -> Vec<GraphJob> {
+        if self.is_graphing() {
+            self.graph.jobs()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Takes the outcome of a job for the graph. What does not fit any more is ignored.
+    pub fn finish_graph(&mut self, outcome: GraphOutcome) {
+        self.graph.finish(outcome);
+    }
+
+    /// The state of programmer mode.
+    pub fn words(&self) -> &Words {
+        &self.words
+    }
+
+    fn is_programmer(&self) -> bool {
+        self.mode == Mode::Programmer
+    }
+
+    fn is_graphing(&self) -> bool {
+        self.mode == Mode::Graphing
+    }
+
+    /// Whether the mode has a line of its own.
+    fn is_apart(&self) -> bool {
+        self.is_programmer() || self.is_graphing()
+    }
+
+    /// What stands below the line in standard and scientific mode.
+    pub fn shown(&self) -> &Shown {
+        &self.shown
+    }
+
+    /// Whether `=` was pressed and the answer is not there yet.
+    pub fn is_working(&self) -> bool {
+        self.is_working && !self.is_apart()
+    }
+
+    /// Whether the outcome of a job is still to come.
+    pub fn is_waiting(&self) -> bool {
+        self.is_waiting && !self.is_apart()
+    }
+
+    /// The part of the line whose value is shown in place of the answer, after a bracket was closed.
+    pub fn closed(&self) -> Option<Range<usize>> {
+        match self.mode {
+            Mode::Programmer => self.words.closed.clone(),
+            Mode::Graphing | Mode::Converter => None,
+            _ => self.closed.clone(),
+        }
+    }
+
+    /// The unit of angles.
+    pub fn angle(&self) -> AngleUnit {
+        self.angle
+    }
+
+    /// The mode.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The settings.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The finished lines, oldest first.
+    pub fn history(&self) -> &[Entry] {
+        &self.history
+    }
+
+    /// The units of the converter.
+    pub fn pair(&self) -> Pair {
+        self.units.pair()
+    }
+
+    /// The answer in other units, in the converter. An empty line counts as 0.
+    pub fn converted(&self) -> Option<&Converted> {
+        let has_answer = matches!(self.shown, Shown::Preview(_) | Shown::Final(_));
+        let converted = if self.line.text().trim().is_empty() {
+            self.zero.as_ref()
+        } else {
+            self.converted.as_ref().filter(|_| has_answer)
+        };
+        converted.filter(|converted| Some(converted.pair) == self.wanted_pair())
+    }
+
+    /// The units that a job needs in this mode.
+    fn wanted_pair(&self) -> Option<Pair> {
+        (self.mode == Mode::Converter).then(|| self.pair())
+    }
+
+    /// The latest one of standard and scientific mode.
+    pub fn exact_mode(&self) -> Mode {
+        self.exact_mode
+    }
+
+    /// The stored values of standard and scientific mode, newest first.
+    pub fn memory(&self) -> &[Answer] {
+        &self.memory
+    }
+
+    /// The answer of the line as it is now.
+    fn answer(&self) -> Option<&Answer> {
+        match &self.shown {
+            // That of an older line may still be there.
+            _ if self.is_waiting => None,
+            Shown::Final(answer) | Shown::Preview(answer) => Some(answer),
+            Shown::Nothing | Shown::Mistake(_) => None,
+        }
+    }
+
+    /// The answer as it is shown: in the converter, the converted one.
+    fn main_answer(&self) -> Option<&Answer> {
+        let answer = self.answer()?;
+        if self.mode != Mode::Converter {
+            return Some(answer);
+        }
+        self.converted().map(|converted| &converted.answer)
+    }
+
+    /// The main form of the answer, as text that can be typed back.
+    pub fn copy(&self) -> Option<String> {
+        if self.is_programmer() {
+            let answer = self.words.answer()?;
+            return Some(answer.word.to_code(self.words.base));
+        }
+        if self.is_graphing() {
+            return None;
+        }
+        let answer = self.main_answer()?;
+        let decimal = answer.decimal.as_ref().map(|decimal| &decimal.text);
+        let (first, second) = if answer.decimal_first {
+            (decimal, answer.exact.as_ref())
+        } else {
+            (answer.exact.as_ref(), decimal)
+        };
+        first.or(second).cloned()
+    }
+
+    /// Does what a key or a menu says. Returns a job if something must be calculated. Give its
+    /// outcome to [`Session::finish`].
+    pub fn act(&mut self, action: Action) -> Option<Job> {
+        match action {
+            Action::Edit(edit) if self.is_programmer() => {
+                self.words.edit(&edit);
+                None
+            }
+            Action::Equals if self.is_programmer() => {
+                if let Some(entry) = self.words.equals() {
+                    self.push(Entry::Word(entry));
+                }
+                None
+            }
+            Action::Memory(key) if self.is_programmer() => {
+                self.words.use_memory(key);
+                None
+            }
+            Action::Edit(edit) if self.is_graphing() => {
+                self.graph.edit(&edit);
+                None
+            }
+            Action::Equals if self.is_graphing() => {
+                self.graph.enter();
+                None
+            }
+            Action::Memory(_) if self.is_graphing() => None,
+            Action::Graph(action) => {
+                let before = self.graph.chosen_id();
+                self.graph.act(action);
+                if self.graph.chosen_id() != before {
+                    // Undo must not bring back another line.
+                    self.renames += 1;
+                }
+                None
+            }
+            Action::Base(base) => {
+                self.words.set_base(base);
+                None
+            }
+            Action::Size(size) => {
+                self.words.set_size(size);
+                None
+            }
+            Action::Signed(signed) => {
+                self.words.set_signed(signed);
+                None
+            }
+            Action::Flip(bit) => {
+                self.words.flip(bit);
+                None
+            }
+            Action::Edit(edit) => self.edit(&edit),
+            Action::Equals => {
+                if self.is_done || self.is_working || self.line.text().trim().is_empty() {
+                    return None;
+                }
+                self.line_angle = self.angle;
+                self.is_working = true;
+                self.is_recalled = false;
+                self.closed = None;
+                Some(self.job(true))
+            }
+            Action::Angle(angle) => {
+                self.angle = angle;
+                if self.is_done || self.is_working {
+                    return None;
+                }
+                self.preview()
+            }
+            Action::Mode(mode) => {
+                self.set_mode(mode);
+                self.convert()
+            }
+            Action::Quantity(quantity) => {
+                self.units.quantity = quantity;
+                self.convert()
+            }
+            Action::From(unit) => {
+                self.units.set_from(unit);
+                self.convert()
+            }
+            Action::To(unit) => {
+                self.units.set_to(unit);
+                self.convert()
+            }
+            Action::Swap => {
+                self.units.swap();
+                self.convert()
+            }
+            Action::Change(settings) => {
+                let digits = self.settings.digits;
+                self.settings = settings.in_range();
+                self.trim_history();
+                if self.settings.digits == digits {
+                    return None;
+                }
+                self.convert_zero();
+                if self.is_empty() {
+                    None
+                } else if self.is_done || self.is_working {
+                    Some(self.job(true))
+                } else {
+                    self.preview()
+                }
+            }
+            Action::Memory(key) => self.use_memory(key),
+            Action::Recall(index) => {
+                let entry = match self.history.get(index)?.clone() {
+                    Entry::Exact(entry) => entry,
+                    Entry::Word(entry) => {
+                        self.set_mode(Mode::Programmer);
+                        self.words.recall(entry);
+                        return None;
+                    }
+                };
+                if let Some(converted) = &entry.converted {
+                    self.units.set(converted.0);
+                    self.set_mode(Mode::Converter);
+                } else if !matches!(self.mode, Mode::Standard | Mode::Scientific) {
+                    self.set_mode(self.exact_mode);
+                }
+                self.line = Line::new(&entry.line);
+                self.closed = None;
+                self.angle = entry.answer.angle;
+                self.line_angle = self.angle;
+                self.set_known(entry.known);
+                self.shown = Shown::Final(entry.answer);
+                self.is_recalled = true;
+                self.left_pair = None;
+                self.is_done = false;
+                self.is_working = false;
+                self.is_waiting = false;
+                self.newest += 1;
+                // The other units follow.
+                self.converted = entry.converted.map(|converted| {
+                    let (pair, answer) = *converted;
+                    Converted {
+                        pair,
+                        answer,
+                        others: Vec::new(),
+                    }
+                });
+                self.job_pair = None;
+                self.convert()
+            }
+            Action::Forget(index) => {
+                if index < self.history.len() {
+                    self.history.remove(index);
+                }
+                None
+            }
+            Action::ClearHistory => {
+                self.history.clear();
+                None
+            }
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        let is_apart = |mode| matches!(mode, Mode::Programmer | Mode::Graphing);
+        if mode != self.mode && (is_apart(mode) || is_apart(self.mode)) {
+            // Undo must not bring back a line of the other mode.
+            self.renames += 1;
+        }
+        if matches!(mode, Mode::Standard | Mode::Scientific) {
+            self.exact_mode = mode;
+        }
+        self.mode = mode;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.line.text().trim().is_empty()
+    }
+
+    /// Calculates the line again if the converter needs other units than before, or none.
+    fn convert(&mut self) -> Option<Job> {
+        self.convert_zero();
+        if self.is_apart() || self.is_empty() {
+            return None;
+        }
+        let wanted = self.wanted_pair();
+        if self.is_working && wanted.is_none() {
+            // The line keeps its units in the history.
+            if self.left_pair.is_some() || self.job_pair.is_none() {
+                return None;
+            }
+            self.left_pair = self.job_pair;
+        } else if wanted == self.job_pair && self.left_pair.is_none() {
+            return None;
+        } else {
+            self.left_pair = None;
+        }
+        let answer = self.answer().filter(|_| self.closed.is_none()).cloned();
+        let is_final = self.is_done || self.is_working || self.is_recalled;
+        if !is_final && !matches!(self.shown, Shown::Preview(_)) {
+            return self.preview();
+        }
+        Some(Job {
+            answer,
+            ..self.job(is_final)
+        })
+    }
+
+    fn convert_zero(&mut self) {
+        self.zero = self.wanted_pair().and_then(|pair| {
+            let (zero, digits) = (Expr::integer(0), self.settings.digits);
+            units::convert(&zero, pair, self.angle, digits, &Limits::DEFAULT).ok()
+        });
+    }
+
+    fn use_memory(&mut self, key: MemoryKey) -> Option<Job> {
+        match key {
+            MemoryKey::Store => {
+                if let Some(answer) = self.main_answer() {
+                    self.memory.insert(0, answer.clone());
+                }
+            }
+            MemoryKey::Add(index) => self.add_to_memory(index, false),
+            MemoryKey::Subtract(index) => self.add_to_memory(index, true),
+            MemoryKey::Recall(index) => {
+                let value = self.memory.get(index)?.value();
+                if self.is_done {
+                    self.line = Line::default();
+                    self.forget_known();
+                    self.is_done = false;
+                }
+                let name = self.name_for(value);
+                return self.edit(&Edit::Name(name));
+            }
+            MemoryKey::Forget(index) => {
+                if index < self.memory.len() {
+                    self.memory.remove(index);
+                }
+            }
+            MemoryKey::Clear => self.memory.clear(),
+        }
+        None
+    }
+
+    /// Adds the answer to a stored value later, or stores it if there is none.
+    fn add_to_memory(&mut self, index: usize, is_subtracted: bool) {
+        let Some(answer) = self.main_answer() else {
+            return;
+        };
+        let addition = Addition {
+            index,
+            is_subtracted,
+            value: answer.value(),
+            angle: answer.angle,
+            digits: self.settings.digits,
+        };
+        self.additions.push_back(addition);
+    }
+
+    /// Whether something is still to be added to the memory. Other memory keys should wait then.
+    pub fn is_adding(&self) -> bool {
+        self.adding_to.is_some() || !self.additions.is_empty()
+    }
+
+    /// The next sum for the memory, unless one is being calculated. Give its outcome to
+    /// [`Session::finish_memory`].
+    pub fn memory_job(&mut self) -> Option<MemoryJob> {
+        if self.adding_to.is_some() {
+            return None;
+        }
+        let addition = self.additions.pop_front()?;
+        self.adding_to = Some(addition.index);
+        Some(MemoryJob {
+            stored: self.memory.get(addition.index).map(Answer::value),
+            addition,
+        })
+    }
+
+    /// Takes a sum. One past the limits changes nothing.
+    pub fn finish_memory(&mut self, outcome: MemoryOutcome) {
+        let (Some(index), Some(sum)) = (self.adding_to.take(), outcome.0) else {
+            return;
+        };
+        match self.memory.get_mut(index) {
+            Some(stored) => *stored = sum,
+            None => self.memory.insert(0, sum),
+        }
+    }
+
+    /// A name for a value in this line: `m1`, or the next one that is free.
+    fn name_for(&mut self, value: Value) -> String {
+        let is_used = |name: &str| {
+            let in_line = line::names(self.line.text());
+            in_line.iter().any(|(used, _)| *used == name)
+        };
+        let mut number = 1;
+        loop {
+            let name = format!("m{number}");
+            match self.known.iter().find(|known| known.name == name) {
+                Some(known) if known.value == value => return name,
+                None if !is_used(&name) => {
+                    self.known.push(Known {
+                        name: name.clone(),
+                        value,
+                    });
+                    return name;
+                }
+                _ => number += 1,
+            }
+        }
+    }
+
+    /// From here on, only `ans` has a value: the latest answer.
+    fn forget_known(&mut self) {
+        let ans = self.latest.iter().map(|value| Known {
+            name: "ans".into(),
+            value: value.clone(),
+        });
+        self.set_known(ans.collect());
+    }
+
+    fn set_known(&mut self, known: Vec<Known>) {
+        if !self.known.iter().all(|old| known.contains(old)) {
+            self.renames += 1;
+        }
+        self.known = known;
+    }
+
+    /// Changes whenever a name lost its value or got another. Lines from before must not come
+    /// back then, or they would get another answer.
+    pub fn renames(&self) -> u64 {
+        self.renames + self.words.renames
+    }
+
+    fn trim_history(&mut self) {
+        let extra = (self.history.len()).saturating_sub(self.settings.history_limit);
+        self.history.drain(..extra);
+    }
+
+    /// Adds a finished line to the history, unless it is there already as the newest.
+    fn push(&mut self, entry: Entry) {
+        if self.history.last().is_some_and(|last| last.is_same(&entry)) {
+            self.history.pop();
+        }
+        self.history.push(entry);
+        self.trim_history();
+    }
+
+    /// Puts the finished line into the history. If it is not new, only its own entry changes, if
+    /// that is still the newest.
+    fn remember(&mut self, answer: &Answer, is_new: bool) {
+        let line = self.line.text().to_string();
+        let names = line::names(&line);
+        let is_used = |known: &&Known| names.iter().any(|(name, _)| *name == known.name);
+        let known = self.known.iter().filter(is_used).cloned().collect();
+        let answer = answer.clone();
+        let converted = self.converted.as_ref();
+        let entry = Entry::Exact(ExactEntry {
+            line,
+            known,
+            answer,
+            converted: converted
+                .map(|converted| Box::new((converted.pair, converted.answer.clone()))),
+        });
+        if is_new || self.history.last().is_some_and(|last| last.is_same(&entry)) {
+            self.push(entry);
+        }
+    }
+
+    fn edit(&mut self, edit: &Edit) -> Option<Job> {
+        let before = self.line.clone();
+        if self.is_done {
+            if edit.is_space() {
+                return None;
+            }
+            self.start_line(edit);
+        }
+        if let Edit::Insert(text) = edit
+            && text.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+            && !(self.line.is_in_exponent() && !text.starts_with('.'))
+            && let Some(name) = self.line.name_before()
+            && (matches!(name, "e" | "pi") || self.known.iter().any(|known| known.name == name))
+        {
+            // `ans2` would be another name.
+            self.line.edit(&Edit::Insert("×".into()));
+        }
+        self.line.edit(edit);
+        if self.line == before {
+            return None;
+        }
+        self.is_recalled |= self.is_done;
+        self.is_done = false;
+        let had_closed = self.closed.take().is_some();
+        self.closed = self.line.closed_by(edit);
+        if self.line.text() == before.text() && !had_closed {
+            return None;
+        }
+        self.preview()
+    }
+
+    /// Makes room for the next line, unless the edit repairs the finished one.
+    fn start_line(&mut self, edit: &Edit) {
+        let start = match edit {
+            Edit::Insert(text) => {
+                let continues = ['+', '-', '−', '*', '×', '·', '/', '÷', '^', '!', '%'];
+                if text.trim_start().starts_with(continues) {
+                    "ans"
+                } else {
+                    ""
+                }
+            }
+            Edit::Square | Edit::Cube | Edit::Reciprocal | Edit::Negate | Edit::CallWith(_) => {
+                "ans"
+            }
+            Edit::Name(_) | Edit::Call(_) | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Exponent
+            | Edit::Backspace
+            | Edit::Delete
+            | Edit::Select { .. }
+            | Edit::Write { .. } => return,
+        };
+        self.line = Line::new(start);
+        self.forget_known();
+    }
+
+    fn preview(&mut self) -> Option<Job> {
+        self.is_working = false;
+        self.is_recalled = false;
+        self.left_pair = None;
+        if self.line.text().trim().is_empty() {
+            self.newest += 1;
+            self.is_waiting = false;
+            self.shown = Shown::Nothing;
+            self.forget_known();
+            return None;
+        }
+        // An older preview stays for the moment that the new one takes, to avoid flicker.
+        if !matches!(self.shown, Shown::Preview(_)) {
+            self.shown = Shown::Nothing;
+        }
+        self.line_angle = self.angle;
+        Some(self.job(false))
+    }
+
+    fn job(&mut self, is_final: bool) -> Job {
+        let line = self.line.text();
+        let closed = self.closed().filter(|_| !is_final);
+        let line = closed.map_or(line, |closed| &line[closed]).to_string();
+        self.newest += 1;
+        self.is_waiting = true;
+        self.job_pair = self.wanted_pair();
+        Job {
+            id: self.newest,
+            line,
+            known: self.known.clone(),
+            angle: self.line_angle,
+            digits: self.settings.digits,
+            answer: None,
+            pair: self.job_pair.or(self.left_pair),
+            must_convert: self.job_pair.is_some(),
+            is_final,
+        }
+    }
+
+    /// Takes the outcome of a job. All but the newest are ignored.
+    pub fn finish(&mut self, outcome: Outcome) {
+        if outcome.id != self.newest {
+            return;
+        }
+        self.is_waiting = false;
+        let is_new = self.is_working;
+        // A recalled line stays as it is when only its units change.
+        let is_final = is_new || self.is_done || self.is_recalled;
+        self.is_working = false;
+        self.left_pair = None;
+        self.converted = outcome.converted;
+        self.shown = match outcome.result {
+            Ok(answer) if is_final && !is_new && !self.is_done => Shown::Final(answer),
+            Ok(answer) if is_final => {
+                self.is_done = true;
+                self.latest = Some(answer.value());
+                self.remember(&answer, is_new);
+                Shown::Final(answer)
+            }
+            Ok(answer) => Shown::Preview(answer),
+            Err(mistake) if is_final => Shown::Mistake(mistake),
+            Err(_) => Shown::Nothing,
+        };
+    }
+}

@@ -1,0 +1,2981 @@
+//! The window, driven by clicks and keys.
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
+
+use abacus::session::{
+    Action, Base, GraphAction, Kind, Look, Mode, Quantity, Session, Settings, Shown, Size, Theme,
+    WordShown,
+};
+use abacus::ui::{App, keypad};
+use abacus_cas::AngleUnit;
+use eframe::egui::epaint::ColorMode;
+use eframe::egui::{
+    Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect,
+    Shape, TouchPhase, Vec2, ViewportId, vec2,
+};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use std::time::{Duration, Instant};
+
+type Window = Harness<'static, App>;
+
+fn window_with(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = Harness::builder()
+        .with_size(vec2(size.0, size.1))
+        .with_os(eframe::egui::os::OperatingSystem::Windows)
+        // As long as real frames, more or less.
+        .with_step_dt(0.01)
+        .with_max_steps(100)
+        .build_eframe(|cc| {
+            let mut session = Session::default();
+            let settings = Settings {
+                theme,
+                ..Settings::default()
+            };
+            session.act(Action::Change(settings));
+            App::with_session(&cc.egui_ctx, session)
+        });
+    settle(&mut window);
+    window
+}
+
+fn window() -> Window {
+    window_with((340.0, 580.0), Theme::Dark)
+}
+
+/// Runs until every answer is there and nothing moves.
+fn settle(window: &mut Window) {
+    let start = Instant::now();
+    loop {
+        window.run();
+        let session = window.state().session();
+        let is_drawing = session.mode() == Mode::Graphing && session.graph().is_working();
+        if !session.is_waiting() && !session.is_adding() && !is_drawing {
+            window.run();
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "no answer");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn click(window: &mut Window, names: &[&str]) {
+    for name in names {
+        window.get_by_label(name).click();
+        settle(window);
+    }
+}
+
+fn type_in(window: &mut Window, text: &str) {
+    for character in text.chars() {
+        window.event(Event::Text(character.into()));
+    }
+    settle(window);
+}
+
+fn press(window: &mut Window, key: Key) {
+    window.key_press(key);
+    settle(window);
+}
+
+fn line(window: &Window) -> String {
+    window.state().session().line().text().into()
+}
+
+fn answer(window: &Window) -> String {
+    window.state().session().copy().unwrap_or_default()
+}
+
+fn is_final(window: &Window) -> bool {
+    matches!(window.state().session().shown(), Shown::Final(_))
+}
+
+/// What was copied in the last step.
+fn copied(window: &mut Window) -> Option<String> {
+    window.event(Event::Copy);
+    window.step();
+    let commands = &window.output().platform_output.commands;
+    commands.iter().find_map(|command| match command {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn clicks_and_keys_do_the_same() {
+    let mut window = window();
+    click(&mut window, &["7", "Multiply", "8"]);
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("7×8", "56")
+    );
+    assert!(!is_final(&window));
+    click(&mut window, &["Equals"]);
+    assert!(is_final(&window));
+    window.get_by_label("Answer: 56");
+
+    let mut window = window_with((340.0, 580.0), Theme::Dark);
+    type_in(&mut window, "7*8");
+    assert_eq!(line(&window), "7×8");
+    press(&mut window, Key::Enter);
+    assert!(is_final(&window) && answer(&window) == "56");
+    // After a click on a key, typing still goes to the line.
+    click(&mut window, &["Clear", "1"]);
+    type_in(&mut window, "2/3=");
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("12÷3", "4")
+    );
+    press(&mut window, Key::Backspace);
+    assert_eq!(line(&window), "12÷");
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn the_cursor_can_move() {
+    let mut window = window();
+    type_in(&mut window, "125");
+    press(&mut window, Key::ArrowLeft);
+    type_in(&mut window, "+");
+    click(&mut window, &["3"]);
+    assert_eq!(line(&window), "12+35");
+    press(&mut window, Key::Home);
+    press(&mut window, Key::Delete);
+    assert_eq!(line(&window), "2+35");
+    // A click at the far left of the line goes to its start.
+    let field = window.get_by_label("Calculation").rect();
+    window.drag_at(field.right_center() - vec2(1.0, 0.0));
+    window.drop_at(field.right_center() - vec2(1.0, 0.0));
+    settle(&mut window);
+    type_in(&mut window, "9");
+    assert_eq!(line(&window), "2+359");
+    window.event(Event::Paste("√(4)\n".into()));
+    settle(&mut window);
+    assert_eq!(line(&window), "2+359√(4) ");
+}
+
+#[test]
+fn the_answer_or_the_selection_is_copied() {
+    let mut window = window();
+    type_in(&mut window, "√(8)/6=");
+    assert_eq!(copied(&mut window).as_deref(), Some("sqrt(2)/3"));
+    type_in(&mut window, "1234567*2=");
+    assert_eq!(copied(&mut window).as_deref(), Some("2469134"));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(&mut window);
+    assert_eq!(copied(&mut window).as_deref(), Some("1234567×2"));
+    press(&mut window, Key::Escape);
+    assert_eq!(copied(&mut window), None);
+}
+
+#[test]
+fn large_answers_stay_in_their_place() {
+    let mut window = window();
+    let place = |window: &Window| -> Vec<Rect> {
+        let names = ["Percent", "Equals", "Memory store", "Calculation"];
+        names.map(|name| window.get_by_label(name).rect()).to_vec()
+    };
+    let before = place(&window);
+    let nested = "√(1+".repeat(20) + "x";
+    let terms: String = (1..40).map(|n| format!("x^{n}+")).collect::<String>() + "1";
+    for text in [
+        "50!",
+        "1/3^50",
+        "200!",
+        "2^0.5",
+        &nested,
+        &terms,
+        "(1/(1+1/(1+1/x)))^x",
+    ] {
+        press(&mut window, Key::Escape);
+        window.event(Event::Paste(text.into()));
+        settle(&mut window);
+        assert_eq!(place(&window), before, "{text}");
+        press(&mut window, Key::Enter);
+        assert_ne!(answer(&window), "", "{text}");
+        assert_eq!(place(&window), before, "{text}");
+        let area = window.state().answer_area();
+        assert!(area.top() >= before[3].bottom() && area.bottom() <= before[2].top());
+    }
+}
+
+#[test]
+fn a_long_line_scrolls_to_the_cursor() {
+    let mut window = window();
+    window.event(Event::Paste("1+".repeat(80) + "1"));
+    settle(&mut window);
+    // The end is in view, so a click near the right side goes near the end.
+    let field = window.get_by_label("Calculation").rect();
+    let place = field.right_center() - vec2(30.0, 0.0);
+    window.drag_at(place);
+    window.drop_at(place);
+    settle(&mut window);
+    let (_, cursor) = window.state().session().line().selection();
+    assert!((150..161).contains(&cursor), "{cursor}");
+}
+
+#[test]
+fn mistakes_are_explained() {
+    let mut window = window();
+    type_in(&mut window, "2+");
+    assert!(window.query_by_label_contains("missing").is_none());
+    press(&mut window, Key::Enter);
+    window.get_by_label("Something is missing at the end");
+    type_in(&mut window, "3");
+    assert!(window.query_by_label_contains("missing").is_none());
+}
+
+#[test]
+fn nothing_is_drawn_while_nothing_happens() {
+    let mut window = window();
+    type_in(&mut window, "√(8)/6=");
+    // The thread wakes the window a moment after the answer may already have been picked up.
+    std::thread::sleep(Duration::from_millis(100));
+    window.run_steps(5);
+    for _ in 0..60 {
+        window.step();
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX, "it asked for another frame");
+    }
+}
+
+#[test]
+fn the_state_is_kept() {
+    let mut window = window();
+    type_in(&mut window, "1/3=");
+    click(&mut window, &["Memory store"]);
+    let mut storage = Files::default();
+    eframe::App::save(window.state_mut(), &mut storage);
+    assert!(storage.0.values().any(|text| text.contains("1/3")));
+}
+
+#[derive(Default)]
+struct Files(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for Files {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+/// Pictures approved by the owner. `UPDATE_SNAPSHOTS=1 cargo test` makes new ones.
+#[test]
+fn pictures_of_the_standard_mode() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        window.snapshot(format!("standard-empty-{name}"));
+        type_in(&mut window, "√(8)/6=");
+        window.snapshot(format!("standard-answer-{name}"));
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "2×(3+)=");
+        window.snapshot(format!("standard-mistake-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+/// The next line may be typed before the answer is there.
+#[test]
+fn quick_typing_does_not_join_two_lines() {
+    let mut window = window();
+    let slow = format!("({}1)^4", "sin(x)+√(x)+".repeat(6));
+    let events = [&slow, "=", "1/3", "="].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    let history = window.state().session().history();
+    let lines: Vec<_> = history.iter().map(|entry| entry.line()).collect();
+    assert_eq!(lines, [slow.as_str(), "1÷3"]);
+}
+
+#[test]
+fn a_slow_calculation_says_so_by_itself() {
+    let mut window = window();
+    let roots: Vec<_> = (0..100)
+        .map(|i| format!("√(10^200+{})", 2 * i + 1))
+        .collect();
+    let events = [&roots.join("+"), "="].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(events);
+    window.step();
+    let start = Instant::now();
+    while window.query_by_label("Working").is_none() {
+        assert!(window.state().session().is_working(), "it was not slow");
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert!(delay <= Duration::from_millis(200), "nothing would draw it");
+        assert!(start.elapsed() < Duration::from_secs(20));
+        window.step();
+    }
+    // The line can be changed meanwhile.
+    type_in(&mut window, "+1");
+    assert!(line(&window).ends_with(")+1") && !is_final(&window));
+}
+
+/// A line that takes a second or more.
+fn slow_line() -> String {
+    let roots: Vec<_> = (0..100)
+        .map(|i| format!("√(10^200+{})", 2 * i + 1))
+        .collect();
+    roots.join("+")
+}
+
+fn control(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }
+}
+
+#[test]
+fn what_was_held_stays_for_the_next_line() {
+    let mut window = window();
+    let slow = slow_line();
+    let events = [&slow, "=", "+7"].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(events);
+    while window.query_by_label("Working").is_none() {
+        window.step();
+    }
+    window.event(Event::Text("0".into()));
+    window.step();
+    window.step();
+    assert_eq!(line(&window), slow);
+    settle(&mut window);
+    assert_eq!(line(&window), "ans+70");
+
+    // Clearing gives up on all of it.
+    press(&mut window, Key::Escape);
+    let events = [&slow, "=", "+7"].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(events);
+    window.step();
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn copy_and_memory_wait_for_the_answer() {
+    let mut window = window();
+    let typed = [
+        Event::Text("1+1".into()),
+        control(Key::M),
+        Event::Text("0".into()),
+        Event::Copy,
+    ];
+    window.input_mut().events.extend(typed);
+    let mut copied = None;
+    for _ in 0..200 {
+        window.step();
+        for command in &window.output().platform_output.commands {
+            if let eframe::egui::OutputCommand::CopyText(text) = command {
+                copied = Some(text.clone());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(copied.as_deref(), Some("11"));
+    let memory = window.state().session().memory();
+    assert_eq!(memory[0].exact.as_deref(), Some("2"));
+}
+
+#[test]
+fn an_older_preview_disappears_when_the_new_one_is_slow() {
+    let mut window = window();
+    let terms: Vec<_> = (0..60).map(|i| format!("tan(10^900+{i})")).collect();
+    window.event(Event::Paste("1+1".into()));
+    settle(&mut window);
+    window.get_by_label("Answer: 2");
+    window.event(Event::Paste(format!("+{}", terms.join("+"))));
+    for _ in 0..25 {
+        window.step();
+    }
+    assert!(window.state().session().is_waiting(), "it was not slow");
+    assert!(window.query_by_label("Answer: 2").is_none());
+}
+
+#[test]
+fn undo_never_changes_what_a_name_stands_for() {
+    let mut window = window();
+    // Undo goes back to where the line rested for a second.
+    for text in ["5=", "+1=", "*2="] {
+        type_in(&mut window, text);
+        window.run_steps(120);
+    }
+    assert_eq!(line(&window), "ans×2");
+    assert_eq!(answer(&window), "12");
+    for _ in 0..4 {
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        settle(&mut window);
+        assert_ne!(line(&window), "ans+1");
+    }
+    // Within a line it works.
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "12");
+    window.run_steps(120);
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+    window.run_steps(120);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    settle(&mut window);
+    assert_eq!(line(&window), "12");
+}
+
+/// Every key of both keypads does something, and each has its own name.
+#[test]
+fn every_key_works() {
+    fn check<const N: usize>(rows: &[[keypad::Key; N]], mode: Mode) {
+        let mut names = std::collections::HashSet::new();
+        for key in rows.iter().flatten() {
+            assert!(names.insert(key.name), "two keys are called {}", key.name);
+            let second = keypad::second(key).filter(|_| mode == Mode::Scientific);
+            for key in [Some(key), second].into_iter().flatten() {
+                let mut window = window();
+                act(&mut window, Action::Mode(mode));
+                type_in(&mut window, "2");
+                if keypad::second(key).is_none()
+                    && !rows.iter().flatten().any(|k| k.name == key.name)
+                {
+                    click(&mut window, &["Second functions"]);
+                }
+                let state = |window: &Window| {
+                    let session = window.state().session();
+                    (session.line().clone(), session.shown().clone())
+                };
+                let before = state(&window);
+                click(&mut window, &[key.name]);
+                if key.name != "Second functions" {
+                    assert_ne!(state(&window), before, "{}", key.name);
+                }
+            }
+        }
+    }
+    check(&keypad::STANDARD, Mode::Standard);
+    check(&keypad::SCIENTIFIC, Mode::Scientific);
+}
+
+fn act(window: &mut Window, action: Action) {
+    let ctx = window.ctx.clone();
+    window.state_mut().act(&ctx, action);
+    settle(window);
+}
+
+fn scientific() -> Window {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Scientific));
+    window
+}
+
+#[test]
+fn second_functions_replace_six_keys() {
+    let mut window = scientific();
+    type_in(&mut window, "8");
+    click(&mut window, &["Second functions", "Cube"]);
+    assert_eq!(line(&window), "8^3");
+    for gone in [
+        "Square",
+        "Square root",
+        "Power",
+        "Ten to a power",
+        "Logarithm",
+    ] {
+        assert!(window.query_by_label(gone).is_none(), "{gone}");
+    }
+    click(
+        &mut window,
+        &["Clear", "8", "Any root", "3", "Close bracket"],
+    );
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("root(8,3)", "2")
+    );
+    click(
+        &mut window,
+        &["Second functions", "Clear", "5", "Ten to a power", "2"],
+    );
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("5×10^(2", "500")
+    );
+}
+
+#[test]
+fn the_menus_type_functions() {
+    let mut window = scientific();
+    for (switches, names) in [
+        (&[][..], &["sin", "cos", "tan", "sec", "csc", "cot"][..]),
+        (&["Inverse"], &["asin", "acos", "atan"]),
+        (&["Hyperbolic"], &["sinh", "cosh", "tanh"]),
+        (&["Inverse", "Hyperbolic"], &["asinh", "acosh", "atanh"]),
+    ] {
+        for name in names {
+            click(&mut window, &["Clear", "Trigonometry"]);
+            click(&mut window, switches);
+            click(&mut window, &[name]);
+            assert_eq!(line(&window), format!("{name}("));
+            // The menu closes, and opens with the switches as they were left.
+            assert!(window.query_by_label("Inverse").is_none(), "still open");
+            click(&mut window, &["Trigonometry"]);
+            click(&mut window, switches);
+            press(&mut window, Key::Escape);
+        }
+    }
+    // The library has no such functions.
+    click(&mut window, &["Trigonometry", "Inverse"]);
+    assert!(window.get_by_label("asec").accesskit_node().is_disabled());
+    press(&mut window, Key::Escape);
+    for name in ["abs", "floor", "ceil", "sign", "gcd", "lcm"] {
+        click(&mut window, &["Clear", "Functions", name]);
+        assert_eq!(line(&window), format!("{name}("));
+    }
+    click(
+        &mut window,
+        &[
+            "Clear",
+            "Functions",
+            "gcd",
+            "6",
+            "Functions",
+            "Next value",
+            "4",
+        ],
+    );
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("gcd(6,4", "2")
+    );
+}
+
+/// Presses Tab until the button is reached.
+fn tab_to(window: &mut Window, name: &str) {
+    for _ in 0..80 {
+        press(window, Key::Tab);
+        let node = window.query_by_label(name);
+        if node.is_some_and(|node| node.accesskit_node().is_focused()) {
+            return;
+        }
+    }
+    panic!("{name} cannot be reached");
+}
+
+#[test]
+fn everything_works_without_a_mouse() {
+    let mut window = scientific();
+    for (key, name) in [(Key::Enter, "tan"), (Key::Space, "cot")] {
+        press(&mut window, Key::Escape);
+        tab_to(&mut window, "Trigonometry");
+        press(&mut window, key);
+        tab_to(&mut window, name);
+        if key == Key::Space {
+            // The system sends both.
+            window.event(Event::Text(" ".into()));
+        }
+        press(&mut window, key);
+        type_in(&mut window, "45");
+        assert_eq!(line(&window), format!("{name}(45"));
+        press(&mut window, Key::Escape);
+        press(&mut window, Key::Escape);
+    }
+    type_in(&mut window, "1/4=");
+    window.key_press_modifiers(Modifiers::COMMAND, Key::H);
+    settle(&mut window);
+    tab_to(&mut window, "Delete 1÷4");
+    press(&mut window, Key::Enter);
+    assert!(window.state().session().history().is_empty());
+    press(&mut window, Key::Escape);
+    tab_to(&mut window, "Menu");
+    press(&mut window, Key::Enter);
+    tab_to(&mut window, "Settings");
+    press(&mut window, Key::Enter);
+    tab_to(&mut window, "Light");
+    press(&mut window, Key::Space);
+    assert_eq!(window.state().session().settings().theme, Theme::Light);
+    press(&mut window, Key::Escape);
+    window.get_by_label("Equals");
+}
+
+#[test]
+fn the_angle_key_changes_the_unit() {
+    let mut window = scientific();
+    click(&mut window, &["Angle unit: degrees", "Angle unit: radians"]);
+    window.get_by_label("Angle unit: gradians");
+    type_in(&mut window, "sin(100=");
+    assert_eq!(answer(&window), "1");
+    click(&mut window, &["Angle unit: gradians"]);
+    window.get_by_label("Angle unit: degrees");
+    for (key, name) in [
+        (Key::F4, "radians"),
+        (Key::F5, "gradians"),
+        (Key::F3, "degrees"),
+    ] {
+        press(&mut window, key);
+        window.get_by_label(&format!("Angle unit: {name}"));
+    }
+}
+
+#[test]
+fn the_menu_changes_the_mode() {
+    let mut window = window();
+    type_in(&mut window, "2+3");
+    click(&mut window, &["Menu", "Scientific"]);
+    window.get_by_label("Trigonometry");
+    assert_eq!(line(&window), "2+3");
+    window.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    settle(&mut window);
+    assert!(window.query_by_label("Trigonometry").is_none());
+    window.key_press_modifiers(Modifiers::ALT, Key::Num2);
+    settle(&mut window);
+    window.get_by_label("Trigonometry");
+}
+
+#[test]
+fn history_opens_over_the_keys_or_beside_them() {
+    let mut window = window();
+    type_in(&mut window, "7*8=1/3=");
+    click(&mut window, &["History"]);
+    assert!(
+        window.query_by_label("Equals").is_none(),
+        "the keys are covered"
+    );
+    let rows = ["1÷3 = 1/3", "7×8 = 56"].map(|name| window.get_by_label(name).rect());
+    assert!(rows[0].top() < rows[1].top(), "the newest is first");
+    // Choosing one closes it.
+    click(&mut window, &["7×8 = 56"]);
+    window.get_by_label("Equals");
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("7×8", "56")
+    );
+    click(&mut window, &["History", "Delete 1÷3"]);
+    assert_eq!(window.state().session().history().len(), 1);
+    press(&mut window, Key::Escape);
+    window.get_by_label("Equals");
+    assert_eq!(line(&window), "7×8", "escape only closed the history");
+
+    window.set_size(vec2(700.0, 580.0));
+    settle(&mut window);
+    let (row, key) = (
+        window.get_by_label("7×8 = 56"),
+        window.get_by_label("Equals"),
+    );
+    assert!(row.rect().left() > key.rect().right());
+    assert!(
+        window
+            .query_by_label("History")
+            .is_none_or(|tab| tab.rect().left() > 300.0)
+    );
+    click(&mut window, &["Clear history"]);
+    window.get_by_label("There is no history yet");
+}
+
+#[test]
+fn memory_keys_and_list() {
+    let mut window = window();
+    assert!(
+        window
+            .get_by_label("Memory recall")
+            .accesskit_node()
+            .is_disabled()
+    );
+    type_in(&mut window, "1/3=");
+    click(
+        &mut window,
+        &["Memory store", "Clear", "5", "Memory store", "Memory list"],
+    );
+    let rows = ["Recall 5", "Recall 1/3"].map(|name| window.get_by_label(name).rect());
+    assert!(rows[0].top() < rows[1].top());
+    click(&mut window, &["Add to 1/3", "Subtract from 5"]);
+    window.get_by_label("Recall 16/3");
+    click(&mut window, &["Remove 0", "Recall 16/3"]);
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("5×m1", "80/3")
+    );
+    window.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    settle(&mut window);
+    assert!(window.state().session().memory().is_empty());
+    window.key_press_modifiers(Modifiers::COMMAND, Key::M);
+    settle(&mut window);
+    assert_eq!(window.state().session().memory().len(), 1);
+}
+
+#[test]
+fn a_small_window_stays_on_top() {
+    let mut window = window_with((420.0, 640.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Scientific));
+    let sent = |window: &Window| {
+        format!(
+            "{:?}",
+            window.output().viewport_output[&ViewportId::ROOT].commands
+        )
+    };
+    window.get_by_label("Keep on top").click();
+    let mut commands = String::new();
+    for _ in 0..4 {
+        window.step();
+        commands += &sent(&window);
+    }
+    assert!(commands.contains("AlwaysOnTop"), "{commands}");
+    settle(&mut window);
+    assert!(
+        window.query_by_label("Trigonometry").is_none() && window.query_by_label("Menu").is_none()
+    );
+    click(&mut window, &["7", "Multiply", "8", "Equals"]);
+    assert_eq!(answer(&window), "56");
+    window.get_by_label("Back to full view").click();
+    commands.clear();
+    for _ in 0..4 {
+        window.step();
+        commands += &sent(&window);
+    }
+    assert!(
+        commands.contains("Normal") && commands.contains("420.0 640.0"),
+        "{commands}"
+    );
+    settle(&mut window);
+    window.get_by_label("Trigonometry");
+}
+
+#[test]
+fn settings_change_what_they_name() {
+    let mut window = window();
+    let settings = |window: &Window| window.state().session().settings().clone();
+    type_in(&mut window, "1/3=");
+    click(&mut window, &["Menu", "Settings", "Light"]);
+    assert_eq!(settings(&window).theme, Theme::Light);
+    assert_eq!(window.ctx.theme(), eframe::egui::Theme::Light);
+    click(
+        &mut window,
+        &[
+            "Accent: green",
+            "Start in scientific mode",
+            "Keep 50 entries",
+        ],
+    );
+    let changed = settings(&window);
+    assert_eq!(changed.accent, [16, 124, 16]);
+    assert_eq!(
+        (changed.start_mode, changed.history_limit),
+        (Some(Mode::Scientific), 50)
+    );
+    let digits = window.get_by_label("Digits");
+    digits.focus();
+    settle(&mut window);
+    press(&mut window, Key::ArrowRight);
+    assert_eq!(settings(&window).digits, 17);
+    window.get_by_label_contains("Text: Selawik");
+    // Typing goes on in the background only after closing.
+    press(&mut window, Key::Escape);
+    window.get_by_label("Equals");
+    assert_eq!(line(&window), "1÷3");
+
+    let text = window.state().session().to_text();
+    let window = Harness::builder()
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::from_text(&text)));
+    assert_eq!(
+        window.state().session().settings(),
+        &changed_digits(&changed)
+    );
+    window.get_by_label("Trigonometry");
+}
+
+fn changed_digits(settings: &Settings) -> Settings {
+    Settings {
+        digits: 17,
+        ..settings.clone()
+    }
+}
+
+/// The list in the About section names every library, with its license.
+#[test]
+fn the_list_of_licenses_is_complete() {
+    let format = ["-f", "{p} {l}", "--prefix", "none", "-e", "normal"];
+    let tree = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "-p", "abacus", "--target", "all", "--locked"])
+        .args(format)
+        .output()
+        .unwrap();
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    let mut lines: Vec<String> = tree
+        .lines()
+        .map(|line| line.replace(" (*)", "").replace(" (proc-macro)", ""))
+        .filter(|line| !line.is_empty() && !line.contains("abacus"))
+        .collect();
+    lines.sort();
+    lines.dedup();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/libraries.txt");
+    let listed = std::fs::read_to_string(path).unwrap_or_default();
+    let listed: Vec<_> = listed.lines().collect();
+    if std::env::var_os("UPDATE_LICENSES").is_some() {
+        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    } else {
+        assert!(listed == lines, "run `UPDATE_LICENSES=1 cargo test`");
+    }
+}
+
+#[test]
+fn pictures_of_the_scientific_mode() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        act(&mut window, Action::Mode(Mode::Scientific));
+        type_in(&mut window, "sin(60)+√(8)/6=");
+        window.snapshot(format!("scientific-{name}"));
+        click(&mut window, &["Second functions", "Trigonometry"]);
+        window.snapshot(format!("scientific-second-{name}"));
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "7*8=0.1+0.2=");
+        click(&mut window, &["Memory store", "History"]);
+        window.snapshot(format!("history-{name}"));
+        press(&mut window, Key::Escape);
+        click(&mut window, &["Menu", "Settings"]);
+        window.snapshot(format!("settings-{name}"));
+        press(&mut window, Key::Escape);
+        window.set_size(vec2(720.0, 580.0));
+        settle(&mut window);
+        window.snapshot(format!("wide-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+fn programmer_with(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = window_with(size, theme);
+    act(&mut window, Action::Mode(Mode::Programmer));
+    window
+}
+
+fn programmer() -> Window {
+    programmer_with((340.0, 580.0), Theme::Dark)
+}
+
+fn set_kind(window: &mut Window, size: Size, signed: bool) {
+    act(window, Action::Size(size));
+    act(window, Action::Signed(signed));
+}
+
+fn base_and_kind(window: &Window) -> (Base, Kind) {
+    let words = window.state().session().words();
+    (words.base(), words.kind())
+}
+
+fn is_disabled(window: &Window, name: &str) -> bool {
+    window.get_by_label(name).accesskit_node().is_disabled()
+}
+
+#[test]
+fn every_programmer_key_works() {
+    let mut names = std::collections::HashSet::new();
+    for key in keypad::PROGRAMMER.iter().flatten() {
+        assert!(names.insert(key.name), "two keys are called {}", key.name);
+        if key.name == "Decimal point" {
+            continue;
+        }
+        let mut window = programmer();
+        act(&mut window, Action::Base(Base::Hex));
+        type_in(&mut window, "1");
+        let state = |window: &Window| {
+            let session = window.state().session();
+            (session.line().clone(), session.words().shown().clone())
+        };
+        let before = state(&window);
+        click(&mut window, &[key.name]);
+        assert_ne!(state(&window), before, "{}", key.name);
+    }
+}
+
+#[test]
+fn only_digits_of_the_base_are_on() {
+    let mut window = programmer();
+    let digits = ["0", "1", "7", "8", "9", "Digit A", "Digit F"];
+    for (base, count) in [
+        (Base::Hex, 7),
+        (Base::Decimal, 5),
+        (Base::Octal, 3),
+        (Base::Binary, 2),
+    ] {
+        act(&mut window, Action::Base(base));
+        for (index, digit) in digits.iter().enumerate() {
+            assert_eq!(
+                is_disabled(&window, digit),
+                index >= count,
+                "{digit} {base:?}"
+            );
+        }
+        assert!(is_disabled(&window, "Decimal point"));
+    }
+}
+
+#[test]
+fn every_base_is_shown_and_can_be_chosen() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, true);
+    click(&mut window, &["1", "6"]);
+    for name in [
+        "HEX: 10",
+        "DEC: 16",
+        "OCT: 20",
+        "BIN: 0001 0000",
+        "Answer: 16",
+    ] {
+        window.get_by_label(name);
+    }
+    click(&mut window, &["HEX: 10"]);
+    assert_eq!(
+        (line(&window).as_str(), base_and_kind(&window).0),
+        ("10", Base::Hex)
+    );
+    click(&mut window, &["Digit F", "Equals"]);
+    // Three hex digits do not fit in 8 bits.
+    window.get_by_label("10F does not fit in 8 bits");
+    click(&mut window, &["Clear", "Digit F", "Digit F"]);
+    window.get_by_label("Answer: FF");
+    click(&mut window, &["DEC: −1", "Clear"]);
+    window.get_by_label("HEX: 0");
+}
+
+#[test]
+fn size_and_sign_have_keys() {
+    let mut window = programmer();
+    let mut sizes = Vec::new();
+    for size in ["64", "32", "16", "8"] {
+        click(&mut window, &[&format!("Word size: {size} bits")]);
+        sizes.push(base_and_kind(&window).1.size.bits());
+    }
+    assert_eq!(sizes, [32, 16, 8, 64]);
+    click(&mut window, &["Signed words"]);
+    assert!(!base_and_kind(&window).1.signed);
+    click(&mut window, &["Unsigned words"]);
+    assert!(base_and_kind(&window).1.signed);
+}
+
+#[test]
+fn the_bit_menus_type_operators() {
+    for (menu, name, before, after) in [
+        ("Bitwise", "AND", "5", "5 and "),
+        ("Bitwise", "OR", "5", "5 or "),
+        ("Bitwise", "XOR", "5", "5 xor "),
+        ("Bitwise", "NOT", "", "not "),
+        ("Bitwise", "NAND", "5", "5 nand "),
+        ("Bitwise", "NOR", "5", "5 nor "),
+        ("Shift", "Rotate left", "5", "5 rol "),
+        ("Shift", "Rotate right", "5", "5 ror "),
+        ("Shift", "Shift right, fill with zeros", "5", "5>>>"),
+    ] {
+        let mut window = programmer();
+        type_in(&mut window, before);
+        click(&mut window, &[menu, name]);
+        assert_eq!(line(&window), after);
+        assert!(window.query_by_label(name).is_none(), "still open");
+    }
+}
+
+#[test]
+fn what_was_cut_or_left_over_is_said() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, false);
+    type_in(&mut window, "(200+100)>>1=");
+    window.get_by_label("Answer: 22");
+    window.get_by_label("200+100 = 300, cut to 44");
+    type_in(&mut window, "7/2");
+    window.get_by_label("7÷2 leaves 1");
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "200+100+(200+100)-(2-3)");
+    // The last bracket had its own value until then.
+    press(&mut window, Key::Home);
+    window.get_by_label("200+100 = 300, cut to 44, and 3 more");
+    act(&mut window, Action::Base(Base::Hex));
+    window.get_by_label("C8+64 = 12C, cut to 2C, and 3 more");
+    act(&mut window, Action::Base(Base::Binary));
+    window.get_by_label("11001000+1100100 = 0x12C, cut to 0x2C, and 3 more");
+    press(&mut window, Key::Escape);
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "0b10=");
+    window.get_by_label_contains("0b10 can be hex or binary");
+}
+
+#[test]
+fn programmer_shortcuts_are_those_of_windows() {
+    let mut window = window();
+    window.key_press_modifiers(Modifiers::ALT, Key::Num4);
+    settle(&mut window);
+    assert_eq!(window.state().session().mode(), Mode::Programmer);
+    for (key, base) in [
+        (Key::F5, Base::Hex),
+        (Key::F6, Base::Decimal),
+        (Key::F7, Base::Octal),
+        (Key::F8, Base::Binary),
+    ] {
+        press(&mut window, key);
+        assert_eq!(base_and_kind(&window).0, base);
+    }
+    for (key, size) in [
+        (Key::F2, Size::Bits32),
+        (Key::F3, Size::Bits16),
+        (Key::F4, Size::Bits8),
+        (Key::F12, Size::Bits64),
+    ] {
+        press(&mut window, key);
+        assert_eq!(base_and_kind(&window).1.size, size);
+    }
+    let angle = window.state().session().angle();
+    window.key_press_modifiers(Modifiers::ALT, Key::Num2);
+    settle(&mut window);
+    press(&mut window, Key::F4);
+    assert_ne!(window.state().session().angle(), angle);
+    assert_eq!(base_and_kind(&window).1.size, Size::Bits64);
+}
+
+#[test]
+fn typed_signs_and_copies_work_in_programmer_mode() {
+    let mut window = programmer();
+    type_in(&mut window, "12&10|1=");
+    assert_eq!(line(&window), "12 and 10 or 1");
+    assert_eq!(copied(&mut window).as_deref(), Some("9"));
+    press(&mut window, Key::F5);
+    assert_eq!(copied(&mut window).as_deref(), Some("0x9"));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::M);
+    settle(&mut window);
+    click(&mut window, &["Memory list", "Recall 9"]);
+    assert_eq!(line(&window), "m1");
+    click(&mut window, &["Memory list", "Add to 9"]);
+    assert_eq!(
+        window.state().session().words().memory()[0].to_string(),
+        "18"
+    );
+}
+
+#[test]
+fn keys_after_a_mode_change_go_to_the_new_mode() {
+    let mut window = window();
+    // The answer is still to come when the mode changes.
+    for character in "7*8=+1".chars() {
+        window.event(Event::Text(character.into()));
+    }
+    window.key_press_modifiers(Modifiers::ALT, Key::Num4);
+    window.event(Event::Text("5".into()));
+    settle(&mut window);
+    assert_eq!(
+        (window.state().session().mode(), line(&window).as_str()),
+        (Mode::Programmer, "5")
+    );
+    act(&mut window, Action::Mode(Mode::Standard));
+    assert_eq!(line(&window), "ans+1");
+}
+
+#[test]
+fn undo_does_not_mix_up_bases_or_modes() {
+    let mut window = programmer();
+    type_in(&mut window, "10");
+    window.run_steps(120);
+    press(&mut window, Key::F5);
+    assert_eq!(line(&window), "A");
+    window.run_steps(120);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    settle(&mut window);
+    assert_eq!(line(&window), "A");
+    act(&mut window, Action::Mode(Mode::Standard));
+    window.run_steps(120);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    settle(&mut window);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn everything_fits_the_smallest_window() {
+    let (width, height) = (300.0, 460.0);
+    let mut window = programmer_with((width, height), Theme::Dark);
+    let names = [
+        "Digit A",
+        "Equals",
+        "Bitwise",
+        "Memory store",
+        "Calculation",
+    ];
+    let place = |window: &Window| names.map(|name| window.get_by_label(name).rect());
+    let before = place(&window);
+    let whole = Rect::from_min_size(Default::default(), vec2(width, height));
+    for (base, text) in [
+        (Base::Binary, "1".repeat(64)),
+        (
+            Base::Decimal,
+            "9223372036854775807×9223372036854775807+7÷2+".repeat(3) + "1",
+        ),
+        (Base::Hex, "FFFFFFFFFFFFFFFF".into()),
+        (Base::Octal, "1".repeat(64)),
+        (Base::Binary, format!("{0}+{0}", "1".repeat(63))),
+    ] {
+        press(&mut window, Key::Escape);
+        act(&mut window, Action::Base(base));
+        window.event(Event::Paste(text.clone()));
+        settle(&mut window);
+        press(&mut window, Key::Enter);
+        assert_eq!(place(&window), before, "{text}");
+        for (painted, place, visible) in painted(&window) {
+            // The line scrolls.
+            if painted != line(&window).replace('-', "−") {
+                let visible = visible.intersect(whole).expand(1.0);
+                assert!(visible.contains_rect(place), "{painted} {place}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_small_window_has_the_standard_keys() {
+    let mut window = programmer_with((420.0, 640.0), Theme::Dark);
+    type_in(&mut window, "6");
+    click(&mut window, &["Keep on top", "1", "Divide", "8", "Equals"]);
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("1÷8", "1/8")
+    );
+    window.key_press_modifiers(Modifiers::ALT, Key::Num4);
+    settle(&mut window);
+    window.get_by_label("Square root");
+    assert_eq!(window.state().session().mode(), Mode::Standard);
+    click(&mut window, &["Back to full view"]);
+    window.get_by_label("Digit A");
+    assert_eq!(line(&window), "6");
+}
+
+#[test]
+fn the_history_mixes_both_kinds() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, false);
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "F0+20=");
+    act(&mut window, Action::Mode(Mode::Standard));
+    type_in(&mut window, "1/8=");
+    click(&mut window, &["History"]);
+    window.get_by_label("1÷8 = 1/8");
+    click(&mut window, &["F0+20 = 10, HEX, 8 bits, unsigned, cut"]);
+    window.get_by_label("HEX: 10");
+    assert_eq!(line(&window), "F0+20");
+    assert!(matches!(
+        window.state().session().words().shown(),
+        WordShown::Final(_)
+    ));
+}
+
+/// The painted texts, with the places where they can be seen.
+fn painted(window: &Window) -> Vec<(String, Rect, Rect)> {
+    let shapes = window.output().shapes.iter();
+    let texts = shapes.filter_map(|clipped| match &clipped.shape {
+        eframe::egui::Shape::Text(text) => {
+            let place = text.galley.rect.translate(text.pos.to_vec2());
+            Some((text.galley.text().to_string(), place, clipped.clip_rect))
+        }
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn long_words_are_whole_in_the_lists() {
+    let mut window = programmer_with((300.0, 460.0), Theme::Dark);
+    act(&mut window, Action::Base(Base::Binary));
+    type_in(&mut window, "~0=");
+    click(&mut window, &["Memory store"]);
+    for list in ["History", "Memory list"] {
+        click(&mut window, &["Clear", list]);
+        let ones: Vec<_> = painted(&window)
+            .into_iter()
+            .filter(|(text, ..)| text.starts_with("1111"))
+            .collect();
+        let count: usize = ones
+            .iter()
+            .map(|(text, ..)| text.matches('1').count())
+            .sum();
+        assert_eq!(count, 64, "{list}");
+        for (text, place, visible) in ones {
+            assert!(
+                visible.expand(1.0).contains_rect(place),
+                "{list}: {text} {place} {visible}"
+            );
+        }
+        press(&mut window, Key::Escape);
+    }
+}
+
+#[test]
+fn programmer_mode_is_idle_too() {
+    let mut window = programmer();
+    type_in(&mut window, "12&10=");
+    window.run_steps(60);
+    let output = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+    assert_eq!(output, Duration::MAX, "it asked for another frame");
+}
+
+#[test]
+fn pictures_of_the_programmer_mode() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = programmer_with((340.0, 580.0), theme);
+        act(&mut window, Action::Base(Base::Hex));
+        type_in(&mut window, "DEADBEEF&FFFF0000=");
+        window.snapshot(format!("programmer-hex-{name}"));
+        act(&mut window, Action::Base(Base::Binary));
+        type_in(&mut window, "~0x123456789ABCDEF=");
+        window.snapshot(format!("programmer-binary-{name}"));
+        act(&mut window, Action::Base(Base::Decimal));
+        set_kind(&mut window, Size::Bits8, false);
+        type_in(&mut window, "(200+100)>>1=");
+        window.snapshot(format!("programmer-notes-{name}"));
+        click(&mut window, &["Bitwise"]);
+        window.snapshot(format!("programmer-menu-{name}"));
+        press(&mut window, Key::Escape);
+        click(&mut window, &["History"]);
+        window.snapshot(format!("programmer-history-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = programmer_with((300.0, 460.0), Theme::Dark);
+    act(&mut window, Action::Base(Base::Binary));
+    type_in(
+        &mut window,
+        "0x7FFFFFFFFFFFFFFF*0x7FFFFFFFFFFFFFFF+0b111/0b10",
+    );
+    window.snapshot("programmer-smallest");
+    all.extend_harness(&mut window);
+}
+
+#[test]
+fn bits_can_be_seen_and_flipped() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, false);
+    type_in(&mut window, "6=");
+    click(&mut window, &["Bits"]);
+    assert!(window.query_by_label("Equals").is_none());
+    for name in ["Bit 0: 0", "Bit 1: 1", "Bit 2: 1", "Bit 3: 0"] {
+        window.get_by_label(name);
+    }
+    for bit in 0..64 {
+        let name = format!("Bit {bit}: {}", (6_u64 >> bit) & 1);
+        assert_eq!(is_disabled(&window, &name), bit >= 8, "{name}");
+    }
+    click(&mut window, &["Bit 3: 0"]);
+    window.get_by_label("Bit 3: 1");
+    assert_eq!(
+        (line(&window).as_str(), answer(&window).as_str()),
+        ("14", "14")
+    );
+    // Typing goes on.
+    type_in(&mut window, "+1");
+    assert_eq!(line(&window), "14+1");
+    window.get_by_label("Bit 0: 1");
+    // An unfinished line has no bits to flip.
+    type_in(&mut window, "+");
+    assert!(is_disabled(&window, "Bit 0: 0"));
+    click(&mut window, &["Keypad", "1"]);
+    assert_eq!(line(&window), "14+1+1");
+}
+
+#[test]
+fn every_bit_works_with_the_keyboard() {
+    let mut window = programmer_with((300.0, 460.0), Theme::Dark);
+    act(&mut window, Action::Base(Base::Hex));
+    click(&mut window, &["Bits"]);
+    for bit in (0..64).rev() {
+        tab_to(&mut window, &format!("Bit {bit}: 0"));
+        press(&mut window, Key::Space);
+        // The focus stays, so that a second press takes it back.
+        assert!(
+            window
+                .get_by_label(&format!("Bit {bit}: 1"))
+                .accesskit_node()
+                .is_focused()
+        );
+    }
+    assert_eq!(answer(&window), "0xFFFFFFFFFFFFFFFF");
+    let bits: Vec<_> = (0..64)
+        .map(|bit| window.get_by_label(&format!("Bit {bit}: 1")).rect())
+        .collect();
+    let whole = Rect::from_min_size(Default::default(), vec2(300.0, 460.0));
+    for (index, rect) in bits.iter().enumerate() {
+        assert!(whole.contains_rect(*rect) && rect.width() > 14.0 && rect.height() > 20.0);
+        assert!(
+            bits[..index]
+                .iter()
+                .all(|other| !other.shrink(0.5).intersects(*rect))
+        );
+    }
+}
+
+#[test]
+fn choosing_keys_or_bits_closes_a_list() {
+    let mut window = programmer();
+    click(&mut window, &["History", "Bits"]);
+    window.get_by_label("Bit 0: 0");
+    click(&mut window, &["History", "Keypad"]);
+    window.get_by_label("Equals");
+}
+
+#[test]
+fn pictures_of_the_bits() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = programmer_with((340.0, 580.0), theme);
+        act(&mut window, Action::Base(Base::Hex));
+        act(&mut window, Action::Size(Size::Bits32));
+        type_in(&mut window, "DEADBEEF=");
+        click(&mut window, &["Bits"]);
+        window.snapshot(format!("programmer-bits-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+#[test]
+fn signed_notes_tell_the_values_apart() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, true);
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "7F+1=");
+    window.get_by_label("7F+1 = 80, cut to −80");
+    window.get_by_label("DEC: −128");
+    act(&mut window, Action::Base(Base::Octal));
+    window.get_by_label("177+1 = 200, cut to −200");
+    act(&mut window, Action::Base(Base::Binary));
+    window.get_by_label("1111111+1 = 0x80, cut to −0x80");
+    act(&mut window, Action::Base(Base::Decimal));
+    window.get_by_label("127+1 = 128, cut to −128");
+}
+
+#[test]
+fn a_number_that_was_refused_is_named_after_a_base_change() {
+    let mut window = programmer();
+    set_kind(&mut window, Size::Bits8, true);
+    type_in(&mut window, "200");
+    act(&mut window, Action::Base(Base::Hex));
+    window.get_by_label("Answer: C8");
+    window.get_by_label("200 was not valid before the base changed");
+    type_in(&mut window, "+80");
+    window.get_by_label("200 was not valid before the base changed, and 1 more");
+}
+
+#[test]
+fn a_programmer_entry_leaves_the_small_window() {
+    let mut window = programmer_with((420.0, 640.0), Theme::Dark);
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "10+10=");
+    act(&mut window, Action::Mode(Mode::Standard));
+    type_in(&mut window, "7*8=");
+    click(&mut window, &["Keep on top"]);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::H);
+    settle(&mut window);
+    click(&mut window, &["10+10 = 20, HEX, 64 bits"]);
+    window.get_by_label("HEX: 20");
+    window.get_by_label("Keep on top");
+    assert_eq!(line(&window), "10+10");
+    // An entry of the other modes stays there.
+    click(&mut window, &["Keep on top"]);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::H);
+    settle(&mut window);
+    click(&mut window, &["7×8 = 56"]);
+    window.get_by_label("Back to full view");
+    assert_eq!(answer(&window), "56");
+}
+
+fn converter_with(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = window_with(size, theme);
+    act(&mut window, Action::Mode(Mode::Converter));
+    window
+}
+
+fn converter() -> Window {
+    converter_with((340.0, 580.0), Theme::Dark)
+}
+
+/// The symbols of the chosen units.
+fn pair(window: &Window) -> (&'static str, &'static str) {
+    let pair = window.state().session().pair();
+    (pair.from.symbol(), pair.to.symbol())
+}
+
+fn choose(window: &mut Window, quantity: Quantity, from: &str, to: &str) {
+    act(window, Action::From(quantity.unit(from).unwrap()));
+    act(window, Action::To(quantity.unit(to).unwrap()));
+}
+
+#[test]
+fn units_are_chosen_from_menus() {
+    let mut window = window();
+    click(&mut window, &["Menu", "Converter"]);
+    window.get_by_label("Quantity: Length");
+    window.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    settle(&mut window);
+    assert!(window.query_by_label("Quantity: Length").is_none());
+    window.key_press_modifiers(Modifiers::ALT, Key::Num5);
+    settle(&mut window);
+    click(&mut window, &["Quantity: Length"]);
+    for quantity in Quantity::ALL {
+        window.get_by_label(quantity.name());
+    }
+    click(&mut window, &["Data", "From: Gigabytes"]);
+    // The chosen one can be seen at once, and the others by scrolling.
+    let list = window.get_by_label("Gigabytes").rect();
+    assert!(window.get_by_label("Quantity: Data").rect().top() < list.top());
+    assert!(list.bottom() < 580.0);
+    click(&mut window, &["Terabytes", "To: Gibibytes", "Mebibytes"]);
+    assert_eq!(pair(&window), ("TB", "MiB"));
+    type_in(&mut window, "1");
+    window.get_by_label("Answer: 953,674.31640625");
+    window.get_by_label("Gigabytes: 1,000");
+}
+
+#[test]
+fn every_key_of_the_converter_works() {
+    for key in keypad::CONVERTER.iter().flatten() {
+        let mut window = converter();
+        type_in(&mut window, "2");
+        click(&mut window, &[key.name]);
+        let expected = match key.name {
+            "Backspace" | "Clear" => "",
+            "Equals" => "2",
+            "Multiply" => "2×",
+            "Divide" => "2÷",
+            "Add" => "2+",
+            "Subtract" => "2-",
+            _ => match key.label {
+                keypad::Label::Text(text) => &format!("2{text}"),
+                label => panic!("{label:?}"),
+            },
+        };
+        assert_eq!(line(&window), expected, "{}", key.name);
+        assert_eq!(is_final(&window), key.name == "Equals");
+    }
+}
+
+#[test]
+fn a_value_of_the_list_becomes_the_answer() {
+    let mut window = converter();
+    choose(&mut window, Quantity::Length, "ft", "cm");
+    type_in(&mut window, "5+1/3");
+    window.get_by_label("Answer: 162.56");
+    // An exact decimal says it all.
+    assert!(window.query_by_label("Also: 4064/25").is_none());
+    click(&mut window, &["Inches: 64"]);
+    window.get_by_label("Answer: 64");
+    window.get_by_label("Centimeters: 162.56");
+    assert!(window.query_by_label("Inches: 64").is_none());
+    click(&mut window, &["Swap units"]);
+    assert_eq!(line(&window), "5+1÷3");
+    assert_eq!(pair(&window), ("in", "ft"));
+    choose(&mut window, Quantity::Length, "in", "cm");
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "1/3");
+    window.get_by_label("Answer: 0.8466666666666667…");
+    window.get_by_label("Also: 127/150");
+    for key in [Key::F3, Key::F4, Key::F5] {
+        let before = window.state().session().angle();
+        press(&mut window, key);
+        assert_eq!(window.state().session().angle(), before);
+    }
+}
+
+#[test]
+fn units_wait_for_what_was_typed_before() {
+    let mut window = converter();
+    for text in ["5", "=", "+", "1"] {
+        window.event(Event::Text(text.into()));
+    }
+    window.step();
+    window.get_by_label("Swap units").click();
+    settle(&mut window);
+    assert_eq!(
+        (line(&window).as_str(), pair(&window)),
+        ("ans+1", ("cm", "in"))
+    );
+    click(&mut window, &["History"]);
+    window.get_by_label("5 = 12.7, in → cm");
+}
+
+#[test]
+fn a_converted_entry_opens_the_converter() {
+    for mode in [Mode::Standard, Mode::Programmer, Mode::Converter] {
+        for is_small in [false, true] {
+            let mut window = converter();
+            type_in(&mut window, "5=");
+            act(&mut window, Action::Quantity(Quantity::Time));
+            act(&mut window, Action::Mode(mode));
+            if is_small {
+                click(&mut window, &["Keep on top"]);
+                window.key_press_modifiers(Modifiers::COMMAND, Key::H);
+                settle(&mut window);
+            } else {
+                click(&mut window, &["History"]);
+            }
+            click(&mut window, &["5 = 12.7, in → cm"]);
+            window.get_by_label("Quantity: Length");
+            window.get_by_label("Answer: 12.7");
+            window.get_by_label("Meters: 0.127");
+            assert!(is_final(&window));
+        }
+    }
+}
+
+#[test]
+fn the_small_window_goes_back_to_the_converter() {
+    let mut window = converter_with((420.0, 640.0), Theme::Dark);
+    type_in(&mut window, "6");
+    click(&mut window, &["Keep on top"]);
+    window.get_by_label("Square root");
+    assert!(window.query_by_label("Swap units").is_none());
+    window.get_by_label("Answer: 6");
+    click(&mut window, &["Back to full view"]);
+    window.get_by_label("Answer: 15.24");
+}
+
+#[test]
+fn the_converter_can_be_the_mode_at_the_start() {
+    let mut window = window();
+    click(
+        &mut window,
+        &["Menu", "Settings", "Start in converter mode"],
+    );
+    let text = window.state().session().to_text();
+    assert_eq!(Session::from_text(&text).mode(), Mode::Converter);
+}
+
+#[test]
+fn the_converter_works_without_a_mouse() {
+    let mut window = converter();
+    tab_to(&mut window, "From: Inches");
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::Enter);
+    assert_eq!(pair(&window), ("ft", "cm"));
+    tab_to(&mut window, "To: Centimeters");
+    press(&mut window, Key::Space);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::Enter);
+    assert_eq!(pair(&window), ("ft", "µm"));
+    type_in(&mut window, "3");
+    assert_eq!(line(&window), "3");
+    tab_to(&mut window, "Swap units");
+    press(&mut window, Key::Enter);
+    // The last value of the list is scrolled to.
+    tab_to(&mut window, "Nautical miles: 1.619870410367171…e−9");
+    press(&mut window, Key::Enter);
+    assert_eq!(pair(&window), ("µm", "nmi"));
+    tab_to(&mut window, "Quantity: Length");
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::Enter);
+    window.get_by_label("Quantity: Volume");
+    assert_eq!(line(&window), "3");
+    for key in keypad::CONVERTER.iter().flatten() {
+        tab_to(&mut window, key.name);
+    }
+}
+
+#[test]
+fn every_unit_fits_the_smallest_window() {
+    let (width, height) = (300.0, 460.0);
+    let mut window = converter_with((width, height), Theme::Dark);
+    let settings = Settings {
+        digits: 50,
+        ..window.state().session().settings().clone()
+    };
+    act(&mut window, Action::Change(settings));
+    let place = |window: &Window| -> Vec<Rect> {
+        let keys = keypad::CONVERTER.iter().flatten();
+        keys.map(|key| window.get_by_label(key.name).rect())
+            .collect()
+    };
+    let before = place(&window);
+    assert!(before.iter().all(|key| key.height() >= 28.0), "{before:?}");
+    let whole = Rect::from_min_size(Default::default(), vec2(width, height));
+    for text in ["√(2)×10^30", "1/3^50", "1"] {
+        press(&mut window, Key::Escape);
+        window.event(Event::Paste(text.into()));
+        settle(&mut window);
+        for quantity in Quantity::ALL {
+            let mut by_length: Vec<_> = quantity.units().iter().collect();
+            by_length.sort_by_key(|unit| unit.name().len());
+            let [.., to, from] = by_length[..] else {
+                panic!()
+            };
+            choose(&mut window, quantity, from.symbol(), to.symbol());
+            assert_eq!(place(&window), before, "{quantity:?}");
+            let main = window.state().answer_area();
+            let mut symbols = 0;
+            for (painted, place, visible) in painted(&window) {
+                // The line and the answer scroll, and so does the list from top to bottom.
+                if painted == line(&window) || main.y_range().contains(place.center().y) {
+                    continue;
+                }
+                let sides = visible.intersect(whole).expand(1.0).x_range();
+                assert!(
+                    sides.contains(place.left()) && sides.contains(place.right()),
+                    "{quantity:?}: {painted} {place}"
+                );
+                let is_symbol = quantity.unit(&painted).is_some();
+                symbols += usize::from(is_symbol && visible.contains_rect(place));
+            }
+            assert!(
+                symbols >= 6.min(quantity.units().len() - 2),
+                "{quantity:?}: {symbols}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_unit_can_be_written() {
+    let window = converter();
+    let units = Quantity::ALL.iter().flat_map(|quantity| quantity.units());
+    let texts = units.flat_map(|unit| [unit.name(), unit.symbol()]);
+    let all: String = texts.chain(["→…"]).collect();
+    let font = eframe::egui::FontId::proportional(14.0);
+    window.ctx.fonts_mut(|fonts| {
+        for character in all.chars() {
+            assert!(fonts.has_glyph(&font, character), "{character}");
+        }
+    });
+}
+
+#[test]
+fn the_converter_is_idle_too() {
+    let mut window = converter();
+    type_in(&mut window, "5+1/3=");
+    click(&mut window, &["Swap units"]);
+    std::thread::sleep(Duration::from_millis(100));
+    window.run_steps(60);
+    let output = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+    assert_eq!(output, Duration::MAX, "it asked for another frame");
+}
+
+#[test]
+fn pictures_of_the_converter() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = converter_with((340.0, 580.0), theme);
+        choose(&mut window, Quantity::Length, "ft", "cm");
+        type_in(&mut window, "5+1/3=");
+        window.snapshot(format!("converter-length-{name}"));
+        click(&mut window, &["History"]);
+        window.snapshot(format!("converter-history-{name}"));
+        press(&mut window, Key::Escape);
+        press(&mut window, Key::Escape);
+        act(&mut window, Action::Quantity(Quantity::Volume));
+        type_in(&mut window, "2.5");
+        let list = window
+            .get_by_label("Milliliters: 9,463.52946")
+            .rect()
+            .center();
+        window.event(Event::PointerMoved(list));
+        window.event(Event::MouseWheel {
+            source: eframe::egui::MouseWheelSource::Wheel,
+            unit: eframe::egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        window.run_steps(60);
+        window.event(Event::PointerGone);
+        settle(&mut window);
+        window.snapshot(format!("converter-volume-{name}"));
+        press(&mut window, Key::Escape);
+        act(&mut window, Action::Quantity(Quantity::Temperature));
+        type_in(&mut window, "-300=");
+        window.snapshot(format!("converter-mistake-{name}"));
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "21.5");
+        window.snapshot(format!("converter-temperature-{name}"));
+        click(&mut window, &["Quantity: Temperature"]);
+        window.snapshot(format!("converter-quantities-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = converter_with((300.0, 460.0), Theme::Dark);
+    choose(&mut window, Quantity::Volume, "imp fl oz", "US fl oz");
+    type_in(&mut window, "√(2)");
+    window.snapshot("converter-smallest");
+    all.extend_harness(&mut window);
+}
+
+fn right_click(window: &mut Window, name: &str) {
+    window.get_by_label(name).click_secondary();
+    settle(window);
+}
+
+/// Clicks a line of a menu. Returns what was copied then.
+fn copied_by(window: &mut Window, name: &str) -> Option<String> {
+    window.get_by_label(name).click();
+    let mut copied = None;
+    for _ in 0..4 {
+        window.step();
+        for command in &window.output().platform_output.commands {
+            if let eframe::egui::OutputCommand::CopyText(text) = command {
+                copied = Some(text.clone());
+            }
+        }
+    }
+    settle(window);
+    copied
+}
+
+#[test]
+fn a_right_click_copies_the_answer() {
+    for (mode, text, name, expected) in [
+        (Mode::Standard, "1/3", "Answer: 1/3", "1/3"),
+        (Mode::Scientific, "1234*1000", "Answer: 1234000", "1234000"),
+        (Mode::Programmer, "2*600", "Answer: 1,200", "1200"),
+        (
+            Mode::Converter,
+            "1/3",
+            "Answer: 0.8466666666666667…",
+            "0.8466666666666667",
+        ),
+    ] {
+        for is_small in [false, true] {
+            if is_small && mode != Mode::Standard {
+                continue;
+            }
+            let mut window = window();
+            act(&mut window, Action::Mode(mode));
+            if is_small {
+                click(&mut window, &["Keep on top"]);
+            }
+            right_click(&mut window, "Calculation");
+            assert!(
+                window.query_by_label("Copy").is_none(),
+                "{mode:?}: on the line"
+            );
+            type_in(&mut window, text);
+            let before = line(&window);
+            window.get_by_label(name).click();
+            settle(&mut window);
+            assert!(window.query_by_label("Copy").is_none());
+            // What is selected in the line makes no difference.
+            window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            settle(&mut window);
+            right_click(&mut window, name);
+            assert_eq!(
+                copied_by(&mut window, "Copy").as_deref(),
+                Some(expected),
+                "{mode:?}"
+            );
+            assert!(
+                window.query_by_label("Copy").is_none(),
+                "the menu is closed"
+            );
+            right_click(&mut window, name);
+            window.get_by_label("Copy");
+            press(&mut window, Key::Escape);
+            assert!(window.query_by_label("Copy").is_none());
+            assert_eq!(line(&window), before);
+        }
+    }
+}
+
+#[test]
+fn a_right_click_copies_a_value_of_the_list() {
+    let mut window = converter();
+    type_in(&mut window, "1/3=");
+    let before = pair(&window);
+    right_click(&mut window, "Yards: 0.009259259259259259…");
+    assert_eq!(
+        copied_by(&mut window, "Copy").as_deref(),
+        Some("0.009259259259259259")
+    );
+    assert_eq!(pair(&window), before);
+}
+
+#[test]
+fn nothing_is_copied_where_nothing_is() {
+    let mut window = window();
+    right_click(&mut window, "Answer: 0");
+    assert!(window.query_by_label("Copy").is_none());
+    act(&mut window, Action::Mode(Mode::Converter));
+    act(&mut window, Action::Quantity(Quantity::Temperature));
+    type_in(&mut window, "-300=");
+    right_click(&mut window, "Nothing is colder than −273.15 °C");
+    right_click(&mut window, "Kelvins: no value");
+    assert!(window.query_by_label("Copy").is_none());
+}
+
+#[test]
+fn a_large_answer_still_scrolls() {
+    let mut window = window();
+    let terms: String = (1..40).map(|n| format!("x^{n}+")).collect();
+    window.event(Event::Paste(terms + "1"));
+    settle(&mut window);
+    let left = |window: &Window| {
+        let area = window.state().answer_area().y_range();
+        let texts = painted(window).into_iter();
+        let texts = texts.filter(|(_, place, _)| area.contains(place.center().y));
+        let sides = texts.map(|(_, place, _)| place.left());
+        sides.fold(f32::MAX, f32::min)
+    };
+    let before = left(&window);
+    let place = window.state().answer_area().center() - vec2(0.0, 20.0);
+    window.event(Event::PointerMoved(place));
+    window.event(Event::MouseWheel {
+        source: eframe::egui::MouseWheelSource::Wheel,
+        unit: eframe::egui::MouseWheelUnit::Point,
+        delta: vec2(-200.0, 0.0),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    window.run_steps(60);
+    assert!(left(&window) < before - 100.0, "{before} {}", left(&window));
+}
+
+fn set_digits(window: &mut Window, digits: usize) {
+    let settings = Settings {
+        digits,
+        ..window.state().session().settings().clone()
+    };
+    act(window, Action::Change(settings));
+}
+
+/// A long answer scrolls, but only in its own place.
+#[test]
+fn a_long_answer_does_not_cover_the_units() {
+    for size in [
+        (300.0, 460.0),
+        (340.0, 460.0),
+        (300.0, 520.0),
+        (340.0, 580.0),
+    ] {
+        for digits in [16, 24, 50] {
+            let mut window = converter_with(size, Theme::Dark);
+            set_digits(&mut window, digits);
+            type_in(&mut window, "1/7=");
+            for (name, down) in [
+                ("From: Inches", 0.9),
+                ("To: Centimeters", 0.1),
+                ("To: Centimeters", 0.5),
+            ] {
+                let button = window.get_by_label(name).rect();
+                let place = button.center_top() + vec2(0.0, down * button.height());
+                window.drag_at(place);
+                window.drop_at(place);
+                settle(&mut window);
+                assert!(
+                    window.query_by_label("Kilometers").is_some(),
+                    "{name} at {down} in {size:?} with {digits} digits"
+                );
+                press(&mut window, Key::Escape);
+            }
+        }
+    }
+}
+
+/// A number that is cut between two groups of digits would look like a smaller one.
+#[test]
+fn long_numbers_are_not_cut_in_the_lists() {
+    for mode in [Mode::Converter, Mode::Standard] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        set_digits(&mut window, 50);
+        choose(&mut window, Quantity::Length, "km", "nm");
+        type_in(&mut window, "10^49+7=");
+        window.key_press_modifiers(Modifiers::COMMAND, Key::M);
+        settle(&mut window);
+        for panel in [abacus::ui::Panel::History, abacus::ui::Panel::Memory] {
+            let list = if panel == abacus::ui::Panel::History {
+                "History"
+            } else {
+                "Recall"
+            };
+            if panel == abacus::ui::Panel::History {
+                click(&mut window, &["History"]);
+            } else {
+                window.set_size(vec2(700.0, 580.0));
+                settle(&mut window);
+                click(&mut window, &["Memory"]);
+            }
+            let answer = window.state().answer_area();
+            // The memory is beside the converter, which has a list of its own.
+            let left = if list == "History" { 0.0 } else { 400.0 };
+            let texts = painted(&window).into_iter();
+            let numbers: Vec<_> = texts
+                .filter(|(text, place, _)| {
+                    (text.starts_with("1.0") || text.starts_with("1,0"))
+                        && !answer.intersects(*place)
+                        && place.left() > left
+                })
+                .collect();
+            assert!(!numbers.is_empty(), "{mode:?} {list}");
+            for (text, place, visible) in numbers {
+                assert!(
+                    visible.expand(1.0).contains_rect(place),
+                    "{mode:?} {list}: {text}"
+                );
+                let power = if mode == Mode::Converter {
+                    "…e61"
+                } else {
+                    "…e49"
+                };
+                assert!(text.ends_with(power), "{mode:?} {list}: {text}");
+            }
+        }
+    }
+}
+
+fn graphing_with(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = window_with(size, theme);
+    act(&mut window, Action::Mode(Mode::Graphing));
+    window
+}
+
+fn graphing(lines: &[&str]) -> Window {
+    let mut window = graphing_with((340.0, 580.0), Theme::Dark);
+    type_lines(&mut window, lines);
+    window
+}
+
+fn type_lines(window: &mut Window, lines: &[&str]) {
+    for (index, text) in lines.iter().enumerate() {
+        if index > 0 {
+            click(window, &["Add a curve"]);
+        }
+        type_in(window, text);
+    }
+}
+
+fn graph_place(window: &Window) -> Rect {
+    window.get_by_label("Graph").rect()
+}
+
+/// Where a point of the plane is in the window.
+fn at(window: &Window, x: f64, y: f64) -> Pos2 {
+    let [x, y] = window.state().session().graph().view().place([x, y]);
+    graph_place(window).min + vec2(x as f32, y as f32)
+}
+
+/// The point of the plane at a place in the window.
+fn under(window: &Window, place: Pos2) -> [f64; 2] {
+    let place = place - graph_place(window).min;
+    let view = window.state().session().graph().view();
+    view.point([place.x.into(), place.y.into()])
+}
+
+/// The curves that were drawn, piece by piece, with their colors.
+fn drawn_curves(window: &Window) -> Vec<(Vec<Pos2>, Color32)> {
+    let shapes = window.output().shapes.iter();
+    let curves = shapes.filter_map(|clipped| match &clipped.shape {
+        Shape::Path(path) if path.stroke.width == 2.0 && !path.closed => {
+            let ColorMode::Solid(color) = path.stroke.color else {
+                return None;
+            };
+            Some((path.points.clone(), color))
+        }
+        _ => None,
+    });
+    curves.collect()
+}
+
+/// How near the drawn curves come to a place.
+fn distance(window: &Window, place: Pos2) -> f32 {
+    let curves = drawn_curves(window);
+    let parts = curves.iter().flat_map(|(points, _)| points.windows(2));
+    let distances = parts.map(|part| {
+        let along = part[1] - part[0];
+        let t = (place - part[0]).dot(along) / along.length_sq().max(1e-9);
+        (part[0] + t.clamp(0.0, 1.0) * along).distance(place)
+    });
+    distances.fold(f32::INFINITY, f32::min)
+}
+
+fn drag(window: &mut Window, from: Pos2, by: Vec2) {
+    window.drag_at(from);
+    window.run();
+    for part in [0.3, 0.7, 1.0] {
+        window.hover_at(from + part * by);
+        window.run();
+    }
+    window.drop_at(from + by);
+    settle(window);
+}
+
+fn turn_wheel(window: &mut Window, place: Pos2, lines: f32) {
+    window.hover_at(place);
+    window.run();
+    let wheel = Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, lines),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    };
+    window.event(wheel);
+    settle(window);
+}
+
+#[test]
+fn graphs_are_a_mode() {
+    let mut window = window();
+    click(&mut window, &["Menu", "Graphing"]);
+    assert_eq!(window.state().session().mode(), Mode::Graphing);
+    window.get_by_label("Graph");
+    window.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    settle(&mut window);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num3);
+    settle(&mut window);
+    window.get_by_label("Graph");
+    click(&mut window, &["Menu", "Settings", "Start in graphing mode"]);
+    let settings = window.state().session().settings();
+    assert_eq!(settings.start_mode, Some(Mode::Graphing));
+}
+
+#[test]
+fn curves_are_drawn_while_they_are_typed() {
+    let mut window = graphing(&["x^2"]);
+    let place = at(&window, 2.0, 4.0);
+    assert!(distance(&window, place) < 1.0);
+    // `=` belongs to the line here.
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "y=x/2");
+    assert_eq!(line(&window), "y=x÷2");
+    assert!(distance(&window, at(&window, 6.0, 3.0)) < 1.0);
+    press(&mut window, Key::Escape);
+    assert!(drawn_curves(&window).is_empty());
+    type_in(&mut window, "1/x");
+    let gap = at(&window, 0.0, 0.0).x;
+    let is_across = |part: &[Pos2]| (part[0].x - gap) * (part[1].x - gap) <= 0.0;
+    let curves = drawn_curves(&window);
+    assert!(curves.len() >= 2);
+    assert!(
+        curves
+            .iter()
+            .all(|(points, _)| !points.windows(2).any(is_across))
+    );
+}
+
+#[test]
+fn the_graph_is_moved_by_dragging() {
+    let mut window = graphing(&["x"]);
+    let from = at(&window, 3.0, 5.0);
+    let point = under(&window, from);
+    drag(&mut window, from, vec2(-60.0, 45.0));
+    let now = under(&window, from + vec2(-60.0, 45.0));
+    let step = window.state().session().graph().view().scale[0];
+    for axis in 0..2 {
+        assert!((now[axis] - point[axis]).abs() < step, "{point:?} {now:?}");
+    }
+    assert!(distance(&window, at(&window, 7.0, 7.0)) < 1.0);
+    // The pointer has left the graph before the button is let go.
+    let middle = graph_place(&window).center();
+    drag(&mut window, middle + vec2(30.0, 30.0), vec2(0.0, 900.0));
+    let before = *window.state().session().graph().view();
+    window.hover_at(middle);
+    settle(&mut window);
+    assert_eq!(*window.state().session().graph().view(), before);
+}
+
+#[test]
+fn the_wheel_and_a_pinch_zoom_at_the_pointer() {
+    let mut window = graphing(&["x"]);
+    let place = at(&window, 4.0, 3.0);
+    for (is_pinch, amount) in [(false, 3.0), (false, -5.0), (true, 1.5), (true, 0.5)] {
+        let before = window.state().session().graph().view().scale;
+        let point = under(&window, place);
+        if is_pinch {
+            window.hover_at(place);
+            window.run();
+            window.event(Event::Zoom(amount));
+            settle(&mut window);
+        } else {
+            turn_wheel(&mut window, place, amount);
+        }
+        let after = window.state().session().graph().view().scale;
+        let is_closer = after[0] < before[0];
+        assert_eq!(is_closer, amount > 1.0, "{amount}");
+        assert!((after[0] / after[1] - 1.0).abs() < 1e-9);
+        let now = under(&window, place);
+        assert!((now[0] - point[0]).abs() < after[0], "{point:?} {now:?}");
+        assert!((now[1] - point[1]).abs() < after[1]);
+    }
+}
+
+#[test]
+fn an_axis_is_stretched_alone() {
+    let mut window = graphing(&["x"]);
+    let first = window.state().session().graph().view().scale;
+    let place = at(&window, 6.0, 0.0) + vec2(0.0, 6.0);
+    drag(&mut window, place, vec2(40.0, 0.0));
+    let scale = window.state().session().graph().view().scale;
+    assert!(
+        scale[0] < 0.9 * first[0] && scale[1] == first[1],
+        "{scale:?}"
+    );
+    let place = at(&window, 0.0, 6.0) - vec2(6.0, 0.0);
+    drag(&mut window, place, vec2(0.0, 40.0));
+    let both = window.state().session().graph().view().scale;
+    assert!(both[1] > 1.1 * scale[1] && both[0] == scale[0], "{both:?}");
+}
+
+#[test]
+fn everything_can_be_shown() {
+    let mut window = graphing(&["(x-30)^2-5"]);
+    assert!(drawn_curves(&window).is_empty());
+    click(&mut window, &["Show everything"]);
+    let place = at(&window, 30.0, -5.0);
+    assert!(graph_place(&window).contains(place) && distance(&window, place) < 1.0);
+}
+
+#[test]
+fn unfinished_lines_keep_a_dim_curve() {
+    let mut window = graphing(&["x^2"]);
+    let color = drawn_curves(&window)[0].1;
+    type_in(&mut window, "+");
+    let curves = drawn_curves(&window);
+    assert!(!curves.is_empty() && curves.iter().all(|(_, now)| *now != color));
+    assert!(window.query_by_label_contains("missing").is_none());
+    press(&mut window, Key::Enter);
+    window.get_by_label("Something is missing at the end");
+    type_in(&mut window, "1");
+    assert!(window.query_by_label_contains("missing").is_none());
+    assert_eq!(drawn_curves(&window)[0].1, color);
+}
+
+#[test]
+fn angles_are_in_radians_and_that_is_said() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Graphing));
+    assert_eq!(window.state().session().angle(), AngleUnit::Degrees);
+    window.get_by_label("Angles are in radians");
+    type_in(&mut window, "5sin(x)");
+    let place = at(&window, std::f64::consts::FRAC_PI_2, 5.0);
+    assert!(distance(&window, place) < 1.0);
+}
+
+#[test]
+fn a_dot_hides_its_curve() {
+    let mut window = graphing(&["x", "5"]);
+    let all = drawn_curves(&window).len();
+    click(&mut window, &["Hide curve 1"]);
+    assert!(drawn_curves(&window).len() < all);
+    assert!(distance(&window, at(&window, -5.0, -5.0)) > 20.0);
+    click(&mut window, &["Show curve 1"]);
+    assert_eq!(drawn_curves(&window).len(), all);
+}
+
+fn lines(window: &Window) -> Vec<String> {
+    let lines = window.state().session().graph().lines().iter();
+    lines.map(|line| line.text().to_string()).collect()
+}
+
+#[test]
+fn a_menu_changes_the_lines() {
+    let mut window = graphing(&["x^2-2", "5"]);
+    click(&mut window, &["Menu of curve 1", "Show the derivative"]);
+    assert_eq!(lines(&window), ["x^2-2", "2x", "5"]);
+    type_in(&mut window, "+1");
+    assert_eq!(lines(&window), ["x^2-2", "2x+1", "5"]);
+    click(&mut window, &["Menu of curve 1", "Remove"]);
+    assert_eq!(lines(&window), ["2x+1", "5"]);
+    click(&mut window, &["Curve 2: 5"]);
+    type_in(&mut window, "x");
+    assert_eq!(lines(&window), ["2x+1", "5x"]);
+    window.get_by_label("Menu of curve 2").click();
+    settle(&mut window);
+    window.get_by_label("Copy the line").click();
+    window.step();
+    let commands = &window.output().platform_output.commands;
+    let is_copied = |command: &eframe::egui::OutputCommand| matches!(command, eframe::egui::OutputCommand::CopyText(text) if text == "5x");
+    assert!(commands.iter().any(is_copied));
+}
+
+#[test]
+fn ranges_can_be_typed_or_clicked() {
+    let mut window = graphing(&["r=θ"]);
+    assert_eq!(line(&window), "r=θ");
+    let range = |window: &Window| window.state().session().graph().lines()[0].range().clone();
+    click(&mut window, &["To: 2π"]);
+    press(&mut window, Key::Home);
+    press(&mut window, Key::Delete);
+    type_in(&mut window, "4");
+    assert_eq!(range(&window), ["0", "4π"]);
+    // Halfway, the last range stays.
+    press(&mut window, Key::End);
+    type_in(&mut window, "+");
+    assert_eq!(range(&window), ["0", "4π"]);
+    press(&mut window, Key::Enter);
+    window.get_by_label("To: 4π");
+    assert_eq!(line(&window), "r=θ");
+    // With the mouse alone.
+    click(&mut window, &["Keypad", "From: 0", "Backspace", "Pi"]);
+    assert_eq!(range(&window), ["π", "4π"]);
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "+1");
+    assert_eq!(
+        (line(&window).as_str(), range(&window)[0].as_str()),
+        ("r=θ+1", "π")
+    );
+}
+
+#[test]
+fn every_key_of_the_graph_works() {
+    let mut window = graphing(&["x"]);
+    let height = graph_place(&window).height();
+    click(&mut window, &["Keypad"]);
+    let smaller = graph_place(&window).height();
+    assert!(smaller < height && smaller > 100.0);
+    for key in keypad::GRAPHING.iter().flatten() {
+        press(&mut window, Key::Escape);
+        click(&mut window, &[key.name]);
+        let typed = line(&window);
+        let shown = match key.label {
+            keypad::Label::Text(text) => text,
+            _ => match key.name {
+                "Add" => "+",
+                "Subtract" => "-",
+                "Multiply" => "×",
+                "Divide" => "÷",
+                "Power" => "^",
+                "Square root" => "√(",
+                "Pi" => "π",
+                "Theta" => "θ",
+                other => panic!("{other}"),
+            },
+        };
+        assert_eq!(typed, shown);
+    }
+    press(&mut window, Key::Escape);
+    click(&mut window, &["y or r equals", "Trigonometry", "sin", "x"]);
+    assert_eq!(line(&window), "=sin(x");
+    click(&mut window, &["Backspace", "Functions", "abs"]);
+    assert_eq!(line(&window), "=sin(abs(");
+    click(&mut window, &["Keypad"]);
+    assert_eq!(graph_place(&window).height(), height);
+}
+
+#[test]
+fn every_sign_of_the_graph_can_be_written() {
+    let window = graphing(&[]);
+    // The fonts of egui, which come last, look different.
+    let ours = |family: FontFamily| {
+        window.ctx.fonts_mut(|fonts| {
+            let all = &fonts.definitions().families[&family];
+            all.iter().take(2).cloned().collect::<Vec<_>>()
+        })
+    };
+    let ctx = eframe::egui::Context::default();
+    let mut fonts = window.ctx.fonts_mut(|fonts| fonts.definitions().clone());
+    fonts
+        .families
+        .insert(FontFamily::Proportional, ours(FontFamily::Proportional));
+    ctx.set_fonts(fonts);
+    ctx.run_ui(Default::default(), |_| {})
+        .textures_delta
+        .clear();
+    let font = eframe::egui::FontId::proportional(14.0);
+    ctx.fonts_mut(|fonts| {
+        for character in "0123456789.,()+−×÷^√πθxyrte=…→|′".chars() {
+            assert!(fonts.has_glyph(&font, character), "{character}");
+        }
+    });
+}
+
+#[test]
+fn graphs_fit_the_smallest_window() {
+    let (width, height) = (300.0, 460.0);
+    let mut window = graphing_with((width, height), Theme::Dark);
+    type_lines(&mut window, &["x^2-2", "sin(x)", "r=1+cos(θ)"]);
+    let whole = Rect::from_min_size(Default::default(), vec2(width, height));
+    let check = |window: &Window| {
+        for (text, place, visible) in painted(window) {
+            let visible = visible.intersect(whole).expand(1.0);
+            assert!(
+                visible.contains_rect(place) || !visible.intersects(place),
+                "{text} {place}"
+            );
+        }
+        assert!(whole.contains_rect(window.get_by_label("Angles are in radians").rect()));
+        assert!(whole.contains_rect(graph_place(window)));
+    };
+    check(&window);
+    assert!(graph_place(&window).height() >= 150.0);
+    for name in ["Curve 1: x^2-2", "Curve 2: sin(x)"] {
+        assert!(whole.contains_rect(window.get_by_label(name).rect()));
+    }
+    click(&mut window, &["Keypad"]);
+    check(&window);
+    assert!(graph_place(&window).height() >= 90.0);
+    assert!(whole.contains_rect(window.get_by_label("0").rect()));
+
+    let mut window = graphing_with((720.0, 520.0), Theme::Dark);
+    type_lines(&mut window, &["x"]);
+    let graph = graph_place(&window);
+    assert!(window.get_by_label("Add a curve").rect().right() <= graph.left());
+    assert!(graph.width() > 400.0 && graph.height() > 350.0);
+    click(&mut window, &["Keypad"]);
+    assert_eq!(graph_place(&window), graph);
+}
+
+#[test]
+fn the_small_window_goes_back_to_the_graph() {
+    let mut window = graphing(&["x^2"]);
+    click(
+        &mut window,
+        &["Keep on top", "7", "Multiply", "8", "Equals"],
+    );
+    assert_eq!(answer(&window), "56");
+    click(&mut window, &["Back to full view"]);
+    window.get_by_label("Graph");
+    assert_eq!(lines(&window), ["x^2"]);
+}
+
+#[test]
+fn graphs_are_idle_too() {
+    let mut window = graphing(&["tan(x)", "sin(1/x)"]);
+    let place = at(&window, 3.0, 3.0);
+    drag(&mut window, place, vec2(20.0, 20.0));
+    std::thread::sleep(Duration::from_millis(100));
+    window.run_steps(5);
+    for _ in 0..60 {
+        window.step();
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX, "it asked for another frame");
+    }
+}
+
+#[test]
+fn graphs_work_with_the_keyboard() {
+    let mut window = graphing(&["r=θ"]);
+    for name in [
+        "Hide curve 1",
+        "Menu of curve 1",
+        "Add a curve",
+        "Show everything",
+        "Graph",
+    ] {
+        tab_to(&mut window, name);
+    }
+    tab_to(&mut window, "From: 0");
+    press(&mut window, Key::Enter);
+    type_in(&mut window, "+1");
+    let graph = window.state().session().graph();
+    assert_eq!(graph.lines()[0].range()[0], "0+1");
+    tab_to(&mut window, "Add a curve");
+    press(&mut window, Key::Space);
+    type_in(&mut window, "x");
+    assert_eq!(lines(&window), ["r=θ", "x"]);
+}
+
+#[test]
+fn pictures_of_the_graph() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = graphing_with((340.0, 580.0), theme);
+        type_lines(&mut window, &["x^2-2", "3sin(x)"]);
+        window.snapshot(format!("graph-functions-{name}"));
+        click(
+            &mut window,
+            &["Menu of curve 2", "Remove", "Menu of curve 1", "Remove"],
+        );
+        type_in(&mut window, "r=8cos(5θ)");
+        window.snapshot(format!("graph-rose-{name}"));
+        type_in(&mut window, "+");
+        press(&mut window, Key::Enter);
+        window.snapshot(format!("graph-mistake-{name}"));
+        all.extend_harness(&mut window);
+        let mut window = graphing_with((900.0, 620.0), theme);
+        let lines = [
+            "1/x",
+            "tan(x)",
+            "(8cos(t),5sin(2t))",
+            "√(x)",
+            "x^3/50",
+            "-6",
+        ];
+        type_lines(&mut window, &lines);
+        window.snapshot(format!("graph-wide-{name}"));
+        all.extend_harness(&mut window);
+        let mut window = graphing_with((300.0, 460.0), theme);
+        type_lines(&mut window, &["x^2-2", "x"]);
+        click(&mut window, &["Keypad"]);
+        window.snapshot(format!("graph-smallest-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+/// What is said about the point, below the graph.
+fn asked(window: &Window) -> Option<String> {
+    let node = window.query_by_label_contains("slope")?;
+    node.accesskit_node().value()
+}
+
+fn point_at(window: &mut Window, x: f64, y: f64, off: Vec2) {
+    window.hover_at(at(window, x, y) + off);
+    settle(window);
+}
+
+fn click_at(window: &mut Window, place: Pos2) {
+    window.hover_at(place);
+    window.run();
+    window.drag_at(place);
+    window.run();
+    window.drop_at(place);
+    settle(window);
+}
+
+#[test]
+fn pointing_at_a_curve_tells_the_point_and_the_slope() {
+    let mut window = graphing(&["x^2-2"]);
+    let root = 2f64.sqrt();
+    point_at(&mut window, root, 0.0, vec2(4.0, 3.0));
+    let zero = "Zero: x = 1.414213562…, y = 0, slope 2.828427125…";
+    assert_eq!(asked(&window).as_deref(), Some(zero));
+    // On the curve, but not at a special point.
+    point_at(&mut window, 2.5, 4.25, vec2(3.0, 0.0));
+    let on_curve = asked(&window).unwrap();
+    assert!(on_curve.starts_with("x^2−2: x = 2."), "{on_curve}");
+    point_at(&mut window, 2.5, 4.25, vec2(-60.0, 0.0));
+    assert_eq!(asked(&window), None);
+    point_at(&mut window, 0.0, -2.0, vec2(0.0, 4.0));
+    let valley = "Valley, on the y axis: x = 0, y = −2, slope 0";
+    assert_eq!(asked(&window).as_deref(), Some(valley));
+    window.remove_cursor();
+    settle(&mut window);
+    assert_eq!(asked(&window), None);
+}
+
+#[test]
+fn a_click_pins_the_point() {
+    let mut window = graphing(&["x^2-2"]);
+    let place = at(&window, 0.0, -2.0);
+    click_at(&mut window, place);
+    let pinned = asked(&window);
+    assert!(pinned.is_some() && window.state().session().graph().is_pinned());
+    point_at(&mut window, 2f64.sqrt(), 0.0, vec2(0.0, 0.0));
+    assert_eq!(asked(&window), pinned);
+    // A click elsewhere on the curve pins that.
+    let place = at(&window, 2f64.sqrt(), 0.0);
+    click_at(&mut window, place);
+    assert!(asked(&window).unwrap().starts_with("Zero"));
+    press(&mut window, Key::Escape);
+    assert!(!window.state().session().graph().is_pinned());
+    assert_eq!(line(&window), "x^2-2");
+    let place = at(&window, 0.0, -2.0);
+    click_at(&mut window, place);
+    let place = at(&window, 0.0, 8.0);
+    click_at(&mut window, place);
+    assert_eq!(asked(&window), None);
+    // Dragging does not pin.
+    let place = at(&window, 2f64.sqrt(), 0.0);
+    drag(&mut window, place, vec2(30.0, 30.0));
+    assert!(!window.state().session().graph().is_pinned());
+}
+
+#[test]
+fn a_tap_pins_too() {
+    let mut window = graphing(&["x^2-2"]);
+    let place = at(&window, 2f64.sqrt(), 0.0) + vec2(3.0, 2.0);
+    for (phase, pressed) in [(TouchPhase::Start, true), (TouchPhase::End, false)] {
+        window.event(Event::Touch {
+            device_id: eframe::egui::TouchDeviceId(0),
+            id: eframe::egui::TouchId(0),
+            phase,
+            pos: place,
+            force: None,
+        });
+        if pressed {
+            window.event(Event::PointerMoved(place));
+        }
+        window.event(Event::PointerButton {
+            pos: place,
+            button: eframe::egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        if !pressed {
+            window.event(Event::PointerGone);
+        }
+        window.run();
+    }
+    settle(&mut window);
+    assert!(window.state().session().graph().is_pinned());
+    assert!(asked(&window).unwrap().starts_with("Zero"));
+}
+
+/// Thin lines that were drawn, other than the grid.
+fn thin_lines(window: &Window) -> Vec<[Pos2; 2]> {
+    let shapes = window.output().shapes.iter();
+    let lines = shapes.filter_map(|clipped| match &clipped.shape {
+        // The text cursor is as thin, but short.
+        Shape::LineSegment { points, stroke } if stroke.width == 1.5 => {
+            (points[0].distance(points[1]) > 100.0).then_some(*points)
+        }
+        _ => None,
+    });
+    lines.collect()
+}
+
+#[test]
+fn the_tangent_is_drawn() {
+    let mut window = graphing(&["x^2-2"]);
+    assert!(thin_lines(&window).is_empty());
+    point_at(&mut window, 0.0, -2.0, vec2(0.0, 0.0));
+    let lines = thin_lines(&window);
+    let height = at(&window, 0.0, -2.0).y;
+    assert!(lines.len() == 1 && lines[0].iter().all(|end| (end.y - height).abs() < 0.5));
+    let mut window = graphing(&["abs(x)"]);
+    point_at(&mut window, 0.0, 0.0, vec2(0.0, 0.0));
+    let corner = asked(&window).unwrap();
+    assert!(corner.ends_with("x = 0, y = 0, no slope here"), "{corner}");
+    assert!(thin_lines(&window).is_empty());
+    let mut window = graphing(&["(2cos(t),2sin(t))"]);
+    point_at(&mut window, 2.0, 0.0, vec2(0.0, 0.0));
+    assert!(asked(&window).unwrap().ends_with("slope upright"));
+    let lines = thin_lines(&window);
+    assert!(lines.len() == 1 && (lines[0][0].x - lines[0][1].x).abs() < 0.5);
+}
+
+#[test]
+fn areas_are_shaded_and_measured() {
+    let mut window = graphing(&["sin(x)"]);
+    let shaded = |window: &Window| {
+        let shapes = window.output().shapes.iter();
+        shapes
+            .filter(|shape| matches!(shape.shape, Shape::Mesh(_)))
+            .count()
+    };
+    assert_eq!(shaded(&window), 0);
+    click(&mut window, &["Area"]);
+    assert!(shaded(&window) > 0);
+    let edges = |window: &Window| {
+        let area = window.state().session().graph().area().unwrap();
+        area.edges().map(String::from)
+    };
+    let before = edges(&window);
+    // Dragging an edge changes the value.
+    let end: f64 = before[1].parse().unwrap();
+    let place = at(&window, end, 5.0);
+    drag(&mut window, place, vec2(20.0, 0.0));
+    let after = edges(&window);
+    assert!(after[0] == before[0] && after[1].parse::<f64>().unwrap() > end + 0.5);
+    for (name, text) in [("First edge", "0"), ("Second edge", "π")] {
+        window.get_by_label_contains(name).click();
+        settle(&mut window);
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        type_in(&mut window, text);
+        press(&mut window, Key::Enter);
+    }
+    assert_eq!(edges(&window), ["0", "π"]);
+    window.get_by_label("Integral: 2.000000000…");
+    assert!(window.query_by_label_contains("Length: 3.8").is_some());
+    click(&mut window, &["Area"]);
+    assert!(window.state().session().graph().area().is_none());
+}
+
+#[test]
+fn areas_can_lie_between_two_curves() {
+    let mut window = graphing(&["x", "x^2"]);
+    click(&mut window, &["Area", "To: the x axis", "x"]);
+    let area = window.state().session().graph().area().unwrap().against;
+    assert_eq!(area, Some(0));
+    for (name, text) in [("First edge", "0"), ("Second edge", "1")] {
+        window.get_by_label_contains(name).click();
+        settle(&mut window);
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        type_in(&mut window, text);
+    }
+    window.get_by_label("Area: 0.1666666667…");
+    let mut window = graphing(&["1/x"]);
+    act(&mut window, Action::Graph(GraphAction::Area(true)));
+    act(
+        &mut window,
+        Action::Graph(GraphAction::Edge(0, "-1".into())),
+    );
+    act(&mut window, Action::Graph(GraphAction::Edge(1, "1".into())));
+    window.get_by_label("Integral: the curve has a gap or no bound here");
+}
+
+#[test]
+fn a_right_click_copies_a_value_of_the_graph() {
+    let mut window = graphing(&["x^2-2"]);
+    let place = at(&window, 2f64.sqrt(), 0.0);
+    click_at(&mut window, place);
+    let row = window.get_by_label_contains("Zero: ").rect();
+    for (part, text) in [(vec2(0.1, 0.2), "1.414213562"), (vec2(0.6, 0.2), "0")] {
+        let place = row.min + part * row.size();
+        window.event(Event::PointerMoved(place));
+        for pressed in [true, false] {
+            window.event(Event::PointerButton {
+                pos: place,
+                button: eframe::egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        settle(&mut window);
+        assert_eq!(copied_by(&mut window, "Copy").as_deref(), Some(text));
+    }
+}
+
+#[test]
+fn the_graph_can_be_asked_with_the_keyboard() {
+    let mut window = graphing(&["x^2-2", "x"]);
+    click(&mut window, &["Curve 1: x^2-2"]);
+    tab_to(&mut window, "Graph");
+    press(&mut window, Key::ArrowRight);
+    let first = asked(&window).unwrap();
+    press(&mut window, Key::ArrowRight);
+    assert_ne!(asked(&window).unwrap(), first);
+    press(&mut window, Key::ArrowLeft);
+    assert_eq!(asked(&window).unwrap(), first);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::ArrowRight);
+    settle(&mut window);
+    assert!(asked(&window).unwrap().starts_with("Zero"));
+    assert_eq!(copied(&mut window).as_deref(), Some("(1.414213562, 0)"));
+    press(&mut window, Key::ArrowDown);
+    assert_eq!(window.state().session().graph().chosen(), 1);
+    assert!(asked(&window).unwrap().contains("slope 1"));
+    let view = *window.state().session().graph().view();
+    type_in(&mut window, "+");
+    let closer = *window.state().session().graph().view();
+    assert!(closer.scale[0] < view.scale[0]);
+    type_in(&mut window, "-");
+    let back = window.state().session().graph().view().scale[0];
+    assert!((back / view.scale[0] - 1.0).abs() < 1e-9);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+    settle(&mut window);
+    assert!(window.state().session().graph().view().center[1] > view.center[1]);
+    assert_eq!(lines(&window), ["x^2-2", "x"]);
+    // Anything else that is typed goes to the line, and so does what follows.
+    type_in(&mut window, "^3+2");
+    assert_eq!(lines(&window), ["x^2-2", "x^3+2"]);
+}
+
+#[test]
+fn too_many_special_points_are_said() {
+    let mut window = graphing(&["sin(1000x)"]);
+    window.get_by_label("Too many special points to snap to");
+    press(&mut window, Key::Escape);
+    assert!(window.query_by_label_contains("Too many").is_none());
+}
+
+#[test]
+fn asking_fits_the_smallest_window_and_is_idle() {
+    let (width, height) = (300.0, 460.0);
+    let mut window = graphing_with((width, height), Theme::Dark);
+    type_lines(&mut window, &["x^2-2", "sin(x)", "r=1+cos(θ)"]);
+    click(&mut window, &["Curve 1: x^2-2", "Area"]);
+    let place = at(&window, 2f64.sqrt(), 0.0);
+    click_at(&mut window, place);
+    let whole = Rect::from_min_size(Default::default(), vec2(width, height));
+    for _ in 0..2 {
+        for (text, place, visible) in painted(&window) {
+            let visible = visible.intersect(whole).expand(1.0);
+            assert!(
+                visible.contains_rect(place) || !visible.intersects(place),
+                "{text} {place}"
+            );
+        }
+        assert!(graph_place(&window).height() >= 60.0);
+        click(&mut window, &["Keypad"]);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    window.run_steps(5);
+    for _ in 0..30 {
+        window.step();
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX, "it asked for another frame");
+    }
+}
+
+#[test]
+fn pictures_of_asking_the_graph() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = graphing_with((340.0, 580.0), theme);
+        type_lines(&mut window, &["x^2-2", "3sin(x)"]);
+        let place = at(&window, 2f64.sqrt(), 0.0);
+        click_at(&mut window, place);
+        window.remove_cursor();
+        settle(&mut window);
+        window.snapshot(format!("graph-tangent-{name}"));
+        press(&mut window, Key::Escape);
+        act(&mut window, Action::Graph(GraphAction::Area(true)));
+        act(&mut window, Action::Graph(GraphAction::Edge(0, "0".into())));
+        act(
+            &mut window,
+            Action::Graph(GraphAction::Edge(1, "3π/2".into())),
+        );
+        window.snapshot(format!("graph-area-{name}"));
+        all.extend_harness(&mut window);
+        let mut window = graphing_with((900.0, 620.0), theme);
+        type_lines(&mut window, &["6-x^2/4", "x^2/3-4"]);
+        act(&mut window, Action::Graph(GraphAction::Area(true)));
+        act(&mut window, Action::Graph(GraphAction::Against(Some(0))));
+        act(
+            &mut window,
+            Action::Graph(GraphAction::Edge(0, "-2".into())),
+        );
+        act(&mut window, Action::Graph(GraphAction::Edge(1, "5".into())));
+        let place = at(&window, 0.0, 6.0);
+        click_at(&mut window, place);
+        window.remove_cursor();
+        settle(&mut window);
+        window.snapshot(format!("graph-between-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+#[test]
+fn the_small_window_ends_typing_in_a_field() {
+    let mut window = graphing(&["r=θ"]);
+    window.get_by_label_contains("To: 2π").click();
+    settle(&mut window);
+    click(&mut window, &["Keep on top"]);
+    type_in(&mut window, "7*8");
+    assert_eq!(line(&window), "7×8");
+    let range = window.state().session().graph().lines()[0].range().clone();
+    assert_eq!(range, ["0", "2π"]);
+}
+
+#[test]
+fn escape_on_the_graph_keeps_the_line() {
+    let mut window = graphing(&["x^2-2"]);
+    tab_to(&mut window, "Graph");
+    press(&mut window, Key::ArrowRight);
+    assert!(asked(&window).is_some());
+    press(&mut window, Key::Escape);
+    assert_eq!(
+        (asked(&window), lines(&window)),
+        (None, vec!["x^2-2".into()])
+    );
+    // Then back to the line, and only there it clears.
+    press(&mut window, Key::Escape);
+    assert_eq!(lines(&window), ["x^2-2"]);
+    press(&mut window, Key::Escape);
+    assert_eq!(lines(&window), [""]);
+}
+
+#[test]
+fn an_unfinished_line_says_that_it_is_not_measured() {
+    let mut window = graphing(&["x^2"]);
+    click(&mut window, &["Area"]);
+    type_in(&mut window, "+");
+    window.get_by_label("Finish the line to measure it");
+    assert!(window.query_by_label_contains("Working").is_none());
+    type_in(&mut window, "1");
+    assert!(window.query_by_label_contains("Integral: ").is_some());
+}
+
+#[test]
+fn clicks_act_on_the_selection() {
+    let mut window = window();
+    type_in(&mut window, "2+3");
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(&mut window);
+    click(&mut window, &["Square root"]);
+    assert_eq!(line(&window), "√(2+3)");
+    // Pressing takes a few steps with a real mouse.
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(&mut window);
+    let key = window.get_by_label("7").rect().center();
+    window.hover_at(key);
+    window.run();
+    window.drag_at(key);
+    window.run_steps(3);
+    window.drop_at(key);
+    settle(&mut window);
+    assert_eq!(line(&window), "7");
+}
+
+#[test]
+fn long_mistakes_stay_in_their_place() {
+    let long = "a".repeat(400);
+    let sum = format!("2+{long}(3)=");
+    for (size, text) in [((340.0, 580.0), &sum), ((300.0, 460.0), &sum)] {
+        let mut window = window_with(size, Theme::Dark);
+        type_in(&mut window, text);
+        let shown = painted(&window);
+        let mistake = shown.iter().find(|(text, ..)| text.contains("no function"));
+        let (text, place, _) = mistake.unwrap();
+        let area = window.state().answer_area().expand(2.0);
+        assert!(area.contains_rect(*place), "{place} {area}");
+        assert!(text.contains("aaa…") && text.ends_with("×(…)"), "{text}");
+    }
+}
+
+#[test]
+fn a_closed_bracket_shows_its_value_in_the_window() {
+    let mut window = window();
+    type_in(&mut window, "2*(3+4)");
+    window.get_by_label("Value of (3+4): 7");
+    assert!(window.query_by_label_contains("Answer").is_none());
+    type_in(&mut window, "=");
+    window.get_by_label("Answer: 14");
+}
+
+/// An app that starts with what is stored, and what it stores then.
+fn restarted(storage: &Files) -> (Window, Files) {
+    let mut window = Harness::builder()
+        .with_size(vec2(340.0, 580.0))
+        .build_eframe(|cc| App::with_storage(&cc.egui_ctx, Some(storage)));
+    settle(&mut window);
+    let mut after = Files(storage.0.clone());
+    eframe::App::save(window.state_mut(), &mut after);
+    (window, after)
+}
+
+#[test]
+fn what_cannot_be_read_is_kept() {
+    let mut window = window();
+    type_in(&mut window, "1/3=");
+    let mut whole = Files::default();
+    eframe::App::save(window.state_mut(), &mut whole);
+    let (_, after) = restarted(&whole);
+    assert_eq!(after.0.len(), whole.0.len());
+
+    let text = whole.0["abacus"].clone();
+    let mut storage = Files(whole.0.clone());
+    for (number, bad) in [text.replacen("Dark", "Pink", 1), "(((".into()]
+        .iter()
+        .enumerate()
+    {
+        storage.0.insert("abacus".into(), bad.clone());
+        let (window, after) = restarted(&storage);
+        assert_eq!(window.state().session().history().len(), 1 - number);
+        assert_eq!(after.0[&format!("abacus-unread-{}", number + 1)], *bad);
+        // The next start has nothing more to keep.
+        let (_, again) = restarted(&after);
+        assert_eq!(again.0.len(), after.0.len());
+        storage = after;
+    }
+    // The same text again needs no other copy.
+    storage.0.insert("abacus".into(), "(((".into());
+    let (_, after) = restarted(&storage);
+    assert_eq!(after.0.len(), storage.0.len());
+}
+
+#[test]
+fn a_damaged_file_is_copied_before_it_is_replaced() {
+    let folder = std::env::temp_dir().join(format!("abacus-test-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("app.ron");
+    let copies = || std::fs::read_dir(&folder).unwrap().count() - usize::from(file.exists());
+    abacus::files::keep_damaged(&file).unwrap();
+    assert_eq!(copies(), 0);
+    std::fs::write(&file, "{\"abacus\": \"(version:4)\"}").unwrap();
+    abacus::files::keep_damaged(&file).unwrap();
+    assert_eq!(copies(), 0);
+    for (count, damaged) in [&b"{\"abacus\": \"(ver"[..], b"\xFF\0", b"\xFF\0"]
+        .iter()
+        .enumerate()
+    {
+        std::fs::write(&file, damaged).unwrap();
+        abacus::files::keep_damaged(&file).unwrap();
+        // The same damage is kept only once.
+        assert_eq!(copies(), (count + 1).min(2));
+    }
+    assert_eq!(
+        std::fs::read(folder.join("app-unread-1.ron")).unwrap(),
+        b"{\"abacus\": \"(ver"
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn adding_to_the_memory_does_not_hold_up_the_window() {
+    let mut window = window();
+    window.event(Event::Paste(slow_sum()));
+    press(&mut window, Key::Enter);
+    click(&mut window, &["Memory store"]);
+    let start = Instant::now();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    window.step();
+    assert!(
+        start.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(window.state().session().is_adding());
+    // What needs the sum waits for it.
+    window.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    settle(&mut window);
+    type_in(&mut window, "/ans=");
+    assert_eq!(answer(&window), "2");
+}
+
+/// Its root is quick, but adding it to itself takes a moment.
+fn slow_sum() -> String {
+    let roots: Vec<_> = (0..40)
+        .map(|i| format!("√(10^200+{})", 2 * i + 1))
+        .collect();
+    roots.join("+")
+}
+
+/// Nothing may wait for the mouse to move.
+#[test]
+fn a_waiting_sum_asks_for_its_frame() {
+    let mut window = window();
+    let events = [&slow_line(), "="].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(events);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    window.step();
+    assert!(window.state().session().is_working(), "it was not slow");
+    let start = Instant::now();
+    while window.state().session().memory().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10), "it stopped");
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        if window.ctx.has_requested_repaint() || delay < Duration::from_secs(1) {
+            window.step();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn pictures_of_the_polish() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        type_in(&mut window, "12+5×√(3^2+4^2)");
+        window.snapshot(format!("standard-bracket-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = programmer();
+    type_in(&mut window, "7+3*(200+100)");
+    window.snapshot("programmer-bracket-dark");
+    all.extend_harness(&mut window);
+    let mut window = long_mistake();
+    window.snapshot("standard-long-mistake-dark");
+    all.extend_harness(&mut window);
+}
+
+fn long_mistake() -> Window {
+    let mut window = window();
+    type_in(&mut window, &format!("2+{}(3)=", "calculator".repeat(40)));
+    window
+}
+
+#[test]
+fn the_history_marks_what_was_cut() {
+    let mut window = programmer();
+    act(&mut window, Action::Size(Size::Bits8));
+    type_in(&mut window, "100+100=");
+    type_in(&mut window, "1+1=");
+    click(&mut window, &["History"]);
+    assert_eq!(window.query_all_by_label_contains("100+100 = ").count(), 1);
+    let name = window.get_by_label_contains("100+100 = ");
+    assert!(format!("{name:?}").contains("cut"));
+    let name = window.get_by_label_contains("1+1 = ");
+    assert!(!format!("{name:?}").contains("cut"));
+}
+
+#[test]
+fn the_small_window_remembers_scientific_mode() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Scientific));
+    type_in(&mut window, "1+1=");
+    act(&mut window, Action::Mode(Mode::Programmer));
+    click(&mut window, &["Keep on top"]);
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(window.state().session().mode(), Mode::Programmer);
+    act(&mut window, Action::Recall(0));
+    assert_eq!(window.state().session().mode(), Mode::Scientific);
+}

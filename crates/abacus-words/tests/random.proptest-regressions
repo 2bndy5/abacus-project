@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2fac651983015e069b8b9fd0f0ce879273ca0570d6fdf6b3a3a29154e1ac5ba8 # shrinks to tree = Two("+", Negate(Number(0)), Number(0))
+cc 8199650c241ca620059f8815a753c80e686f8a75af38284ef37dcc82d7881077 # shrinks to tree = Negate(Negate(Number(9223372036854775808)))

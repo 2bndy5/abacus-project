@@ -1,0 +1,62 @@
+//! Converting exact values.
+
+use crate::{Quantity, Unit};
+use abacus_cas::{Error, Expr, Limits, Settings, parse};
+use alloc::{string::ToString, vec};
+
+/// Why a value cannot be converted.
+#[derive(Clone, Debug)]
+pub enum Problem {
+    /// The units measure different things.
+    OtherQuantity,
+    /// The temperature cannot exist.
+    BelowAbsoluteZero,
+    /// The result is past the limits.
+    Math(Error),
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        Self::Math(error)
+    }
+}
+
+impl Unit {
+    /// Converts a value of this unit to another one of the same quantity, exactly.
+    pub fn convert(&self, value: &Expr, to: &Unit, limits: &Limits) -> Result<Expr, Problem> {
+        if self.quantity() != to.quantity() {
+            return Err(Problem::OtherQuantity);
+        }
+        let mut value = value.clone();
+        if self.quantity() == Quantity::Temperature {
+            let kelvins = Expr::product(vec![value.clone(), read(self.size)?], limits)?;
+            let kelvins = Expr::sum(vec![kelvins, read(self.offset)?], limits)?;
+            // A few digits are enough for the sign, since exact zeros are known as such. An `f64`
+            // would be 0 for tiny values.
+            let decimal = kelvins.approx(5, &[], limits);
+            if decimal.is_ok_and(|decimal| decimal.to_string().starts_with('-')) {
+                return Err(Problem::BelowAbsoluteZero);
+            }
+            if self == to {
+                return Ok(value);
+            }
+            let offset = Expr::product(vec![Expr::integer(-1), read(to.offset)?], limits)?;
+            value = Expr::sum(vec![kelvins, offset], limits)?;
+        } else if self == to {
+            return Ok(value);
+        } else {
+            value = Expr::product(vec![value, read(self.size)?], limits)?;
+        }
+        let size = read(to.size)?.power(&Expr::integer(-1), limits)?;
+        Ok(Expr::product(vec![value, size], limits)?)
+    }
+}
+
+/// Reads a size from the table.
+fn read(text: &str) -> Result<Expr, Error> {
+    let settings = Settings {
+        limits: Limits::SMALL,
+        ..Settings::default()
+    };
+    parse(text, &settings.limits)?.tidy(&settings)
+}

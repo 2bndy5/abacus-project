@@ -1,0 +1,234 @@
+//! The lists of finished lines and stored values.
+
+use super::keypad::{Button, Label, cell};
+use super::{Command, display, fonts, theme::Colors, words};
+use crate::session::{Action, Answer, Entry, ExactEntry, MemoryKey, Mode, Note, Session};
+use abacus_icons::icons;
+use eframe::egui::{Align2, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+
+/// Which list is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Panel {
+    /// The finished lines.
+    #[default]
+    History,
+    /// The stored values.
+    Memory,
+}
+
+/// Draws a list. Returns what was pressed.
+pub fn show(
+    ui: &mut Ui,
+    rect: Rect,
+    panel: Panel,
+    session: &Session,
+    colors: &Colors,
+) -> Option<Command> {
+    let (count, height, nothing) = match panel {
+        Panel::History => (session.history().len(), 74.0, "There is no history yet"),
+        Panel::Memory => (
+            if session.mode() == Mode::Programmer {
+                session.words().memory().len()
+            } else {
+                session.memory().len()
+            },
+            82.0,
+            "There is nothing in the memory",
+        ),
+    };
+    if count == 0 {
+        let place = rect.left_top() + vec2(12.0, 14.0);
+        display::label(ui, place, nothing, colors.dim);
+        return None;
+    }
+    let mut command = None;
+    let mut list = rect;
+    if panel == Panel::History {
+        list.max.y -= 36.0;
+        let corner = pos2(rect.right() - 36.0, rect.bottom() - 34.0);
+        let place = Rect::from_min_size(corner, vec2(34.0, 32.0));
+        let button = Button::new(Label::Icon(icons::DELETE), "Clear history");
+        if button.show(ui, place, colors).clicked() {
+            command = Some(Command::Act(Action::ClearHistory));
+        }
+    }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(list).id_salt(nothing));
+    child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    let area = ScrollArea::vertical().auto_shrink(false);
+    area.show_rows(&mut child, height, count, |ui, rows| {
+        for row in rows {
+            let size = vec2(ui.available_width(), height);
+            let (_, place) = ui.allocate_space(size);
+            let pressed = ui.push_id(row, |ui| match panel {
+                // The newest comes first.
+                Panel::History => entry(ui, place, session, count - 1 - row, colors),
+                Panel::Memory => value(ui, place, session, row, colors),
+            });
+            command = pressed.inner.or(command.take());
+        }
+    });
+    command
+}
+
+/// The answer of an entry. In the converter, that is the converted one.
+fn shown(entry: &ExactEntry) -> &Answer {
+    let converted = entry.converted.as_ref();
+    converted.map_or(&entry.answer, |converted| &converted.1)
+}
+
+fn entry(
+    ui: &mut Ui,
+    rect: Rect,
+    session: &Session,
+    index: usize,
+    colors: &Colors,
+) -> Option<Command> {
+    let entry = session.history().get(index)?;
+    let line = display::shown_as(entry.line());
+    let answer = match entry {
+        Entry::Exact(entry) => display::main_name(shown(entry)),
+        Entry::Word(entry) => words::grouped(entry.answer.word, entry.base),
+    };
+    let tag = match entry {
+        Entry::Exact(entry) => entry
+            .converted
+            .as_ref()
+            .map_or_else(String::new, |converted| {
+                let pair = converted.0;
+                format!("{} → {}", pair.from.symbol(), pair.to.symbol())
+            }),
+        Entry::Word(entry) => {
+            let tag = words::tag(entry.base, entry.kind);
+            let is_cut = |note: &Note| matches!(note, Note::Cut { .. });
+            if entry.answer.notes.iter().any(is_cut) {
+                format!("{tag}, cut")
+            } else {
+                tag
+            }
+        }
+    };
+    let name = if tag.is_empty() {
+        format!("{line} = {answer}")
+    } else {
+        format!("{line} = {answer}, {tag}")
+    };
+    let mut command = None;
+    if Button::new(Label::Text(""), &name)
+        .show(ui, rect, colors)
+        .clicked()
+    {
+        command = Some(Command::Act(Action::Recall(index)));
+    }
+    let inner = rect.shrink2(vec2(12.0, 4.0));
+    let (above, below) = inner.split_top_bottom_at_y(inner.top() + 22.0);
+    // How a line of programmer mode was calculated, or its units, stand before it.
+    let font = fonts::text(11.0);
+    let place = above.left_top() + vec2(0.0, 4.0);
+    let tag = (ui.painter()).text(place, Align2::LEFT_TOP, &tag, font, colors.dim);
+    let above = above.with_min_x(tag.right() + if tag.width() > 0.0 { 10.0 } else { 0.0 });
+    let painter = ui.painter().with_clip_rect(above.intersect(ui.clip_rect()));
+    let galley = painter.layout_no_wrap(line.clone(), fonts::text(14.0), colors.dim);
+    let x = above.left().max(above.right() - galley.size().x);
+    painter.galley(pos2(x, above.top() + 2.0), galley, colors.dim);
+
+    let corner = pos2(rect.left() + 4.0, rect.bottom() - 32.0);
+    let delete = Rect::from_min_size(corner, vec2(28.0, 28.0));
+    let below = Rect::from_min_max(pos2(delete.right() + 4.0, below.top()), below.max);
+    match entry {
+        Entry::Exact(entry) => display::in_list(ui, below, shown(entry), colors.text),
+        Entry::Word(_) => words::in_list(ui, below, &answer, colors.text),
+    }
+    let name = format!("Delete {line}");
+    let button = Button::new(Label::Icon(icons::DELETE), &name).size(12.0);
+    if button.show(ui, delete, colors).clicked() {
+        command = Some(Command::Act(Action::Forget(index)));
+    }
+    command
+}
+
+fn value(
+    ui: &mut Ui,
+    rect: Rect,
+    session: &Session,
+    index: usize,
+    colors: &Colors,
+) -> Option<Command> {
+    let words = session.words();
+    let (answer, text) = if session.mode() == Mode::Programmer {
+        let stored = *words.memory().get(index)?;
+        (None, words::stored(stored, words.base(), words.kind()))
+    } else {
+        let answer = session.memory().get(index)?;
+        (Some(answer), display::main_name(answer))
+    };
+    let mut command = None;
+    let name = format!("Recall {text}");
+    if Button::new(Label::Text(""), &name)
+        .show(ui, rect, colors)
+        .clicked()
+    {
+        command = Some(Command::Act(Action::Memory(MemoryKey::Recall(index))));
+    }
+    let inner = rect.shrink2(vec2(12.0, 4.0));
+    let (above, below) = inner.split_top_bottom_at_y(inner.bottom() - 28.0);
+    match answer {
+        Some(answer) => display::in_list(ui, above, answer, colors.text),
+        None => words::in_list(ui, above, &text, colors.text),
+    }
+    let keys = Rect::from_min_max(pos2(below.right() - 132.0, below.top()), below.max);
+    for (column, (label, name, key)) in [
+        (
+            Label::Text("M+"),
+            format!("Add to {text}"),
+            MemoryKey::Add(index),
+        ),
+        (
+            Label::Text("M−"),
+            format!("Subtract from {text}"),
+            MemoryKey::Subtract(index),
+        ),
+        (
+            Label::Icon(icons::DELETE),
+            format!("Remove {text}"),
+            MemoryKey::Forget(index),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let button = Button::new(label, &name).size(12.0);
+        if button
+            .show(ui, cell(keys, 3, 1, column, 0), colors)
+            .clicked()
+        {
+            command = Some(Command::Act(Action::Memory(key)));
+        }
+    }
+    command
+}
+
+/// Draws the names of both lists. Returns which was pressed.
+pub fn tabs(ui: &mut Ui, rect: Rect, chosen: Panel, colors: &Colors) -> Option<Command> {
+    let mut command = None;
+    let tabs = [("History", Panel::History), ("Memory", Panel::Memory)];
+    for (column, (name, panel)) in tabs.into_iter().enumerate() {
+        let place = Rect::from_min_size(rect.min, vec2(180.0, rect.height()));
+        let place = cell(place, 2, 1, column, 0);
+        let response = Button::new(Label::Text(""), name).show(ui, place, colors);
+        let is_chosen = chosen == panel;
+        let color = if is_chosen { colors.text } else { colors.dim };
+        let font = fonts::semibold(15.0);
+        let center = place.center();
+        ui.painter()
+            .text(center, Align2::CENTER_CENTER, name, font, color);
+        if is_chosen {
+            let line =
+                Rect::from_center_size(pos2(center.x, place.bottom() - 4.0), vec2(18.0, 3.0));
+            ui.painter().rect_filled(line, 1.5, colors.accent[0]);
+        }
+        if response.clicked() {
+            command = Some(Command::Open(panel));
+        }
+    }
+    command
+}

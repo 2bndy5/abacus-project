@@ -1,0 +1,485 @@
+//! The line that is being typed.
+
+use std::ops::Range;
+
+/// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
+/// positions in bytes, always between two characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    text: String,
+    anchor: usize,
+    cursor: usize,
+}
+
+/// A change to a [`Line`]. All but the last two replace what is selected, or act on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// Types text. Line breaks and tabs become spaces.
+    Insert(String),
+    /// Types a name, with `×` in between if it would join a name or number before it.
+    Name(String),
+    /// Types a function's name and an opening bracket, or puts them around the selection.
+    Call(&'static str),
+    /// The same for a function of two values. It takes the item before the cursor as the first.
+    CallWith(&'static str),
+    /// Squares the item before the cursor.
+    Square,
+    /// Cubes the item before the cursor.
+    Cube,
+    /// Turns the item before the cursor into one divided by it.
+    Reciprocal,
+    /// Changes the sign of the item before the cursor.
+    Negate,
+    /// Starts the exponent of the number before the cursor, as in `2e3`.
+    Exponent,
+    /// Removes the character before the cursor.
+    Backspace,
+    /// Removes the character after the cursor.
+    Delete,
+    /// Removes the item before the cursor.
+    ClearEntry,
+    /// Removes everything.
+    Clear,
+    /// Moves the cursor.
+    Select {
+        /// Where the selection starts.
+        anchor: usize,
+        /// Where the cursor goes.
+        cursor: usize,
+    },
+    /// Replaces the whole line.
+    Write {
+        /// The new text.
+        text: String,
+        /// Where the selection starts.
+        anchor: usize,
+        /// Where the cursor goes.
+        cursor: usize,
+    },
+}
+
+impl Edit {
+    /// Whether this types nothing but spaces.
+    pub(super) fn is_space(&self) -> bool {
+        matches!(self, Self::Insert(text) if text.trim().is_empty())
+    }
+}
+
+impl Line {
+    /// A line with the cursor at its end.
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            anchor: text.len(),
+            cursor: text.len(),
+        }
+    }
+
+    /// The text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Where the selection starts and where the cursor is. Either may be first.
+    pub fn selection(&self) -> (usize, usize) {
+        (self.anchor, self.cursor)
+    }
+
+    /// The bracket that was just closed with this edit, with the function it belongs to.
+    pub(super) fn closed_by(&self, edit: &Edit) -> Option<Range<usize>> {
+        if !matches!(edit, Edit::Insert(text) if text == ")") {
+            return None;
+        }
+        let items = Items::before(self);
+        let first = items.atom(items.tokens.len())?;
+        Some(items.tokens[first].1.start..self.cursor)
+    }
+
+    /// The name that ends at the cursor.
+    pub(super) fn name_before(&self) -> Option<&str> {
+        let last = tokens(&self.text[..self.selected().start]).pop();
+        let (_, range) = last.filter(|(kind, range)| {
+            matches!(kind, Kind::Name | Kind::Constant) && range.end == self.selected().start
+        })?;
+        let name = &self.text[range];
+        name.is_ascii().then_some(name)
+    }
+
+    /// Whether the cursor is after a number and `e`, so that digits go into its exponent.
+    pub(super) fn is_in_exponent(&self) -> bool {
+        let before = &self.text[..self.selected().start];
+        let number = before.strip_suffix('e').and_then(|text| tokens(text).pop());
+        number.is_some_and(|(kind, range)| {
+            matches!(kind, Kind::Number)
+                && range.end + 1 == before.len()
+                && !before[range].contains('e')
+        })
+    }
+
+    fn selected(&self) -> Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+
+    /// Changes the line.
+    pub fn edit(&mut self, edit: &Edit) {
+        let selected = self.selected();
+        match edit {
+            Edit::Insert(text) => self.replace(selected, &text.replace(['\r', '\n', '\t'], " ")),
+            Edit::Name(name) => {
+                let before = self.text[..selected.start].chars().next_back();
+                let joins = before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+                let times = if joins { "×" } else { "" };
+                self.replace(selected, &format!("{times}{name}"));
+                let after = self.text[self.cursor..].chars().next();
+                let joins = after.is_some_and(|c| c.is_ascii_alphanumeric() || "_(".contains(c));
+                if joins && name.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                    // `m1` before `5` would be another name, and before `(` a function.
+                    self.text.insert(self.cursor, '×');
+                }
+            }
+            Edit::Call(name) if selected.is_empty() => {
+                let joins = name.is_ascii() && self.name_before().is_some();
+                let times = if joins { "×" } else { "" };
+                self.replace(selected, &format!("{times}{name}("));
+            }
+            Edit::Call(name) => self.wrap(selected, &format!("{name}("), ")"),
+            Edit::CallWith(name) => {
+                let start = format!("{name}(");
+                if !selected.is_empty() {
+                    self.wrap(selected, &start, ",");
+                } else if let Some((item, _)) = Items::before(self).power() {
+                    self.wrap(item, &start, ",");
+                } else {
+                    self.replace(selected, &start);
+                }
+            }
+            Edit::Square => self.raise("^2"),
+            Edit::Cube => self.raise("^3"),
+            Edit::Reciprocal => self.raise("^(-1)"),
+            Edit::Negate => self.negate(),
+            Edit::Exponent => {
+                let items = Items::before(self);
+                if let Some((Kind::Number, number)) = items.tokens.last()
+                    && number.end == self.cursor
+                    && !self.text[number.clone()].contains(['e', 'E'])
+                {
+                    self.replace(self.cursor..self.cursor, "e");
+                }
+            }
+            Edit::Backspace if selected.is_empty() => {
+                let before = self.text[..self.cursor].chars().next_back();
+                let start = self.cursor - before.map_or(0, char::len_utf8);
+                self.replace(start..self.cursor, "");
+            }
+            Edit::Delete if selected.is_empty() => {
+                let after = self.text[self.cursor..].chars().next();
+                let end = self.cursor + after.map_or(0, char::len_utf8);
+                self.replace(self.cursor..end, "");
+            }
+            Edit::Backspace | Edit::Delete => self.replace(selected, ""),
+            Edit::ClearEntry if selected.is_empty() => {
+                let items = Items::before(self);
+                if let Some(first) = items.atom(items.tokens.len()) {
+                    let first = first - usize::from(items.is_negated(first));
+                    let start = items.tokens[first].1.start;
+                    self.replace(start..items.end().max(self.cursor), "");
+                }
+            }
+            Edit::ClearEntry => self.replace(selected, ""),
+            Edit::Clear => *self = Self::default(),
+            Edit::Select { anchor, cursor } => self.select(*anchor, *cursor),
+            Edit::Write {
+                text,
+                anchor,
+                cursor,
+            } => {
+                self.text.clone_from(text);
+                self.select(*anchor, *cursor);
+            }
+        }
+    }
+
+    /// Moves the cursor to the nearest places between characters at or before those given.
+    fn select(&mut self, anchor: usize, cursor: usize) {
+        self.anchor = self.text.floor_char_boundary(anchor);
+        self.cursor = self.text.floor_char_boundary(cursor);
+    }
+
+    /// Replaces part of the text. The cursor goes to the end of the new text, or stays with what
+    /// follows it.
+    fn replace(&mut self, range: Range<usize>, new: &str) {
+        let end = range.start + new.len();
+        let after = self.cursor.max(range.end) - range.end;
+        self.text.replace_range(range, new);
+        self.anchor = end + after;
+        self.cursor = end + after;
+    }
+
+    fn wrap(&mut self, range: Range<usize>, before: &str, after: &str) {
+        let new = format!("{before}{}{after}", &self.text[range.clone()]);
+        self.replace(range, &new);
+    }
+
+    /// Puts brackets around the selection, so that it counts as one item.
+    fn group_selection(&mut self) {
+        let selected = self.selected();
+        if !selected.is_empty() {
+            self.wrap(selected, "(", ")");
+        }
+    }
+
+    fn raise(&mut self, power: &str) {
+        self.group_selection();
+        if let Some((item, is_simple)) = Items::before(self).power() {
+            let (before, after) = if is_simple { ("", "") } else { ("(", ")") };
+            self.wrap(item, before, &format!("{after}{power}"));
+        }
+    }
+
+    fn negate(&mut self) {
+        self.group_selection();
+        let items = Items::before(self);
+        let count = items.tokens.len();
+        let Some(first) = items.atom(count) else {
+            if count > 0 && items.is_negated(count) {
+                let minus = items.tokens[count - 1].1.clone();
+                self.replace(minus, "");
+            } else {
+                self.replace(self.cursor..self.cursor, "-");
+            }
+            return;
+        };
+        let item = items.tokens[first].1.start..items.end();
+        let before = first.checked_sub(1).map(|i| items.tokens[i].0);
+        let after = items.after;
+        if items.is_negated(first) {
+            let minus = items.tokens[first - 1].1.clone();
+            let new = self.text[minus.end..item.end].to_string();
+            self.replace(minus.start..item.end, &new);
+        } else if let Some(inner) = items.negated_group(first) {
+            let new = self.text[inner].to_string();
+            // Without brackets, it might join its neighbors.
+            let alone = !before.is_some_and(Kind::ends_value) && !after.is_some_and(Kind::is_value);
+            let new = if alone { new } else { format!("({new})") };
+            self.replace(item, &new);
+        } else if let Some(sign) = items.sign_of_percentage(first, &self.text) {
+            // `200+10%` adds 10% of 200, but `200+(-10%)` would only add -0.1.
+            let new = if self.text[sign.clone()].starts_with('+') {
+                "-"
+            } else {
+                "+"
+            };
+            self.replace(sign, new);
+        } else if matches!(before, None | Some(Kind::Open | Kind::Comma))
+            && !matches!(after, Some(Kind::Caret | Kind::Postfix))
+        {
+            self.wrap(item, "-", "");
+        } else {
+            self.wrap(item, "(-", ")");
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Number,
+    /// A variable or a function.
+    Name,
+    /// `pi`, `π` or `e`.
+    Constant,
+    Open,
+    Close,
+    Comma,
+    Caret,
+    Minus,
+    Root,
+    /// `!` or `%`.
+    Postfix,
+    Other,
+}
+
+impl Kind {
+    fn ends_value(self) -> bool {
+        use Kind::*;
+        matches!(self, Number | Name | Constant | Close | Postfix)
+    }
+
+    fn is_value(self) -> bool {
+        use Kind::*;
+        matches!(self, Number | Name | Constant | Open)
+    }
+}
+
+/// The parts of a line up to the cursor, or to the end of the number or name it is in.
+struct Items {
+    tokens: Vec<(Kind, Range<usize>)>,
+    /// What comes next.
+    after: Option<Kind>,
+}
+
+impl Items {
+    fn before(line: &Line) -> Self {
+        let mut tokens = tokens(&line.text);
+        let count = tokens.partition_point(|(_, range)| range.start < line.cursor);
+        let after = tokens.get(count).map(|(kind, _)| *kind);
+        tokens.truncate(count);
+        Self { tokens, after }
+    }
+
+    fn kind(&self, index: usize) -> Kind {
+        self.tokens[index].0
+    }
+
+    fn end(&self) -> usize {
+        self.tokens.last().map_or(0, |(_, range)| range.end)
+    }
+
+    /// The first token of the number, name, bracket or function call that ends before `end`, with
+    /// any roots before it and any `!` and `%` after it.
+    fn atom(&self, mut end: usize) -> Option<usize> {
+        while end > 0 && self.kind(end - 1) == Kind::Postfix {
+            end -= 1;
+        }
+        let last = end.checked_sub(1)?;
+        let mut first = match self.kind(last) {
+            Kind::Number | Kind::Name | Kind::Constant => last,
+            Kind::Close => {
+                let mut open = 0;
+                let first = (0..=last).rev().find(|i| {
+                    match self.kind(*i) {
+                        Kind::Close => open += 1,
+                        Kind::Open => open -= 1,
+                        _ => {}
+                    }
+                    open == 0
+                })?;
+                let is_call = first > 0
+                    && self.kind(first - 1) == Kind::Name
+                    && self.tokens[first - 1].1.end == self.tokens[first].1.start;
+                first - usize::from(is_call)
+            }
+            _ => return None,
+        };
+        while first > 0 && self.kind(first - 1) == Kind::Root {
+            first -= 1;
+        }
+        Some(first)
+    }
+
+    /// Whether the token before `first` is a minus sign that changes a sign, not a subtraction.
+    fn is_negated(&self, first: usize) -> bool {
+        first > 0
+            && self.kind(first - 1) == Kind::Minus
+            && (first == 1 || !self.kind(first - 2).ends_value())
+    }
+
+    /// The sign that adds or subtracts the percentage from `first` to the end.
+    fn sign_of_percentage(&self, first: usize, text: &str) -> Option<Range<usize>> {
+        let is_value = |token: &(Kind, Range<usize>)| token.0.ends_value();
+        let is_added = first > 1 && is_value(&self.tokens[first - 2]);
+        let sign = self.tokens.get(first.checked_sub(1)?)?.1.clone();
+        let last = self.tokens.last()?.1.clone();
+        let is_sign = ["+", "-", "−"].contains(&&text[sign.clone()]);
+        (is_added && is_sign && text[last] == *"%").then_some(sign)
+    }
+
+    /// The item at the end, with any powers and minus sign it has. Also says whether `^` can follow
+    /// it directly.
+    fn power(&self) -> Option<(Range<usize>, bool)> {
+        let mut first = self.atom(self.tokens.len())?;
+        let mut is_simple = true;
+        loop {
+            let sign = usize::from(self.is_negated(first));
+            let is_exponent = first > sign && self.kind(first - sign - 1) == Kind::Caret;
+            if is_exponent && let Some(base) = self.atom(first - sign - 1) {
+                (first, is_simple) = (base, false);
+                continue;
+            }
+            is_simple &= sign == 0;
+            return Some((self.tokens[first - sign].1.start..self.end(), is_simple));
+        }
+    }
+
+    /// The `3` in a `(-3)` that is everything from `first` on.
+    fn negated_group(&self, first: usize) -> Option<Range<usize>> {
+        let last = self.tokens.len() - 1;
+        let is_group = self.kind(first) == Kind::Open && self.kind(last) == Kind::Close;
+        let is_negated = is_group && self.kind(first + 1) == Kind::Minus;
+        (is_negated && self.atom(last) == Some(first + 2))
+            .then(|| self.tokens[first + 2].1.start..self.tokens[last - 1].1.end)
+    }
+}
+
+/// How many brackets are still open at the end.
+pub(super) fn open_brackets(text: &str) -> usize {
+    tokens(text)
+        .iter()
+        .fold(0, |open: usize, (kind, _)| match kind {
+            Kind::Open => open + 1,
+            Kind::Close => open.saturating_sub(1),
+            _ => open,
+        })
+}
+
+/// The names in a line, and where they are.
+pub(super) fn names(text: &str) -> Vec<(&str, Range<usize>)> {
+    let names = tokens(text).into_iter();
+    let names = names.filter(|(kind, _)| *kind == Kind::Name);
+    names
+        .map(|(_, range)| (&text[range.clone()], range))
+        .collect()
+}
+
+/// Splits text the way the library does, but accepts anything. Spaces are left out.
+fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    while let Some(first) = text[start..].chars().next() {
+        let rest = &text[start..];
+        let (kind, length) = match first {
+            '0'..='9' | '.' => (Kind::Number, number(rest)),
+            'a'..='z' | 'A'..='Z' => {
+                let length = count(rest, |c| c.is_ascii_alphanumeric() || c == '_');
+                match &rest[..length] {
+                    "pi" | "e" => (Kind::Constant, length),
+                    _ => (Kind::Name, length),
+                }
+            }
+            _ => {
+                let kind = match first {
+                    'π' => Kind::Constant,
+                    '(' => Kind::Open,
+                    ')' => Kind::Close,
+                    ',' => Kind::Comma,
+                    '^' => Kind::Caret,
+                    '-' | '−' => Kind::Minus,
+                    '√' => Kind::Root,
+                    '!' | '%' => Kind::Postfix,
+                    _ => Kind::Other,
+                };
+                (kind, first.len_utf8())
+            }
+        };
+        if !first.is_whitespace() {
+            tokens.push((kind, start..start + length));
+        }
+        start += length;
+    }
+    tokens
+}
+
+fn count(text: &str, belongs: impl Fn(char) -> bool) -> usize {
+    text.find(|c| !belongs(c)).unwrap_or(text.len())
+}
+
+fn number(text: &str) -> usize {
+    let mut length = count(text, |c| c.is_ascii_digit() || c == '.');
+    if let Some(rest) = text[length..].strip_prefix(['e', 'E']) {
+        let sign = usize::from(rest.starts_with(['+', '-']));
+        let digits = count(&rest[sign..], |c| c.is_ascii_digit());
+        if digits > 0 {
+            length += 1 + sign + digits;
+        }
+    }
+    length
+}

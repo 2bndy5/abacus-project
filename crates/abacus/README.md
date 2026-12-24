@@ -1,0 +1,112 @@
+# Abacus
+
+A calculator that gives exact answers. It looks like the calculator of Windows, and works on Windows,
+Linux and the web.
+
+| Standard | Scientific | Programmer | Converter |
+|---|---|---|---|
+| ![Standard mode](tests/snapshots/standard-answer-dark.png) | ![Scientific mode](tests/snapshots/scientific-dark.png) | ![Programmer mode](tests/snapshots/programmer-notes-dark.png) | ![Converter](tests/snapshots/converter-length-dark.png) |
+
+You type a line of text, and the answer is drawn with real fractions and roots. The decimal form is below
+it. A `…` marks a decimal that is not exact.
+
+When you close a bracket, its value takes the place of the answer until you go on, and the rest of the line is dimmed
+meanwhile. The same goes for functions such as `sin(30)`.
+
+Programmer mode calculates with whole numbers of 8 to 64 bits, as a chip does. It shows the answer in four
+bases, and says so when a step did not fit. Bits can be seen and flipped. See
+[`abacus-words`](../abacus-words/README.md#what-a-line-can-have) for all operators.
+
+The converter shows a value, or a whole calculation, in another unit, and in all other units of the same
+quantity below. Press one of those to make it the main one. The converter shares its line, `ans` and memory
+with standard and scientific mode, and `ans` is the value in the unit you typed it in.
+
+To copy an answer, a value of the converter's list or a value below a graph, right-click it, or press it long on a
+touch screen.
+
+## Graphs
+
+| Asking for a point | An area |
+|---|---|
+| ![A zero with its tangent](tests/snapshots/graph-tangent-dark.png) | ![A shaded area](tests/snapshots/graph-area-dark.png) |
+
+| Curve | Typed as |
+|---|---|
+| Function | `x^2`, `y = x^2` or `f(x) = x^2` |
+| Parametric | `(cos(t), sin(2t))` |
+| Polar | `r = 1+cos(θ)`, or with `t` or `theta` in place of `θ` |
+
+There can be ten curves. The dot before a line hides its curve, and `⋯` adds the derivative or removes the line.
+Angles are always in radians here. Parametric and polar curves have a range, which can be typed, such as `4π`.
+
+- Drag the graph to move it, and turn the wheel or pinch to zoom. Drag an axis to stretch only that one.
+- Point at a curve to see the point and the slope there. Zeros, peaks, valleys and crossings attract the pointer. A
+  click or tap pins the point, and Escape lets go of it.
+- *Area* measures the part between two edges, to the x axis or to another function. Drag the edges, or type them.
+
+As everywhere, a `…` marks a number that is not exact. The digits before it are right, except that the last one is
+rounded.
+
+## Run it
+
+```
+cargo run --release -p abacus
+```
+
+For a web page, install [`wasm-bindgen`](https://github.com/wasm-bindgen/wasm-bindgen) in the version that
+`Cargo.lock` names, then:
+
+```
+cargo build --release -p abacus --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir target/web target/wasm32-unknown-unknown/release/abacus.wasm
+cp crates/abacus/web/index.html target/web/
+```
+
+Serve `target/web` with any web server. In a browser, a slow calculation stops the page until it is done.
+
+## Keyboard
+
+Everything that can be typed on the keys can be typed on the keyboard, such as `sin(30)`, `pi` or `7!`.
+
+| Keys | What they do |
+|---|---|
+| Enter or `=` | Finish the calculation |
+| Escape | Clear, or close what is open |
+| `@` | Square root |
+| F9 | Change the sign |
+| F3, F4, F5 | Degrees, radians, gradians, in scientific mode |
+| F5, F6, F7, F8 | Hex, decimal, octal, binary, in programmer mode |
+| F12, F2, F3, F4 | 64, 32, 16, 8 bits, in programmer mode |
+| Ctrl+C | Copy the selection, or else the answer |
+| Ctrl+M, Ctrl+R | Store in memory, recall. The converter has no keys for the memory |
+| Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
+| Ctrl+L | Clear the memory |
+| Ctrl+H | History |
+| Alt+1 to Alt+5 | Standard, scientific, graphing, programmer, converter |
+| Tab, then Space or Enter | Reach and press any key or menu |
+| Up, Down | Move in an open list of units |
+
+With the Tab key, the graph itself can be reached too. Then:
+
+| Keys | What they do |
+|---|---|
+| Left, Right | Move along the curve |
+| Ctrl+Left, Ctrl+Right | Go to the next special point |
+| Up, Down | Go to another curve |
+| `+`, `-` | Zoom |
+| Shift with the arrows | Move the view |
+| Ctrl+C | Copy the point |
+
+## The saved file
+
+Settings, history and memory are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and `~/.local/share/abacus` on
+Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are still used. The old text is
+kept in the same file under `abacus-unread-1` and so on. A file that cannot be read at all is copied to
+`app-unread-1.ron` beside it. There can be 20 of each.
+
+## Tests
+
+`cargo test -p abacus` also compares pictures of the window with those in `tests/snapshots`. They differ a
+little between graphics drivers. Add `-- --skip pictures` to leave them out, or set `UPDATE_SNAPSHOTS=1` to
+make new ones. After a change of libraries, `UPDATE_LICENSES=1 cargo test -p abacus` renews the list in the
+settings.

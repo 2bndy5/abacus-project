@@ -1,0 +1,33 @@
+[package]
+name = "abacus"
+version = "0.1.0"
+description = "A calculator with exact answers"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+abacus-cas = { path = "../abacus-cas" }
+abacus-icons = { path = "../abacus-icons" }
+abacus-plot = { path = "../abacus-plot" }
+abacus-units = { path = "../abacus-units" }
+abacus-words = { path = "../abacus-words" }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+
+[dependencies.eframe]
+version = "0.38"
+default-features = false
+# Without system fonts, it looks the same everywhere.
+features = ["accesskit", "clipboard", "default_fonts", "glow", "persistence", "wayland", "x11"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "HtmlCanvasElement", "Window"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }
+proptest = { version = "1", default-features = false, features = ["std"] }

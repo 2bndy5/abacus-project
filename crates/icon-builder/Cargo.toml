@@ -1,0 +1,22 @@
+[package]
+name = "icon-builder"
+version = "0.1.0"
+description = "Builds the Abacus icon font from its SVG files"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+kurbo = "0.13"
+skrifa = "0.50"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "png-format"] }
+write-fonts = "0.56"
+usvg = { version = "0.51", default-features = false }
+
+[dev-dependencies]
+abacus-icons = { path = "../abacus-icons" }
+resvg = { version = "0.51", default-features = false }
+ttf-parser = "0.25"

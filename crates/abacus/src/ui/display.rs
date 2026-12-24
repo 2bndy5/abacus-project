@@ -1,0 +1,489 @@
+//! The line and the answer.
+
+use super::{fonts, theme::Colors};
+use crate::math::{Item, Layout, group_digits, layout, shorten};
+use crate::session::{Action, Answer, Edit, Line, Mistake, Mode, Session, Shown, WordShown};
+use abacus_cas::Typed;
+use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use eframe::egui::{
+    self, Align, Align2, Color32, Context, FontId, Frame, Id, Margin, Painter, Rect, Role,
+    ScrollArea, Shape, Stroke, TextBuffer, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+};
+use std::ops::Range;
+
+/// The text field of the line.
+pub fn line_id() -> Id {
+    Id::unique("line")
+}
+
+/// Forgets the earlier lines that undo would bring back.
+pub fn forget_undo(ctx: &Context) {
+    if let Some(mut state) = TextEdit::load_state(ctx, line_id()) {
+        state.clear_undoer();
+        TextEdit::store_state(ctx, line_id(), state);
+    }
+}
+
+/// Shows the line for editing. Returns what was changed in ways only the text field knows, such as
+/// moving the cursor.
+pub fn line(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> Option<Action> {
+    let mistake = match (session.mode(), session.words().shown(), session.shown()) {
+        (Mode::Programmer, WordShown::Mistake(mistake), _) => Some(mistake),
+        (Mode::Programmer, ..) => None,
+        (_, _, Shown::Mistake(mistake)) => Some(mistake),
+        _ => None,
+    };
+    let look = Look {
+        name: "Calculation",
+        align: Align2::RIGHT_CENTER,
+        size: 20.0,
+        mistake: mistake.and_then(|mistake| mistake.span.clone()),
+        closed: session.closed(),
+    };
+    edit(ui, rect, session.line(), look, colors)
+}
+
+/// How a line is shown for editing.
+pub struct Look<'a> {
+    /// Its name, for screen readers.
+    pub name: &'a str,
+    /// The side it starts from.
+    pub align: Align2,
+    /// The size of the text, if the line is not too long.
+    pub size: f32,
+    /// What is wrong, if that should be marked.
+    pub mistake: Option<Range<usize>>,
+    /// What the value below belongs to, if that is not the whole line.
+    pub closed: Option<Range<usize>>,
+}
+
+/// Shows any line for editing, in the one text field that the window has. Returns what was changed.
+pub fn edit(
+    ui: &mut Ui,
+    rect: Rect,
+    line: &Line,
+    look: Look<'_>,
+    colors: &Colors,
+) -> Option<Action> {
+    let mut text = line.text().to_string();
+    let mistake = look.mistake.map(|span| visible(&text, &span));
+    let closed = look.closed.map(|span| visible(&text, &span));
+
+    // A long line gets smaller before it starts to scroll.
+    let measure = |size| width(ui.ctx(), &shown_as(&text), fonts::text(size));
+    let largest = look.size;
+    let fits = largest * rect.width() / measure(largest).max(1.0);
+    let size = fits.clamp((0.7 * largest).max(12.0), largest);
+    let size = size.floor();
+
+    let (anchor, cursor) = line.selection();
+    let to_char = |byte: usize| CCursor::new(text[..byte].chars().count());
+    let before = CCursorRange {
+        secondary: to_char(anchor),
+        primary: to_char(cursor),
+        h_pos: None,
+    };
+    let mut state = TextEdit::load_state(ui.ctx(), line_id()).unwrap_or_default();
+    state.cursor.set_char_range(Some(before));
+    TextEdit::store_state(ui.ctx(), line_id(), state);
+
+    let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, _: f32| {
+        let text = shown_as(buffer.as_str());
+        let mut job = LayoutJob {
+            break_on_newline: false,
+            keep_trailing_whitespace: true,
+            ..LayoutJob::default()
+        };
+        let plain = TextFormat::simple(fonts::text(size), colors.text);
+        let wrong = TextFormat {
+            underline: Stroke::new(1.5, colors.mistake),
+            ..TextFormat::simple(fonts::text(size), colors.mistake)
+        };
+        let dim = TextFormat::simple(fonts::text(size), colors.dim);
+        let (part, inside, outside) = match (&mistake, &closed) {
+            (Some(part), _) => (part.clone(), &wrong, &plain),
+            (None, Some(part)) => (part.clone(), &plain, &dim),
+            (None, None) => (0..0, &plain, &plain),
+        };
+        let mut position = 0;
+        for (length, format) in [
+            (part.start, outside),
+            (part.len(), inside),
+            (usize::MAX, outside),
+        ] {
+            let part: String = (text.chars().skip(position)).take(length).collect();
+            position = position.saturating_add(length);
+            if !part.is_empty() || text.is_empty() {
+                job.append(&part, 0.0, format.clone());
+            }
+        }
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let mut place = ui.new_child(UiBuilder::new().max_rect(rect));
+    let output = TextEdit::singleline(&mut text)
+        .id(line_id())
+        .frame(Frame::NONE)
+        .margin(Margin::ZERO)
+        .desired_width(rect.width())
+        .min_size(rect.size())
+        .align(look.align)
+        .return_key(None)
+        .layouter(&mut layouter)
+        .show(&mut place);
+    output.response.widget_info(|| {
+        let mut info = WidgetInfo::text_edit(true, line.text(), &text, "");
+        info.label = Some(look.name.into());
+        info
+    });
+
+    let after = output.state.cursor.char_range().unwrap_or(before);
+    let to_byte = |cursor: CCursor| {
+        let mut starts = text.char_indices().map(|(byte, _)| byte);
+        starts.nth(cursor.index.0).unwrap_or(text.len())
+    };
+    let (anchor, cursor) = (to_byte(after.secondary), to_byte(after.primary));
+    if text != line.text() {
+        return Some(Action::Edit(Edit::Write {
+            text,
+            anchor,
+            cursor,
+        }));
+    }
+    // Losing the focus to a key also moves the cursor, but the key acts on what was selected.
+    let is_moved = output.response.has_focus() && (anchor, cursor) != line.selection();
+    is_moved.then_some(Action::Edit(Edit::Select { anchor, cursor }))
+}
+
+/// The line with a real minus sign, one character for each.
+pub fn shown_as(text: &str) -> String {
+    text.replace('-', "−").replace('*', "×").replace('/', "÷")
+}
+
+/// The characters to underline. Where something is missing, that is the one before it.
+fn visible(text: &str, span: &Range<usize>) -> Range<usize> {
+    let to_char = |byte: usize| {
+        let byte = text.floor_char_boundary(byte);
+        text[..byte].chars().count()
+    };
+    let (start, end) = (to_char(span.start), to_char(span.end));
+    if start < end {
+        return start..end;
+    }
+    start.saturating_sub(1)..start.max(1)
+}
+
+/// How wide a text is.
+pub fn width(ctx: &Context, text: &str, font: FontId) -> f32 {
+    let galley = |fonts: &mut egui::epaint::FontsView<'_>| {
+        fonts.layout_no_wrap(text.into(), font, Color32::PLACEHOLDER)
+    };
+    ctx.fonts_mut(galley).size().x
+}
+
+/// A font for a size.
+type Font = fn(f32) -> FontId;
+
+/// One of the forms of an answer.
+enum Form<'a> {
+    Math(&'a Typed),
+    Text(String),
+}
+
+impl Form<'_> {
+    fn arrange(&self, ctx: &Context, size: f32, font: Font) -> Layout {
+        let measure = |text: &str, size| width(ctx, text, font(size));
+        match self {
+            Form::Math(typed) => layout(typed, size, &measure),
+            Form::Text(text) => Layout {
+                size: (measure(text, size), 0.94 * size),
+                items: vec![Item::Text {
+                    text: text.clone(),
+                    x: 0.0,
+                    y: 0.74 * size,
+                    size,
+                }],
+            },
+        }
+    }
+
+    /// Arranges it as large as fits, within limits.
+    fn fit(&self, ctx: &Context, place: Rect, largest: f32, smallest: f32, font: Font) -> Layout {
+        let at_largest = self.arrange(ctx, largest, font);
+        let (width, height) = at_largest.size;
+        let fits = (place.width() / width).min(place.height() / height);
+        if fits >= 1.0 {
+            return at_largest;
+        }
+        self.arrange(ctx, (largest * fits).floor().max(smallest), font)
+    }
+}
+
+/// The main form of an answer and the other one, if they differ.
+fn forms(answer: &Answer) -> (Option<Form<'_>>, Option<Form<'_>>) {
+    let exact = answer.exact.as_ref().map(|text| match &answer.drawn {
+        Some(typed) => Form::Math(typed),
+        None => Form::Text(text.clone()),
+    });
+    let decimal = answer.decimal.as_ref();
+    let is_same = decimal.is_some_and(|decimal| answer.exact.as_ref() == Some(&decimal.text));
+    let decimal = decimal.map(|decimal| Form::Text(group_digits(&decimal.marked())));
+    match (exact, decimal) {
+        (exact, _) if is_same => (exact, None),
+        (None, decimal) => (decimal, None),
+        (exact, decimal) if answer.decimal_first && decimal.is_some() => (decimal, exact),
+        forms => forms,
+    }
+}
+
+/// What a form says, for screen readers.
+fn name(answer: &Answer, form: &Form<'_>) -> String {
+    match form {
+        Form::Math(_) => answer.exact.clone().unwrap_or_default(),
+        Form::Text(text) => text.clone(),
+    }
+}
+
+/// The main form of an answer, for screen readers.
+pub fn main_name(answer: &Answer) -> String {
+    let (main, _) = forms(answer);
+    main.map(|form| name(answer, &form)).unwrap_or_default()
+}
+
+/// Draws the main form of an answer in a list. If it is too long, a shorter decimal stands for it.
+/// Without a decimal, what does not fit is cut off.
+pub fn in_list(ui: &Ui, place: Rect, answer: &Answer, color: Color32) {
+    const SMALLEST: f32 = 12.0;
+    let (Some(form), _) = forms(answer) else {
+        return;
+    };
+    let mut layout = form.fit(ui.ctx(), place, 20.0, SMALLEST, fonts::semibold);
+    if let Some(decimal) = answer.decimal.as_ref()
+        && layout.size.0 > place.width()
+    {
+        let font = fonts::semibold(SMALLEST);
+        let fits = |text: &str| width(ui.ctx(), text, font.clone()) <= place.width();
+        let short = Form::Text(shorten(&decimal.marked(), fits));
+        layout = short.arrange(ui.ctx(), SMALLEST, fonts::semibold);
+    }
+    let x = place.left().max(place.right() - layout.size.0);
+    let corner = pos2(x, place.center().y - layout.size.1 / 2.0);
+    let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
+    draw(&painter, corner, &layout, fonts::semibold, color);
+}
+
+/// Shows the answer of the converter. If that is rounded, its exact
+/// form stands in `beside`, if it has room there.
+pub fn converted(
+    ui: &mut Ui,
+    rect: Rect,
+    beside: Rect,
+    session: &Session,
+    is_slow: bool,
+    colors: &Colors,
+) {
+    if is_slow {
+        let form = Form::Text("Working…".into());
+        show(ui, rect, &form, 15.0, 15.0, colors.dim, "Working");
+        return;
+    }
+    if let Shown::Mistake(mistake) = session.shown() {
+        explain(ui, rect, mistake, colors);
+        return;
+    }
+    let Some(converted) = session.converted() else {
+        return;
+    };
+    let is_preview = matches!(session.shown(), Shown::Preview(_));
+    let color = if is_preview { colors.dim } else { colors.text };
+    let (main, other) = forms(&converted.answer);
+    if let Some(form) = &main {
+        let name = format!("Answer: {}", name(&converted.answer, form));
+        show(ui, rect, form, 40.0, 18.0, color, &name);
+    }
+    let decimal = converted.answer.decimal.as_ref();
+    let is_rounded = decimal.is_some_and(|decimal| decimal.rounded);
+    if let Some(form) = other.filter(|_| is_rounded) {
+        let (width, height) = form.fit(ui.ctx(), beside, 16.0, 11.0, fonts::text).size;
+        if width <= beside.width() && height <= beside.height() {
+            let name = format!("Also: {}", name(&converted.answer, &form));
+            show(ui, beside, &form, 16.0, 11.0, colors.dim, &name);
+        }
+    }
+}
+
+/// Shows the answer, or what is wrong.
+pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors: &Colors) {
+    let (above, below) = rect.split_top_bottom_at_y((rect.bottom() - 34.0).max(rect.top()));
+    if is_slow {
+        let form = Form::Text("Working…".into());
+        show(ui, below, &form, 15.0, 15.0, colors.dim, "Working");
+    }
+    match session.shown() {
+        Shown::Nothing if session.line().text().is_empty() => {
+            show(
+                ui,
+                above,
+                &Form::Text("0".into()),
+                40.0,
+                40.0,
+                colors.text,
+                "Answer: 0",
+            );
+        }
+        Shown::Nothing => {}
+        Shown::Mistake(mistake) => explain(ui, rect, mistake, colors),
+        // It belongs to an older line.
+        Shown::Preview(_) if is_slow => {}
+        Shown::Preview(answer) | Shown::Final(answer) => {
+            let is_final = matches!(session.shown(), Shown::Final(_));
+            let color = if is_final { colors.text } else { colors.dim };
+            let (main, other) = forms(answer);
+            if let Some(form) = &main {
+                show(
+                    ui,
+                    above,
+                    form,
+                    40.0,
+                    18.0,
+                    color,
+                    &answer_name(session, &name(answer, form)),
+                );
+            }
+            if let Some(form) = other.filter(|_| !is_slow) {
+                let name = format!("Also: {}", name(answer, &form));
+                show(ui, below, &form, 16.0, 13.0, colors.dim, &name);
+            }
+        }
+    }
+}
+
+/// What screen readers say about the answer, or about the value of a bracket.
+pub fn answer_name(session: &Session, value: &str) -> String {
+    match session.closed() {
+        Some(closed) => {
+            let part = shown_as(&session.line().text()[closed]);
+            format!("Value of {part}: {value}")
+        }
+        None => format!("Answer: {value}"),
+    }
+}
+
+/// Cuts names that are too long to be read.
+fn shorten_names(text: &str) -> String {
+    const LONGEST: usize = 24;
+    let mut short = String::new();
+    let mut length = 0;
+    for c in text.chars() {
+        length = if c.is_alphanumeric() || c == '_' {
+            length + 1
+        } else {
+            0
+        };
+        match length.cmp(&LONGEST) {
+            std::cmp::Ordering::Less => short.push(c),
+            std::cmp::Ordering::Equal => short.push('…'),
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    short
+}
+
+/// Says what is wrong.
+pub fn explain(ui: &mut Ui, rect: Rect, mistake: &Mistake, colors: &Colors) {
+    let message = shorten_names(&mistake.message);
+    let job = LayoutJob {
+        halign: Align::RIGHT,
+        ..LayoutJob::simple(
+            message.clone(),
+            fonts::text(17.0),
+            colors.text,
+            rect.width(),
+        )
+    };
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let corner = pos2(rect.right(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(corner, galley, colors.text);
+    name_place(ui, rect, "mistake", &message);
+}
+
+/// Tells screen readers what stands in a place.
+pub fn name_place(ui: &Ui, rect: Rect, id: &str, name: &str) {
+    let response = ui.interact(rect, ui.scope_id().with(id), egui::Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+}
+
+/// Draws a form at the right of its place. If it is still too large at the smallest size, it can
+/// be scrolled.
+fn show(
+    ui: &mut Ui,
+    place: Rect,
+    form: &Form<'_>,
+    largest: f32,
+    smallest: f32,
+    color: Color32,
+    name: &str,
+) {
+    // What matters most stands out.
+    let font = if largest > 20.0 {
+        fonts::semibold
+    } else {
+        fonts::text
+    };
+    let layout = form.fit(ui.ctx(), place, largest, smallest, font);
+    let size = vec2(layout.size.0, layout.size.1);
+    let response = ui.interact(
+        place,
+        ui.scope_id().with(("answer", largest as i32)),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+    if size.x <= place.width() + 1.0 && size.y <= place.height() + 1.0 {
+        let corner = pos2(place.right() - size.x, place.center().y - size.y / 2.0);
+        draw(ui.painter(), corner, &layout, font, color);
+        return;
+    }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(place).id_salt(name));
+    // Otherwise it would be at least 64 points high, and lie over what is below.
+    ScrollArea::both()
+        .min_scrolled_width(0.0)
+        .min_scrolled_height(0.0)
+        .auto_shrink(false)
+        .show(&mut child, |ui| {
+            let room = size.max(ui.available_size());
+            let (_, response) = ui.allocate_space(room);
+            let corner = pos2(
+                response.left().max(response.right() - size.x),
+                response.center().y - size.y / 2.0,
+            );
+            draw(ui.painter(), corner, &layout, font, color);
+        });
+}
+
+fn draw(painter: &Painter, corner: egui::Pos2, layout: &Layout, font: Font, color: Color32) {
+    for item in &layout.items {
+        match item {
+            Item::Text { text, x, y, size } => {
+                let galley = painter.layout_no_wrap(text.clone(), font(*size), color);
+                let row = galley.rows.first();
+                let baseline = row.and_then(|row| Some(row.pos.y + row.glyphs.first()?.pos.y));
+                let top = corner + vec2(*x, y - baseline.unwrap_or(0.0));
+                painter.galley(top, galley, color);
+            }
+            Item::Line { points, width } => {
+                let points = points.iter().map(|(x, y)| corner + vec2(*x, *y));
+                painter.add(Shape::line(points.collect(), Stroke::new(*width, color)));
+            }
+        }
+    }
+}
+
+/// Writes a line of text.
+pub fn label(ui: &mut Ui, place: egui::Pos2, text: &str, color: Color32) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.into(), fonts::text(15.0), color);
+    let rect = Rect::from_min_size(place, galley.size());
+    ui.painter().galley(place, galley, color);
+    let response = ui.interact(rect, ui.scope_id().with(text), egui::Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+}

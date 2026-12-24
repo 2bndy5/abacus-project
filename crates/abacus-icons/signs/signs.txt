@@ -1,0 +1,7 @@
+2212 minus 16.4
+221A root 13.0
+03C0 pi 13.4
+2192 arrow 20.0
+2032 prime 6.2
+2033 double-prime 10.2
+03B8 theta 12.6

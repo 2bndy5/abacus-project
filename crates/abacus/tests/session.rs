@@ -1,0 +1,889 @@
+//! What keys do, without a window.
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
+
+use abacus::session::Edit::{self, *};
+use abacus::session::{
+    Action, DecimalText, Line, MemoryKey, Mode, Session, Settings, Shown, Theme, Work, Worker,
+    calculate,
+};
+use abacus_cas::AngleUnit;
+use std::ops::Range;
+
+/// Reads a line where `|` is the cursor, or `[` and `]` surround a selection.
+fn line(marked: &str) -> Line {
+    let mut line = Line::default();
+    line.edit(&Insert(marked.replace(['|', '[', ']'], "")));
+    let (anchor, cursor) = match marked.find('|') {
+        Some(at) => (at, at),
+        None => (marked.find('[').unwrap(), marked.find(']').unwrap() - 1),
+    };
+    line.edit(&Select { anchor, cursor });
+    line
+}
+
+fn after_edit(before: &str, edit: &Edit) -> String {
+    let mut line = line(before);
+    line.edit(edit);
+    let (anchor, cursor) = line.selection();
+    assert_eq!(anchor, cursor, "{before}");
+    let (left, right) = line.text().split_at(cursor);
+    format!("{left}|{right}")
+}
+
+fn insert(text: &str) -> Edit {
+    Insert(text.into())
+}
+
+#[test]
+fn keys_edit_the_line() {
+    for (before, edit, after) in [
+        ("2+|3", insert("5"), "2+5|3"),
+        ("2+[34]", insert("5"), "2+5|"),
+        ("2|", insert("+3\r\n+4\t"), "2+3  +4 |"),
+        ("2+|", Call("sin"), "2+sin(|"),
+        ("[2+3]", Call("sin"), "sin(2+3)|"),
+        ("[2+3]×4", Call("√"), "√(2+3)|×4"),
+        ("√π|", Backspace, "√|"),
+        ("[√π]", Backspace, "|"),
+        ("|√π", Backspace, "|√π"),
+        ("|√π", Delete, "|π"),
+        ("√π|", Delete, "√π|"),
+        ("12+34|", Clear, "|"),
+    ] {
+        assert_eq!(after_edit(before, &edit), after, "{before} {edit:?}");
+    }
+}
+
+#[test]
+fn powers_act_on_the_item_before_the_cursor() {
+    for (before, edit, after) in [
+        ("2+3|", Square, "2+3^2|"),
+        ("(2+3)|", Reciprocal, "(2+3)^(-1)|"),
+        ("sin(3)|", Cube, "sin(3)^3|"),
+        ("2^3|", Square, "(2^3)^2|"),
+        ("5+2^(3)^4|", Square, "5+(2^(3)^4)^2|"),
+        ("2^-3|", Square, "(2^-3)^2|"),
+        ("√(9)|", Square, "√(9)^2|"),
+        ("5!|", Square, "5!^2|"),
+        ("2π|", Square, "2π^2|"),
+        ("1.5e-3|", Square, "1.5e-3^2|"),
+        ("12|34+1", Square, "1234^2|+1"),
+        ("3 |", Square, "3^2 |"),
+        // A negative number counts as one item, as in Windows.
+        ("-3|", Square, "(-3)^2|"),
+        ("sin(-3|)", Square, "sin((-3)^2|)"),
+        ("2-3|", Square, "2-3^2|"),
+        ("|", Square, "|"),
+        ("2+|", Reciprocal, "2+|"),
+        ("2)|", Square, "2)|"),
+        ("[2+3]", Square, "(2+3)^2|"),
+    ] {
+        assert_eq!(after_edit(before, &edit), after, "{before} {edit:?}");
+    }
+}
+
+#[test]
+fn negate_changes_the_sign_and_back() {
+    for (before, after) in [
+        ("2+3|", "2+(-3)|"),
+        ("2+(-3)|", "2+3|"),
+        ("2+(−3)|", "2+3|"),
+        ("3|", "-3|"),
+        ("-3|", "3|"),
+        ("−3|", "3|"),
+        ("sin(3|)", "sin(-3|)"),
+        ("mod(7,3|)", "mod(7,-3|)"),
+        ("2×sin(3)|", "2×(-sin(3))|"),
+        ("2×(-sin(3))|", "2×sin(3)|"),
+        ("2^3|", "2^(-3)|"),
+        ("2^-3|", "2^3|"),
+        ("(-3+2)|", "-(-3+2)|"),
+        ("5-(-3+2)|", "5-(-(-3+2))|"),
+        ("2-3|", "2-(-3)|"),
+        ("|", "-|"),
+        ("2×|", "2×-|"),
+        ("2×-|", "2×|"),
+        ("2-|", "2--|"),
+        ("2--|", "2-|"),
+    ] {
+        assert_eq!(after_edit(before, &Negate), after, "{before}");
+    }
+}
+
+#[test]
+fn clear_entry_removes_one_item() {
+    for (before, after) in [
+        ("12+34|", "12+|"),
+        ("12+3|4", "12+|"),
+        ("12+|", "12+|"),
+        ("12+sin(3)|", "12+|"),
+        ("12+x_1|", "12+|"),
+        ("1[2+3]4", "1|4"),
+        ("|", "|"),
+    ] {
+        assert_eq!(after_edit(before, &ClearEntry), after, "{before}");
+    }
+}
+
+#[test]
+fn functions_of_two_values_take_the_item_before_the_cursor() {
+    for (before, edit, after) in [
+        ("7|", CallWith("mod"), "mod(7,|"),
+        ("1+(2+3)|", CallWith("log"), "1+log((2+3),|"),
+        ("2+|", CallWith("root"), "2+root(|"),
+        ("[2+3]", CallWith("gcd"), "gcd(2+3,|"),
+        ("2|", Exponent, "2e|"),
+        ("2.5|", Exponent, "2.5e|"),
+        ("x|", Name("e".into()), "x×e|"),
+        ("2|", Name("e".into()), "2×e|"),
+        ("2+|", Name("m1".into()), "2+m1|"),
+        ("[2]", Name("e".into()), "e|"),
+        ("e|", Call("sin"), "e×sin(|"),
+        ("x|", CallWith("mod"), "mod(x,|"),
+        ("2|", Call("sin"), "2sin(|"),
+        ("x|", Call("√"), "x√(|"),
+        ("2e3|", Exponent, "2e3|"),
+        ("x|", Exponent, "x|"),
+        ("|", Exponent, "|"),
+    ] {
+        assert_eq!(after_edit(before, &edit), after, "{before} {edit:?}");
+    }
+}
+
+/// A session that calculates each job at once.
+#[derive(Default)]
+struct Keys(Session);
+
+impl Keys {
+    fn act(&mut self, action: Action) {
+        if let Some(job) = self.0.act(action) {
+            self.0.finish(calculate(&job));
+        }
+        while let Some(mut job) = self.0.memory_job() {
+            self.0.finish_memory(job.work().unwrap());
+        }
+    }
+
+    /// Types characters. `=` is the equals key.
+    fn type_in(&mut self, keys: &str) -> &mut Self {
+        for key in keys.chars() {
+            self.act(match key {
+                '=' => Action::Equals,
+                key => Action::Edit(Insert(key.into())),
+            });
+        }
+        self
+    }
+
+    fn line(&self) -> &str {
+        self.0.line().text()
+    }
+
+    /// Both forms of the answer, final or not.
+    fn forms(&self) -> (String, String) {
+        let (Shown::Final(answer) | Shown::Preview(answer)) = self.0.shown() else {
+            panic!("{:?}: {:?}", self.line(), self.0.shown());
+        };
+        let decimal = answer.decimal.as_ref().map(DecimalText::marked);
+        (
+            answer.exact.clone().unwrap_or_default(),
+            decimal.unwrap_or_default(),
+        )
+    }
+
+    fn mistake(&self) -> (&str, Option<Range<usize>>) {
+        let Shown::Mistake(mistake) = self.0.shown() else {
+            panic!("{:?}: {:?}", self.line(), self.0.shown());
+        };
+        (&mistake.message, mistake.span.clone())
+    }
+}
+
+fn keys(keys: &str) -> Keys {
+    let mut session = Keys::default();
+    session.type_in(keys);
+    session
+}
+
+#[test]
+fn answers() {
+    for (typed, exact, decimal) in [
+        ("√(8)÷6=", "sqrt(2)/3", "0.4714045207910317…"),
+        ("0.1+0.2=", "3/10", "0.3"),
+        ("sin(30=", "1/2", "0.5"),
+        ("sin(1)=", "sin(1)", "0.01745240643728351…"),
+        ("1÷3=", "1/3", "0.3333333333333333…"),
+        ("x+x=", "2x", ""),
+        ("2+3=×4=", "20", "20"),
+        ("1÷3=×3=", "1", "1"),
+        ("2+3=^2=", "25", "25"),
+        ("2+3=-1=", "4", "4"),
+        (
+            "1÷3^50=",
+            "1/717897987691852588770249",
+            "1.392955569098538…e-24",
+        ),
+        ("10^20=", "100000000000000000000", "1e20"),
+        ("√(8)÷6", "sqrt(2)/3", "0.4714045207910317…"),
+    ] {
+        let forms = keys(typed).forms();
+        assert_eq!(forms, (exact.into(), decimal.into()), "{typed}");
+    }
+}
+
+#[test]
+fn the_decimal_comes_first_when_decimals_were_typed() {
+    let first = |typed: &str| {
+        let session = keys(typed);
+        let Shown::Final(answer) = session.0.shown() else {
+            panic!()
+        };
+        answer.decimal_first
+    };
+    assert!(first("0.1+0.2="));
+    assert!(first("200+10%="));
+    assert!(!first("1÷3="));
+    // It stays that way for the rest of the calculation.
+    assert!(first("0.1+0.2=×2="));
+    assert!(!first("0.1+0.2=1÷3="));
+}
+
+#[test]
+fn long_exact_forms_give_way_to_the_decimal() {
+    let session = keys("200!=");
+    assert_eq!(
+        session.forms(),
+        (String::new(), "7.886578673647905…e374".into())
+    );
+    // Without a decimal there is nothing else to show.
+    let long: String = (1..60).map(|n| format!("x^{n}+")).collect();
+    let session = keys(&format!("{long}1="));
+    assert!(session.forms().0.len() > 200);
+}
+
+#[test]
+fn a_number_after_an_answer_starts_a_new_line() {
+    for (typed, line) in [
+        ("2+3=7", "7"),
+        ("2+3=.", "."),
+        ("2+3=x", "x"),
+        ("2+3=(", "("),
+        ("2+3=+", "ans+"),
+        ("2+3=−", "ans−"),
+        ("2+3=×", "ans×"),
+        ("2+3=÷", "ans÷"),
+        ("2+3=%", "ans%"),
+        ("2+3=!", "ans!"),
+    ] {
+        assert_eq!(keys(typed).line(), line, "{typed}");
+    }
+    for (edit, line) in [
+        (Square, "ans^2"),
+        (Reciprocal, "ans^(-1)"),
+        (Negate, "-ans"),
+        (CallWith("mod"), "mod(ans,"),
+        (Call("sin"), "sin("),
+        (Clear, ""),
+        (ClearEntry, ""),
+        // These repair the line instead.
+        (Backspace, "2+"),
+        (
+            Select {
+                anchor: 1,
+                cursor: 1,
+            },
+            "2+3",
+        ),
+    ] {
+        let mut session = keys("2+3=");
+        session.act(Action::Edit(edit.clone()));
+        assert_eq!(session.line(), line, "{edit:?}");
+    }
+    let mut session = keys("2+3=");
+    session.act(Action::Edit(Select {
+        anchor: 1,
+        cursor: 1,
+    }));
+    session.type_in("0");
+    assert_eq!(session.line(), "20+3");
+}
+
+#[test]
+fn ans_keeps_its_meaning_while_a_line_is_repaired() {
+    // 5, then 10. Repairing the second line still starts from 5.
+    let mut session = keys("5=×2=");
+    session.act(Action::Edit(Backspace));
+    session.type_in("3");
+    assert_eq!((session.line(), session.forms().0), ("ans×3", "15".into()));
+    session.type_in("=+1=");
+    assert_eq!(session.forms().0, "16");
+}
+
+#[test]
+fn ans_needs_an_answer() {
+    let session = keys("1+ans=");
+    let expected = ("There is no earlier answer yet", Some(2..5));
+    assert_eq!(session.mistake(), expected);
+    assert_eq!(keys("0=÷ans=").mistake().0, "Cannot divide by zero");
+}
+
+#[test]
+fn unfinished_lines_are_only_mistakes_after_equals() {
+    for (typed, message, span) in [
+        ("2+", "Something is missing at the end", 2..2),
+        ("sin(", "sin takes 1 value", 0..4),
+        ("2)", "This bracket has no partner", 1..2),
+        ("5 mod 3", "Write mod with brackets: mod(…)", 2..5),
+        (
+            "f(2)",
+            "There is no function f. To multiply, write f×(…)",
+            0..1,
+        ),
+        ("log(1,2,3)", "log takes 1 or 2 values, not 3", 0..10),
+        ("1÷0", "Cannot divide by zero", 3..4),
+        ("√(-1)", "A negative number has no real root here", 0..7),
+        ("ln(0)", "A logarithm needs a number above 0", 0..5),
+        ("tan(90)", "tan has no value here", 0..7),
+        ("(-3)!", "! needs a whole number that is not negative", 0..5),
+        ("2é", "This character has no meaning here", 1..3),
+        ("9^9^9^9", "The result is too large", 2..7),
+    ] {
+        let mut session = keys(typed);
+        assert_eq!(session.0.shown(), &Shown::Nothing, "{typed}");
+        session.type_in("=");
+        assert_eq!(session.mistake(), (message, Some(span)), "{typed}");
+        assert_eq!(session.line(), typed);
+        // Then it can be repaired.
+        session.act(Action::Edit(Backspace));
+        assert!(!matches!(session.0.shown(), Shown::Mistake(_)));
+    }
+    assert_eq!(keys("=").0.shown(), &Shown::Nothing);
+}
+
+#[test]
+fn late_answers_are_ignored() {
+    let mut session = Session::default();
+    let mut act = |action| session.act(action);
+    let first = act(Action::Edit(insert("2"))).unwrap();
+    let second = act(Action::Edit(insert("+3"))).unwrap();
+    let last = act(Action::Equals).unwrap();
+    let edited = act(Action::Edit(insert("4"))).unwrap();
+    session.finish(calculate(&edited));
+    let before = session.shown().clone();
+    assert!(matches!(&before, Shown::Preview(answer) if answer.exact.as_deref() == Some("36")));
+    for job in [first, second, last] {
+        session.finish(calculate(&job));
+        assert_eq!(session.shown(), &before);
+    }
+}
+
+#[test]
+fn a_calculation_shows_that_it_is_running() {
+    let mut session = Session::default();
+    session.act(Action::Edit(insert("2+3")));
+    assert!(!session.is_working());
+    let job = session.act(Action::Equals).unwrap();
+    assert!(session.is_working() && job.is_final);
+    assert!(
+        session.act(Action::Equals).is_none(),
+        "it is already running"
+    );
+    session.finish(calculate(&job));
+    assert!(!session.is_working());
+    assert!(session.act(Action::Equals).is_none(), "it is done");
+}
+
+#[test]
+fn units_and_digits_can_change() {
+    let mut session = Keys::default();
+    session.act(Action::Angle(AngleUnit::Gradians));
+    session.type_in("sin(100=");
+    assert_eq!(session.forms().0, "1");
+    // An answer keeps the unit it was made with, and the line after it gets the new one.
+    session.act(Action::Angle(AngleUnit::Degrees));
+    assert_eq!(session.forms().0, "1");
+    session.type_in("sin(90)");
+    assert_eq!(session.forms().0, "1");
+    session.act(Action::Angle(AngleUnit::Radians));
+    assert_eq!(session.forms().0, "sin(90)");
+
+    let mut session = keys("1÷3=");
+    let mut digits = |digits| {
+        let settings = Settings {
+            digits,
+            ..session.0.settings().clone()
+        };
+        session.act(Action::Change(settings));
+        session.forms().1
+    };
+    assert_eq!(digits(6), "0.333333…");
+    assert_eq!(digits(1000).chars().count(), 2 + 50 + 1);
+    session.type_in("×3=");
+    assert_eq!(session.forms().0, "1");
+}
+
+#[test]
+fn copying_gives_text_that_can_be_pasted() {
+    for (typed, copied) in [
+        ("√(8)÷6=", "sqrt(2)/3"),
+        ("0.1+√(2)=", "1.514213562373095"),
+        ("50!÷48!×1000=", "2450000"),
+        ("200!=", "7.886578673647905e374"),
+        ("2+=", ""),
+    ] {
+        let session = keys(typed);
+        assert_eq!(session.0.copy().unwrap_or_default(), copied, "{typed}");
+    }
+}
+
+#[test]
+fn the_worker_answers_and_skips_old_jobs() {
+    let (wake, woken) = std::sync::mpsc::channel();
+    let worker = Worker::new(move || {
+        let _ = wake.send(());
+    });
+    let mut session = Session::default();
+    for digit in "1234567".chars() {
+        let job = session.act(Action::Edit(insert(&digit.to_string())));
+        worker.send(job.unwrap());
+    }
+    let limit = std::time::Duration::from_secs(10);
+    while session.shown() == &Shown::Nothing {
+        woken.recv_timeout(limit).unwrap();
+        while let Some(outcome) = worker.receive() {
+            session.finish(outcome);
+        }
+    }
+    assert!(matches!(session.shown(), Shown::Preview(a) if a.exact.as_deref() == Some("1234567")));
+}
+
+#[test]
+fn digits_do_not_join_names_that_have_a_value() {
+    let mut session = keys("5=+1");
+    assert_eq!(session.line(), "ans+1");
+    session.type_in("+ans2");
+    assert_eq!(session.line(), "ans+1+ans×2");
+    assert_eq!(keys("e2").line(), "e×2");
+    // This is a variable.
+    assert_eq!(keys("x2").line(), "x2");
+}
+
+fn history(session: &Keys) -> Vec<&str> {
+    let entries = session.0.history().iter();
+    entries.map(|entry| entry.line()).collect()
+}
+
+#[test]
+fn finished_lines_go_into_the_history() {
+    let mut session = keys("2+3=×2=1÷0=");
+    assert_eq!(history(&session), ["2+3", "ans×2"]);
+    // The same again adds nothing.
+    session.act(Action::Recall(1));
+    session.type_in("==");
+    assert_eq!(history(&session), ["2+3", "ans×2"]);
+    session.act(Action::Forget(0));
+    assert_eq!(history(&session), ["ans×2"]);
+    session.act(Action::Forget(7));
+    session.act(Action::Recall(7));
+    session.act(Action::ClearHistory);
+    assert!(history(&session).is_empty());
+}
+
+#[test]
+fn a_recalled_line_gives_its_answer_again() {
+    let mut session = keys("5=+sin(30)=");
+    assert_eq!(session.forms().0, "11/2");
+    session.type_in("7=");
+    session.act(Action::Angle(AngleUnit::Radians));
+    session.act(Action::Recall(1));
+    assert_eq!(session.line(), "ans+sin(30)");
+    assert_eq!(session.0.angle(), AngleUnit::Degrees);
+    assert_eq!(session.forms().0, "11/2");
+    // It is there to be edited.
+    session.type_in("+1=");
+    assert_eq!(session.line(), "ans+sin(30)+1");
+    assert_eq!(session.forms().0, "13/2");
+}
+
+#[test]
+fn the_oldest_entries_go_first() {
+    let mut session = Keys::default();
+    let settings = Settings {
+        history_limit: 3,
+        ..Settings::default()
+    };
+    session.act(Action::Change(settings.clone()));
+    session.type_in("1=2=3=4=5=");
+    assert_eq!(history(&session), ["3", "4", "5"]);
+    session.act(Action::Change(Settings {
+        history_limit: 1,
+        ..settings
+    }));
+    assert_eq!(history(&session), ["5"]);
+}
+
+fn memory(session: &Keys) -> Vec<String> {
+    let values = session.0.memory().iter();
+    values.map(|answer| answer.expr.to_string()).collect()
+}
+
+#[test]
+fn memory_keeps_exact_values() {
+    let mut session = keys("1÷3=");
+    let mut key = |key| {
+        session.act(Action::Memory(key));
+        memory(&session)
+    };
+    assert_eq!(key(MemoryKey::Store), ["1/3"]);
+    assert_eq!(key(MemoryKey::Add(0)), ["2/3"]);
+    assert_eq!(key(MemoryKey::Subtract(0)), ["1/3"]);
+    session.act(Action::Edit(Clear));
+    session.act(Action::Memory(MemoryKey::Recall(0)));
+    assert_eq!(session.line(), "m1");
+    session.type_in("×3=");
+    assert_eq!(session.line(), "m1×3");
+    assert_eq!(session.forms().0, "1");
+
+    // The newest value is first. A line keeps the value it was given.
+    session.act(Action::Memory(MemoryKey::Store));
+    assert_eq!(memory(&session), ["1", "1/3"]);
+    session.type_in("2+");
+    session.act(Action::Memory(MemoryKey::Recall(0)));
+    session.act(Action::Memory(MemoryKey::Recall(1)));
+    assert_eq!(session.line(), "2+m1×m2");
+    assert_eq!(session.forms().0, "7/3");
+    session.act(Action::Memory(MemoryKey::Forget(0)));
+    assert_eq!(memory(&session), ["1/3"]);
+    session.act(Action::Memory(MemoryKey::Clear));
+    assert!(memory(&session).is_empty());
+    session.type_in("=");
+    assert_eq!(session.forms().0, "7/3");
+}
+
+#[test]
+fn memory_starts_from_nothing() {
+    let mut session = keys("5");
+    session.act(Action::Memory(MemoryKey::Subtract(0)));
+    assert_eq!(memory(&session), ["-5"]);
+    session.act(Action::Memory(MemoryKey::Clear));
+    session.act(Action::Memory(MemoryKey::Add(0)));
+    assert_eq!(memory(&session), ["5"]);
+    // Without an answer there is nothing to store or recall.
+    let mut session = keys("5+");
+    for key in [MemoryKey::Store, MemoryKey::Add(0), MemoryKey::Recall(0)] {
+        session.act(Action::Memory(key));
+    }
+    assert!(memory(&session).is_empty());
+    assert_eq!(session.line(), "5+");
+}
+
+#[test]
+fn modes_share_the_calculation() {
+    let mut session = keys("2+3");
+    assert_eq!(session.0.mode(), Mode::Standard);
+    session.act(Action::Mode(Mode::Scientific));
+    assert_eq!(session.0.mode(), Mode::Scientific);
+    assert_eq!((session.line(), session.forms().0), ("2+3", "5".into()));
+}
+
+/// A session with something in every part.
+fn used() -> Keys {
+    let mut session = keys("√(8)÷6=0.1+0.2=ans×x=sin(1)=1÷3=");
+    session.act(Action::Memory(MemoryKey::Store));
+    session.act(Action::Mode(Mode::Scientific));
+    session.act(Action::Angle(AngleUnit::Radians));
+    session.act(Action::Change(Settings {
+        theme: Theme::Dark,
+        accent: [1, 2, 3],
+        start_mode: None,
+        digits: 20,
+        history_limit: 50,
+    }));
+    session
+}
+
+#[test]
+fn everything_comes_back_after_a_restart() {
+    let before = used();
+    let text = before.0.to_text();
+    let mut after = Keys(Session::from_text(&text));
+    assert_eq!(after.0.history().len(), 5);
+    assert_eq!(after.0.history(), before.0.history());
+    assert_eq!(after.0.memory(), before.0.memory());
+    assert_eq!(after.0.settings(), before.0.settings());
+    assert_eq!(after.0.mode(), Mode::Scientific);
+    assert_eq!(after.0.angle(), AngleUnit::Radians);
+    assert_eq!((after.line(), after.0.shown()), ("", &Shown::Nothing));
+    assert_eq!(after.0.to_text(), text);
+    after.type_in("ans×3=");
+    assert_eq!(after.forms().0, "1");
+    // A fixed mode at the start wins over the last one.
+    let start_mode = Some(Mode::Standard);
+    let settings = Settings {
+        start_mode,
+        ..after.0.settings().clone()
+    };
+    after.act(Action::Change(settings));
+    assert_eq!(after.0.mode(), Mode::Scientific);
+    assert_eq!(
+        Session::from_text(&after.0.to_text()).mode(),
+        Mode::Standard
+    );
+}
+
+#[test]
+fn damaged_files_give_a_working_calculator() {
+    let text = used().0.to_text();
+    let half: String = text.chars().take(text.len() / 2).collect();
+    let newer = text.replacen("version:4", "version:999", 1);
+    assert_ne!(newer, text);
+    for damaged in ["", "(", "\0\u{1}é", &half] {
+        let mut session = Keys(Session::from_text(damaged));
+        assert!(session.0.history().is_empty() && session.0.memory().is_empty());
+        assert_eq!(session.0.settings(), &Settings::default());
+        session.type_in("1+1=");
+        assert_eq!(session.forms().0, "2");
+    }
+    // What a newer version wrote is read as far as possible.
+    assert_eq!(Session::from_text(&newer).history().len(), 5);
+    // One bad entry does not cost the others, and wild numbers are brought back in range.
+    let bad = text
+        .replacen("sqrt(2)/3", "sqrt(2)/", 1)
+        .replacen("digits:20", "digits:9999", 1)
+        .replacen("history_limit:50", "history_limit:99999999", 1);
+    let session = Session::from_text(&bad);
+    assert_eq!(session.history().len(), 4);
+    assert_eq!(session.settings().digits, 50);
+    assert_eq!(session.settings().history_limit, 1000);
+}
+
+fn typed_one_by_one(text: &str) -> Session {
+    let mut session = Session::default();
+    for character in text.chars() {
+        let action = match character {
+            '=' => Action::Equals,
+            _ => Action::Edit(insert(&character.to_string())),
+        };
+        if let Some(job) = session.act(action) {
+            session.finish(calculate(&job));
+        }
+    }
+    session
+}
+
+#[test]
+fn exponents_can_be_typed_digit_by_digit() {
+    for (keys, line, value) in [
+        ("2e3=", "2e3", "2000"),
+        ("1e5+1=", "1e5+1", "100001"),
+        ("2.5e-3=", "2.5e-3", "0.0025"),
+        ("1.e12=", "1.e12", "1000000000000"),
+    ] {
+        let session = typed_one_by_one(keys);
+        assert_eq!(session.line().text(), line);
+        assert_eq!(session.copy().as_deref(), Some(value), "{keys}");
+    }
+    // Here `e` is the number.
+    for (keys, line) in [("e3", "e×3"), ("2×e3", "2×e×3"), ("2e3e4", "2e3e×4")] {
+        assert_eq!(typed_one_by_one(keys).line().text(), line);
+    }
+    let mut session = typed_one_by_one("2");
+    let _ = session.act(Action::Edit(Exponent));
+    let _ = session.act(Action::Edit(insert("3")));
+    assert_eq!(session.line().text(), "2e3");
+}
+
+#[test]
+fn an_older_preview_is_not_used() {
+    let mut session = typed_one_by_one("1+1");
+    let job = session.act(Action::Edit(insert("0"))).unwrap();
+    assert_eq!(session.copy(), None);
+    for key in [MemoryKey::Store, MemoryKey::Add(0), MemoryKey::Subtract(0)] {
+        assert!(session.act(Action::Memory(key)).is_none());
+        assert!(session.memory().is_empty());
+    }
+    session.finish(calculate(&job));
+    assert_eq!(session.copy().as_deref(), Some("11"));
+}
+
+#[test]
+fn a_slow_calculation_does_not_hold_up_the_next() {
+    let worker = Worker::new(|| ());
+    let mut session = Session::default();
+    let roots: Vec<_> = (0..100)
+        .map(|i| format!("√(10^200+{})", 2 * i + 1))
+        .collect();
+    let _ = session.act(Action::Edit(insert(&roots.join("+"))));
+    worker.send(session.act(Action::Equals).unwrap());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let _ = session.act(Action::Edit(Clear));
+    worker.send(session.act(Action::Edit(insert("2+2"))).unwrap());
+    let start = std::time::Instant::now();
+    while session.is_waiting() {
+        if let Some(outcome) = worker.receive() {
+            session.finish(outcome);
+        }
+        assert!(start.elapsed().as_millis() < 700, "it had to wait");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(session.copy().as_deref(), Some("4"));
+}
+
+#[test]
+fn a_closed_bracket_shows_its_value() {
+    for (line, closed, whole) in [
+        ("2×(3+4)", "7", "14"),
+        ("2×(3+4", "14", "14"),
+        ("1+((2+3)", "5", "6"),
+        ("2×√(9)", "3", "6"),
+        ("1+sin(30)", "1/2", "3/2"),
+        ("2^(3)", "3", "8"),
+        ("2×root(8,3)", "2", "4"),
+        ("(1+2)", "3", "3"),
+    ] {
+        let mut keys = Keys::default();
+        keys.type_in(line);
+        assert_eq!(keys.0.copy().as_deref(), Some(closed), "{line}");
+        // Moving the cursor or finishing the line shows its answer again.
+        let end = line.len();
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: end,
+        }));
+        assert_eq!(keys.0.copy().as_deref(), Some(whole), "{line}");
+        let mut keys = Keys::default();
+        keys.type_in(line);
+        keys.act(Action::Equals);
+        assert_eq!(keys.0.copy().as_deref(), Some(whole), "{line}");
+    }
+    let mut keys = Keys::default();
+    keys.type_in("2×(3+4)");
+    keys.type_in("+1");
+    assert_eq!(keys.0.copy().as_deref(), Some("15"));
+    // The rest of the line may be unfinished, but not the bracket.
+    let mut keys = Keys::default();
+    keys.type_in("2×+(3+4)");
+    assert_eq!(keys.0.copy().as_deref(), Some("7"));
+    keys.type_in("+(1/0)");
+    assert_eq!(keys.0.copy(), None);
+    // Only a bracket that was typed counts.
+    let mut keys = Keys::default();
+    keys.type_in("5+3");
+    keys.act(Action::Edit(Negate));
+    assert_eq!(keys.0.copy().as_deref(), Some("2"));
+    // It keeps the values of names, and its value goes to the memory, since it is shown.
+    let mut keys = Keys::default();
+    keys.type_in("5");
+    keys.act(Action::Equals);
+    keys.type_in("*(ans+1)");
+    assert_eq!(keys.0.copy().as_deref(), Some("6"));
+    keys.act(Action::Memory(MemoryKey::Store));
+    assert_eq!(keys.0.memory()[0].exact.as_deref(), Some("6"));
+}
+
+#[test]
+fn recalled_memory_does_not_join_what_follows() {
+    for (after, line_after) in [
+        ("5", "m1|×5"),
+        ("x", "m1|×x"),
+        ("(2)", "m1|×(2)"),
+        ("+5", "m1|+5"),
+    ] {
+        assert_eq!(
+            after_edit(&format!("|{after}"), &Name("m1".into())),
+            line_after
+        );
+    }
+}
+
+#[test]
+fn a_space_keeps_a_finished_line() {
+    let mut keys = Keys::default();
+    keys.type_in("1/3");
+    keys.act(Action::Equals);
+    keys.type_in(" ");
+    assert_eq!(keys.0.line().text(), "1/3");
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    // It is still finished.
+    keys.type_in("+1");
+    assert_eq!(keys.0.line().text(), "ans+1");
+}
+
+#[test]
+fn negate_turns_a_percentage_around() {
+    for (before, after) in [
+        ("200+10%|", "200-10%|"),
+        ("200-10%|", "200+10%|"),
+        ("200−10%|", "200+10%|"),
+        ("2×(3+10%|)", "2×(3-10%|)"),
+        ("200×10%|", "200×(-10%)|"),
+        ("10%|", "-10%|"),
+        ("+10%|", "+(-10%)|"),
+    ] {
+        assert_eq!(after_edit(before, &Negate), after, "{before}");
+    }
+    let mut keys = Keys::default();
+    keys.type_in("200+10%");
+    keys.act(Action::Edit(Negate));
+    assert_eq!(keys.0.copy().as_deref(), Some("180"));
+}
+
+#[test]
+fn one_unreadable_part_does_not_cost_the_others() {
+    let text = used().0.to_text();
+    let (session, is_whole) = Session::read(&text);
+    let entries = session.history().len();
+    assert!(is_whole && entries > 1 && !session.memory().is_empty());
+    let memory = session.memory().len();
+    for (old, new, lost) in [
+        ("digits:20", "digits:\"many\"", [false, false]),
+        ("theme:", "theme:Pink,old:", [false, false]),
+        ("mode:", "mode:Nothing,old:", [false, false]),
+        ("version:4", "version:999", [false, false]),
+        ("version:4", "version:\"four\"", [false, false]),
+        ("history:[", "history:7,old:[", [true, false]),
+        ("memory:[", "memory:(),old:[", [false, true]),
+        ("graph:(", "graph:5,old:(", [false, false]),
+    ] {
+        let damaged = text.replacen(old, new, 1);
+        assert_ne!(damaged, text, "{old}");
+        let (session, is_whole) = Session::read(&damaged);
+        assert!(!is_whole, "{old}");
+        let found = [session.history().len(), session.memory().len()];
+        let expected =
+            [(entries, lost[0]), (memory, lost[1])].map(|(n, lost)| if lost { 0 } else { n });
+        assert_eq!(found, expected, "{old}");
+    }
+    let (_, is_whole) = Session::read(&text.replacen("sqrt(2)/3", "sqrt(2)/", 1));
+    assert!(!is_whole);
+    for (version, text) in [
+        (1, include_str!("saved-1.ron")),
+        (2, include_str!("saved-2.ron")),
+        (3, include_str!("saved-3.ron")),
+    ] {
+        assert!(Session::read(text).1, "{version}");
+    }
+}
+
+#[test]
+fn memory_adds_up_in_order() {
+    let mut keys = keys("2=");
+    for key in [
+        MemoryKey::Store,
+        MemoryKey::Add(0),
+        MemoryKey::Subtract(0),
+        MemoryKey::Add(0),
+    ] {
+        assert!(keys.0.act(Action::Memory(key)).is_none());
+    }
+    assert!(keys.0.is_adding());
+    assert_eq!(memory(&keys), ["2"]);
+    let mut job = keys.0.memory_job().unwrap();
+    // One after the other, since each goes on from the last.
+    assert!(keys.0.memory_job().is_none());
+    keys.0.finish_memory(job.work().unwrap());
+    assert_eq!(memory(&keys), ["4"]);
+    keys.act(Action::Edit(Clear));
+    assert_eq!(memory(&keys), ["4"]);
+    assert!(!keys.0.is_adding());
+}

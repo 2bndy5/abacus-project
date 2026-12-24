@@ -1,0 +1,21 @@
+[package]
+name = "abacus-plot"
+version = "0.1.0"
+description = "Curves in the plane: points to draw, zeros, slopes, areas and lengths"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["sync"]
+# Needs atomic operations, which small chips such as the Cortex-M0+ lack.
+sync = ["abacus-cas/sync"]
+
+[dependencies]
+abacus-cas = { path = "../abacus-cas", default-features = false }
+libm = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
