@@ -45,20 +45,23 @@ enum BelowZero {
 impl Expr {
     /// Prepares fast evaluation as a function of `variable`.
     ///
+    /// Parts without the variable are worked out here. One that is past the limits, or has no value,
+    /// makes the function undefined where it is needed.
+    ///
     /// # Errors
     ///
     /// When there is any other variable.
-    pub fn compile(&self, variable: &str) -> Result<Compiled, Error> {
-        step(self, variable).map(|step| match step {
+    pub fn compile(&self, variable: &str, limits: &Limits) -> Result<Compiled, Error> {
+        step(self, variable, limits).map(|step| match step {
             Some(step) => Compiled(step),
-            None => Compiled(constant(self)),
+            None => Compiled(constant(self, limits)),
         })
     }
 }
 
 /// Evaluates something without variables precisely, so that huge numbers may cancel.
-fn constant(expr: &Expr) -> Step {
-    let value = expr.approx(17, &[], &Limits::DEFAULT);
+fn constant(expr: &Expr, limits: &Limits) -> Step {
+    let value = expr.approx(limits.decimal_digits.min(17), &[], limits);
     match value {
         Ok(value) => Step::Constant(value.to_f64(), value.sign_and_ln()),
         Err(_) => Step::Constant(f64::NAN, (f64::NAN, f64::NAN)),
@@ -66,14 +69,15 @@ fn constant(expr: &Expr) -> Step {
 }
 
 /// Compiles one part, or returns `None` when it does not contain the variable.
-fn step(expr: &Expr, variable: &str) -> Result<Option<Step>, Error> {
-    let boxed = |expr: &Expr, step: Option<Step>| Box::new(step.unwrap_or_else(|| constant(expr)));
+fn step(expr: &Expr, variable: &str, limits: &Limits) -> Result<Option<Step>, Error> {
+    let boxed =
+        |expr: &Expr, step: Option<Step>| Box::new(step.unwrap_or_else(|| constant(expr, limits)));
     Ok(Some(match expr.view() {
         Node::Number(_) | Node::Constant(_) => return Ok(None),
         Node::Variable(name) if name == variable => Step::X,
         Node::Variable(name) => return Err(ErrorKind::MissingValue(name.clone()).into()),
         Node::Sum(parts) | Node::Product(parts) => {
-            let Some(steps) = steps(parts, variable)? else {
+            let Some(steps) = steps(parts, variable, limits)? else {
                 return Ok(None);
             };
             if matches!(expr.view(), Node::Sum(_)) {
@@ -83,7 +87,10 @@ fn step(expr: &Expr, variable: &str) -> Result<Option<Step>, Error> {
             }
         }
         Node::Power(base, exponent) => {
-            let (base_step, power_step) = (step(base, variable)?, step(exponent, variable)?);
+            let (base_step, power_step) = (
+                step(base, variable, limits)?,
+                step(exponent, variable, limits)?,
+            );
             if base_step.is_none() && power_step.is_none() {
                 return Ok(None);
             }
@@ -102,7 +109,7 @@ fn step(expr: &Expr, variable: &str) -> Result<Option<Step>, Error> {
             }
         }
         Node::Function(head, args) => {
-            let Some(steps) = steps(args, variable)? else {
+            let Some(steps) = steps(args, variable, limits)? else {
                 return Ok(None);
             };
             let mut steps = steps.into_iter().map(Box::new);
@@ -116,10 +123,10 @@ fn step(expr: &Expr, variable: &str) -> Result<Option<Step>, Error> {
 }
 
 /// Compiles parts that belong together, or returns `None` when none contains the variable.
-fn steps(parts: &[Expr], variable: &str) -> Result<Option<Vec<Step>>, Error> {
+fn steps(parts: &[Expr], variable: &str, limits: &Limits) -> Result<Option<Vec<Step>>, Error> {
     let mut found = Vec::with_capacity(parts.len());
     for part in parts {
-        found.push(step(part, variable)?);
+        found.push(step(part, variable, limits)?);
     }
     if found.iter().all(Option::is_none) {
         return Ok(None);
@@ -127,7 +134,7 @@ fn steps(parts: &[Expr], variable: &str) -> Result<Option<Vec<Step>>, Error> {
     let steps = found.into_iter().zip(parts);
     Ok(Some(
         steps
-            .map(|(step, part)| step.unwrap_or_else(|| constant(part)))
+            .map(|(step, part)| step.unwrap_or_else(|| constant(part, limits)))
             .collect(),
     ))
 }

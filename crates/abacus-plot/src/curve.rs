@@ -419,7 +419,7 @@ fn finish(
     let name = variable(kind);
     let [x, y] = parts
         .each_ref()
-        .map(|part| (part.compile(name)).map_err(|error| Mistake::from_error(&error)));
+        .map(|part| (part.compile(name, limits)).map_err(|error| Mistake::from_error(&error)));
     let path = Path::new([x?, y?]);
     let [dx, dy] = parts.each_ref().map(|part| part.diff(name, limits).ok());
     Ok(Curve {

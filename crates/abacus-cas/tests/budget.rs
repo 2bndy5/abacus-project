@@ -51,7 +51,7 @@ fn hopeless_input_is_refused_quickly() {
 #[test]
 #[ignore = "needs a release build"]
 fn a_graph_takes_under_a_millisecond() {
-    let graph = expr("sin(x)/x+x^2").compile("x").unwrap();
+    let graph = expr("sin(x)/x+x^2").compile("x", &L).unwrap();
     within(millis(1), "1,000 points", || {
         (1..=1_000)
             .map(|x| graph.at(f64::from(x) / 100.0))

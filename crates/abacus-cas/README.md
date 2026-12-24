@@ -16,7 +16,7 @@ fn main() -> Result<(), abacus_cas::Error> {
     let curve = parse("x^2 + 3x", limits)?.tidy(&settings)?;
     assert_eq!(curve.diff("x", limits)?.to_string(), "2x + 3");
 
-    let graph = curve.compile("x")?;
+    let graph = curve.compile("x", limits)?;
     assert_eq!(graph.at(1.5), 6.75);
     Ok(())
 }

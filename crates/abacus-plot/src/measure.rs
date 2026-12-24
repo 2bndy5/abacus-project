@@ -262,7 +262,7 @@ impl Integral {
             } else {
                 moved
             };
-            from_ends.push(moved.compile("u").ok()?);
+            from_ends.push(moved.compile("u", LIMITS).ok()?);
         }
         let [left, right] = <[Compiled; 2]>::try_from(from_ends).ok()?;
         Some(Self {

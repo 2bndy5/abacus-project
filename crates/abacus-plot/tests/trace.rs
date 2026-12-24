@@ -179,7 +179,7 @@ fn curves_in_space_work_too() {
     let part = |text: &str| {
         let typed = parse(text, &Limits::DEFAULT).unwrap();
         let expr = typed.tidy(&Settings::default()).unwrap();
-        expr.compile("t").unwrap()
+        expr.compile("t", &Limits::DEFAULT).unwrap()
     };
     let helix = Path::new([part("cos(t)"), part("sin(t)"), part("t/10")]);
     let mut trace = Trace::new(helix, RANGE);
