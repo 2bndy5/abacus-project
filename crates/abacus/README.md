@@ -108,5 +108,5 @@ kept in the same file under `abacus-unread-1` and so on. A file that cannot be r
 
 `cargo test -p abacus` also compares pictures of the window with those in `tests/snapshots`. They differ a
 little between graphics drivers. Add `-- --skip pictures` to leave them out, or set `UPDATE_SNAPSHOTS=1` to
-make new ones. After a change of libraries, `UPDATE_LICENSES=1 cargo test -p abacus` renews the list in the
+make new ones. After a change of libraries, `UPDATE_LICENSES=1 cargo test -p abacus` renews the list and the texts in the
 settings.
