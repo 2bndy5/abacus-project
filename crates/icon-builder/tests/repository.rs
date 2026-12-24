@@ -6,6 +6,7 @@ use abacus_icons::icons::ALL;
 use icon_builder::{Weight, build, build_signs, icons_folder};
 use skrifa::{FontRef, MetadataProvider};
 use ttf_parser::Face;
+use usvg::{Group, Node, Options, Resolvers, Tree};
 
 #[test]
 fn the_built_files_are_up_to_date() {
@@ -97,15 +98,71 @@ fn all_planned_icons_exist() {
     assert!(names.starts_with(&PLANNED), "{names:?}");
 }
 
+/// How thick the lines of a drawing are, in units of a 24 by 24 drawing.
+fn thicknesses(svg: &str) -> Vec<f32> {
+    fn collect(group: &Group, scale: f32, found: &mut Vec<f32>) {
+        for node in group.children() {
+            match node {
+                Node::Group(group) => collect(group, scale, found),
+                Node::Path(path) => found.extend(path.stroke().map(|line| {
+                    let (x, y) = path.abs_transform().get_scale();
+                    line.width().get() * (x * y).sqrt() * scale
+                })),
+                _ => {}
+            }
+        }
+    }
+    let tree = Tree::from_str(svg, &Options::default(), &Resolvers::default()).unwrap();
+    let mut found = Vec::new();
+    collect(tree.root(), 24.0 / tree.size().width(), &mut found);
+    found
+}
+
+fn is_planned(thickness: f32) -> bool {
+    [1.25, 1.0]
+        .iter()
+        .any(|planned| (thickness - planned).abs() < 0.001)
+}
+
 #[test]
 fn lines_have_the_planned_thickness() {
+    let mut lines = 0;
     for (name, _) in ALL {
         let path = icons_folder().join(format!("svg/{name}.svg"));
-        let svg = std::fs::read_to_string(path).unwrap();
-        let widths = svg.split("stroke-width=\"").skip(1);
-        for width in widths.map(|rest| rest.split('"').next().unwrap()) {
-            assert!(["1.25", "1"].contains(&width), "{name}: {width}");
+        for thickness in thicknesses(&std::fs::read_to_string(path).unwrap()) {
+            assert!(is_planned(thickness), "{name}: {thickness}");
+            lines += 1;
         }
+    }
+    assert!(lines > ALL.len(), "only {lines} lines were found");
+}
+
+#[test]
+fn every_way_to_set_a_thickness_is_seen() {
+    let svg = |size: &str, body: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" {size} viewBox="0 0 24 24" stroke="black">{body}</svg>"#
+        )
+    };
+    for (size, body, expected) in [
+        ("", r#"<path stroke-width="2" d="M4 12H20"/>"#, 2.0),
+        ("", r#"<path style="stroke-width:2" d="M4 12H20"/>"#, 2.0),
+        (
+            "",
+            r#"<g style="stroke-width: 2px"><path d="M4 12H20"/></g>"#,
+            2.0,
+        ),
+        ("", r#"<path d="M4 12H20"/>"#, 1.0),
+        ("", r#"<path transform="scale(2)" d="M4 6H10"/>"#, 2.0),
+        (
+            r#"width="48" height="48""#,
+            r#"<path stroke-width="2" d="M4 12H20"/>"#,
+            2.0,
+        ),
+    ] {
+        let found = thicknesses(&svg(size, body));
+        let is_right = found.len() == 1 && (found[0] - expected).abs() < 0.001;
+        assert!(is_right, "{body}: {found:?}");
     }
 }
 
