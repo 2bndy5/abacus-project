@@ -730,6 +730,33 @@ fn a_slow_calculation_does_not_hold_up_the_next() {
 }
 
 #[test]
+fn a_bracket_closed_in_programmer_mode_does_not_cut_the_other_line() {
+    let digits = Action::Change(Settings {
+        digits: 20,
+        ..Settings::default()
+    });
+    for (line, action) in [
+        ("1", digits.clone()),
+        ("1", Action::Angle(AngleUnit::Radians)),
+        // The end of the bracket would be inside of a sign.
+        ("1×√√√√4", digits.clone()),
+        ("100+20", digits),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Edit(insert(line)));
+        let expected = keys.0.copy();
+        assert!(expected.is_some());
+        keys.act(Action::Mode(Mode::Programmer));
+        keys.act(Action::Edit(insert("(1+2")));
+        keys.act(Action::Edit(insert(")")));
+        assert_eq!(keys.0.closed(), Some(0..5));
+        keys.act(action);
+        keys.act(Action::Mode(Mode::Standard));
+        assert_eq!(keys.0.copy(), expected, "{line}");
+    }
+}
+
+#[test]
 fn a_closed_bracket_shows_its_value() {
     for (line, closed, whole) in [
         ("2×(3+4)", "7", "14"),

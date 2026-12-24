@@ -965,7 +965,9 @@ impl Session {
 
     fn job(&mut self, is_final: bool) -> Job {
         let line = self.line.text();
-        let closed = self.closed().filter(|_| !is_final);
+        // Not `self.closed()`, which is about the line of programmer mode there.
+        let closed = self.closed.clone();
+        let closed = closed.filter(|_| !is_final && self.mode != Mode::Converter);
         let line = closed.map_or(line, |closed| &line[closed]).to_string();
         self.newest += 1;
         self.is_waiting = true;
