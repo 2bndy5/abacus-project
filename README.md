@@ -26,7 +26,7 @@ A mode like the TI-89 comes next.
 Install [Rust](https://rustup.rs), then:
 
 ```
-cargo run --release -p abacus
+cargo run --release -p abacus-app
 cargo test
 cargo test --release -p abacus-cas --test budget -- --ignored
 cargo test --release -p abacus-plot --test speed -- --ignored
@@ -40,8 +40,8 @@ A pull request is squashed into one commit with its title, and the changelogs ar
 follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix(abacus-cas): …`.
 
 After each merge, [release-plz](https://release-plz.dev) opens or renews a pull request with the next versions and
-changelogs. Merging that one makes the releases, with tags such as `abacus-cas/v0.2.0`. The release of the app has the
-programs for Windows, Linux, macOS and the web.
+changelogs. Merging that one publishes the crates on [crates.io](https://crates.io) and makes the releases, with tags such
+as `abacus-cas/v0.2.0`. The release of the app, `abacus-app`, has the programs for Windows, Linux, macOS and the web.
 
 ## License
 

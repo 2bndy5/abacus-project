@@ -49,15 +49,17 @@ rounded.
 
 ## Run it
 
+`cargo install abacus-app` installs the program `abacus`. From a copy of the repository:
+
 ```
-cargo run --release -p abacus
+cargo run --release -p abacus-app
 ```
 
 For a web page, install [`wasm-bindgen`](https://github.com/wasm-bindgen/wasm-bindgen) in the version that
 `Cargo.lock` names, then:
 
 ```
-cargo build --release -p abacus --target wasm32-unknown-unknown
+cargo build --release -p abacus-app --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir target/web target/wasm32-unknown-unknown/release/abacus.wasm
 cp crates/abacus/web/index.html target/web/
 ```
@@ -106,7 +108,7 @@ kept in the same file under `abacus-unread-1` and so on. A file that cannot be r
 
 ## Tests
 
-`cargo test -p abacus` also compares pictures of the window with those in `tests/snapshots`. They differ a
+`cargo test -p abacus-app` also compares pictures of the window with those in `tests/snapshots`. They differ a
 little between graphics drivers. Add `-- --skip pictures` to leave them out, or set `UPDATE_SNAPSHOTS=1` to
-make new ones. After a change of libraries, `UPDATE_LICENSES=1 cargo test -p abacus` renews the list and the texts in the
+make new ones. After a change of libraries, `UPDATE_LICENSES=1 cargo test -p abacus-app` renews the list and the texts in the
 settings.

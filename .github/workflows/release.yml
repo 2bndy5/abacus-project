@@ -2,7 +2,8 @@ name: Release
 
 # How a release is made:
 # 1. Each push to main opens or renews one pull request with the new versions and changelogs.
-# 2. Merging it tags the changed packages, such as `abacus-cas/v0.2.0`, each with a GitHub release.
+# 2. Merging it publishes the changed packages on crates.io, and tags them, such as `abacus-cas/v0.2.0`, each with a
+#    GitHub release. If that stops half-way, run the job again: it goes on with what is missing.
 # 3. If the app is among them, its programs are built and added to its release, which is a draft until then.
 on:
   push:
@@ -21,7 +22,7 @@ env:
 
 jobs:
   tag:
-    name: Tag merged versions
+    name: Publish and tag merged versions
     runs-on: ubuntu-latest
     permissions:
       contents: write # push tags and make releases
@@ -38,14 +39,15 @@ jobs:
         uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
       - name: Install release-plz
         run: cargo binstall --no-confirm "release-plz@$RELEASE_PLZ_VERSION"
-      - name: Tag and release
+      - name: Publish, tag and release
         id: release
         shell: bash
         env:
           GIT_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           release-plz release --config .config/release-plz.toml -o json | tee releases.json
-          version="$(jq -r '.releases[]? | select(.package_name == "abacus") | .version' releases.json)"
+          version="$(jq -r '.releases[]? | select(.package_name == "abacus-app") | .version' releases.json)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   pull-request:
@@ -106,7 +108,7 @@ jobs:
           rustup show
           rustup target add "$TARGET"
       - name: Build the app
-        run: cargo build --release --locked -p abacus --target "$TARGET"
+        run: cargo build --release --locked -p abacus-app --target "$TARGET"
       - name: Install cargo-binstall
         if: matrix.target == 'wasm32-unknown-unknown'
         uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
@@ -159,7 +161,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: abacus/v${{ needs.tag.outputs.version }}
+          TAG: abacus-app/v${{ needs.tag.outputs.version }}
         run: |
           gh release upload "$TAG" dist/* --clobber
           gh release edit "$TAG" --draft=false --latest

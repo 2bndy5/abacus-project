@@ -15,7 +15,7 @@ default = ["sync"]
 sync = ["abacus-cas/sync"]
 
 [dependencies]
-abacus-cas = { path = "../abacus-cas", default-features = false }
+abacus-cas = { version = "0.1.0", path = "../abacus-cas", default-features = false }
 libm = { version = "0.2", default-features = false }
 
 [dev-dependencies]

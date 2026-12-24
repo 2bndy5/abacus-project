@@ -1,6 +1,6 @@
 //! The licenses of the libraries, which the settings show.
 //!
-//! `UPDATE_LICENSES=1 cargo test -p abacus --test licenses` renews both files after a change of libraries.
+//! `UPDATE_LICENSES=1 cargo test -p abacus-app --test licenses` renews both files after a change of libraries.
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +32,7 @@ fn libraries() -> Vec<String> {
         "-f", "{p} {l}", "--prefix", "none", "-e", "normal", "--color", "never",
     ];
     let tree = Command::new(env!("CARGO"))
-        .args(["tree", "-p", "abacus", "--target", "all", "--locked"])
+        .args(["tree", "-p", "abacus-app", "--target", "all", "--locked"])
         .args(format)
         .output()
         .unwrap();
@@ -71,7 +71,7 @@ fn the_licenses_are_complete() {
         fs::write(folder.join(LIBRARIES), lines.join("\n") + "\n").unwrap();
         fs::write(folder.join(TEXTS), texts(&lines)).unwrap();
     }
-    let hint = "run `UPDATE_LICENSES=1 cargo test -p abacus --test licenses`";
+    let hint = "run `UPDATE_LICENSES=1 cargo test -p abacus-app --test licenses`";
     assert!(read(LIBRARIES).lines().eq(&lines), "{hint}");
 
     let texts = read(TEXTS);

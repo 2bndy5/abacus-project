@@ -51,9 +51,9 @@ jobs:
           key: crates-libraries-${{ hashFiles('Cargo.lock') }}
           restore-keys: crates-libraries-
       - name: Build for the Pico
-        run: cargo build -p 'abacus-*' --no-default-features --target thumbv6m-none-eabi
+        run: cargo build --workspace --exclude abacus-app --exclude icon-builder --no-default-features --target thumbv6m-none-eabi
       - name: Build for the Pico 2
-        run: cargo build -p 'abacus-*' --target thumbv8m.main-none-eabihf
+        run: cargo build --workspace --exclude abacus-app --exclude icon-builder --target thumbv8m.main-none-eabihf
       - name: Test without the sync feature
         run: cargo test -p abacus-cas --no-default-features
 
