@@ -28,7 +28,8 @@ assert_eq!(zero.point[0].text, "1.414213562…");
   program without threads stays usable.
 - **Points** are closer where a curve bends, and a line is broken at a gap or jump.
 - **Numbers** have ten digits at most, and end in `…` if they are not exact.
-- **Not found:** places where two curves that are not functions only touch, and where a curve crosses itself.
+- **Not found:** places where two curves that are not functions touch and bend alike, since they could also lie on each
+  other there.
 
 `Path` and `Trace` work with any number of coordinates. Only the plane has a way to look at it so far.
 
