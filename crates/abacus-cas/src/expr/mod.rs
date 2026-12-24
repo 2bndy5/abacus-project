@@ -142,6 +142,7 @@ impl Expr {
     }
 
     fn limited(node: Node, size: usize, depth: usize, limits: &Limits) -> Result<Self, Error> {
+        limits.go_on()?;
         if size > limits.nodes || depth > limits.depth {
             return Err(ErrorKind::TooLarge.into());
         }

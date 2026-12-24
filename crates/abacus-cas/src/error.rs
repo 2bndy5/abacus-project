@@ -71,6 +71,8 @@ pub enum ErrorKind {
     NotDifferentiable(&'static str),
     /// The result, or the work to reach it, exceeds the limits.
     TooLarge,
+    /// [`Limits::should_stop`](crate::Limits::should_stop) said yes.
+    Stopped,
 }
 
 /// Why an expression has no real value.
@@ -115,6 +117,7 @@ impl fmt::Display for ErrorKind {
             Self::MissingValue(name) => write!(f, "`{name}` has no value"),
             Self::NotDifferentiable(name) => write!(f, "`{name}` has no derivative"),
             Self::TooLarge => f.write_str("result is too large"),
+            Self::Stopped => f.write_str("the calculation was stopped"),
         }
     }
 }

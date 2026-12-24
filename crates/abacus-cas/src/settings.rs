@@ -1,5 +1,7 @@
 //! Limits and angle units.
 
+use crate::{Error, ErrorKind};
+
 /// How text is turned into an expression.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -33,7 +35,9 @@ impl AngleUnit {
 }
 
 /// Bounds on size and work. Going past one gives [`ErrorKind::TooLarge`](crate::ErrorKind::TooLarge).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Two of them are equal if their bounds are. The functions in `should_stop` cannot be compared.
+#[derive(Debug, Clone)]
 pub struct Limits {
     /// Digits in an exact integer.
     pub integer_digits: usize,
@@ -48,6 +52,10 @@ pub struct Limits {
     /// The largest factor tried when taking an exact root. Past it, the root is left as it is.
     /// Numbers of more than about 600 digits get proportionally fewer tries.
     pub root_factor: u32,
+    /// Asked often during a calculation. After a yes, it soon ends with
+    /// [`ErrorKind::Stopped`](crate::ErrorKind::Stopped). It should answer quickly, and go on
+    /// saying yes until the calculation has returned.
+    pub should_stop: fn() -> bool,
 }
 
 impl Limits {
@@ -59,6 +67,7 @@ impl Limits {
         decimal_exponent: 10_000,
         decimal_digits: 1_000,
         root_factor: 1_000_000,
+        should_stop: || false,
     };
 
     /// A starting point for microcontrollers such as the Raspberry Pi Pico.
@@ -69,8 +78,44 @@ impl Limits {
         decimal_exponent: 1_000,
         decimal_digits: 50,
         root_factor: 1_000,
+        should_stop: || false,
     };
+
+    /// Fails if the calculation should stop.
+    pub(crate) fn go_on(&self) -> Result<(), Error> {
+        if (self.should_stop)() {
+            return Err(ErrorKind::Stopped.into());
+        }
+        Ok(())
+    }
 }
+
+impl PartialEq for Limits {
+    fn eq(&self, other: &Self) -> bool {
+        let bounds = |limits: &Self| {
+            let Self {
+                integer_digits,
+                depth,
+                nodes,
+                decimal_exponent,
+                decimal_digits,
+                root_factor,
+                should_stop: _,
+            } = *limits;
+            let sizes = [
+                integer_digits,
+                depth,
+                nodes,
+                decimal_exponent,
+                decimal_digits,
+            ];
+            (sizes, root_factor)
+        };
+        bounds(self) == bounds(other)
+    }
+}
+
+impl Eq for Limits {}
 
 impl Default for Limits {
     fn default() -> Self {
@@ -86,5 +131,6 @@ mod tests {
     fn default_limits_are_the_large_preset() {
         assert_eq!(Limits::default(), Limits::DEFAULT);
         assert_eq!(Limits::SMALL.depth, 32);
+        assert_ne!(Limits::SMALL, Limits::DEFAULT);
     }
 }

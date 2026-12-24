@@ -64,6 +64,9 @@ value:** `sin(x)^2 + cos(x)^2` is not equal to `1` until it is simplified.
 at once. Each limit applies to one step, so a long input with many hard steps can still take
 seconds. An app should calculate outside its drawing thread.
 
+To end a calculation that is no longer needed, set `should_stop` to a function that says so. It is asked often, and
+after a yes the result is the error `Stopped`.
+
 Input nested to the default limit needs up to about 300 KB of stack.
 
 ## Small devices
