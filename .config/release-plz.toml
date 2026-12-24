@@ -1,7 +1,6 @@
 # https://release-plz.dev/docs/config
 [workspace]
-# Versions come from tags such as `abacus-cas/v0.1.0`. Nothing goes to crates.io.
-git_only = true
+# Tags are such as `abacus-cas/v0.1.0`.
 git_tag_name = "{{ package }}/v{{ version }}"
 git_release_name = "{{ package }}/v{{ version }}"
 # Only the app is shown as the latest release.
@@ -12,7 +11,7 @@ release_commits = "^(add|build|deprecate|feat|fix|perf|refactor|remove|revert|se
 pr_name = "chore: release{% if package and version %} {{ package }} v{{ version }}{% endif %}"
 
 [[package]]
-name = "abacus"
+name = "abacus-app"
 # Who uses the app also wants to know what changed in its libraries.
 changelog_include = ["abacus-cas", "abacus-icons", "abacus-plot", "abacus-units", "abacus-words"]
 # The release workflow adds the programs, then publishes the draft.

@@ -1,20 +1,28 @@
 [package]
-name = "abacus"
+name = "abacus-app"
 version = "0.1.0"
 description = "A calculator with exact answers"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# On crates.io, `abacus` is something else.
+[lib]
+name = "abacus"
+
+[[bin]]
+name = "abacus"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
 [dependencies]
-abacus-cas = { path = "../abacus-cas" }
-abacus-icons = { path = "../abacus-icons" }
-abacus-plot = { path = "../abacus-plot" }
-abacus-units = { path = "../abacus-units" }
-abacus-words = { path = "../abacus-words" }
+abacus-cas = { version = "0.1.0", path = "../abacus-cas" }
+abacus-icons = { version = "0.1.0", path = "../abacus-icons" }
+abacus-plot = { version = "0.1.0", path = "../abacus-plot" }
+abacus-units = { version = "0.1.0", path = "../abacus-units" }
+abacus-words = { version = "0.1.0", path = "../abacus-words" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 

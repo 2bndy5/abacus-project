@@ -46,7 +46,7 @@ jobs:
           key: crates-web-${{ hashFiles('Cargo.lock') }}
           restore-keys: crates-web-
       - name: Build the app
-        run: cargo build --release --locked -p abacus --target wasm32-unknown-unknown
+        run: cargo build --release --locked -p abacus-app --target wasm32-unknown-unknown
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
       - name: Make the page

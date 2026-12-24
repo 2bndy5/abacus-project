@@ -11,19 +11,19 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test                    # all crates, about a minute
 cargo test -p abacus-cas      # one crate
-cargo run --release -p abacus
+cargo run --release -p abacus-app
 ```
 
 Some changes need more:
 
 | After a change of | Run |
 |---|---|
-| anything the browser version uses | `cargo clippy -p abacus --target wasm32-unknown-unknown -- -D warnings` |
-| a library | `cargo build -p 'abacus-*' --no-default-features --target thumbv6m-none-eabi` |
+| anything the browser version uses | `cargo clippy -p abacus-app --target wasm32-unknown-unknown -- -D warnings` |
+| a library | `cargo build --workspace --exclude abacus-app --exclude icon-builder --no-default-features --target thumbv6m-none-eabi` |
 | the speed of `abacus-cas` | `cargo test --release -p abacus-cas --test budget -- --ignored` |
 | the speed of `abacus-plot` | `cargo test --release -p abacus-plot --test speed -- --ignored` |
-| how the window looks | `UPDATE_SNAPSHOTS=1 cargo test -p abacus --test window pictures`, then look at each changed picture |
-| dependencies | `UPDATE_LICENSES=1 cargo test -p abacus --test licenses` |
+| how the window looks | `UPDATE_SNAPSHOTS=1 cargo test -p abacus-app --test window pictures`, then look at each changed picture |
+| dependencies | `UPDATE_LICENSES=1 cargo test -p abacus-app --test licenses` |
 | an icon | `cargo run -p icon-builder`. Never edit the `.ttf` files or `icons.rs` by hand |
 | a workflow | `uvx zizmor --persona pedantic .` |
 
@@ -38,6 +38,8 @@ change, say so and do not renew them.
   Everything a user can type stays within `Limits`.
 - **The window does not wait for a calculation.** Work goes to a `Worker`. Browsers have no thread for it, so split long
   work into small steps, as graphs do. One slow calculation still stops the page there.
+- **The app's package is `abacus-app`**, since `abacus` is taken on crates.io. Its folder, library and program are named
+  `abacus`.
 - **No C in the build.** Check what a new dependency brings along, and whether it is needed at all.
 - **The libraries have no standard library** and depend on nothing of the app. `abacus-cas`, `abacus-plot`,
   `abacus-units` and `abacus-words` must build for a Raspberry Pi Pico.
