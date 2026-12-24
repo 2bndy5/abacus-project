@@ -307,3 +307,87 @@ fn a_missing_point_at_an_edge_does_no_harm() {
         );
     }
 }
+
+#[test]
+fn numbers_on_the_way_may_be_huge() {
+    let bell = "e^(-x)/(1+e^(-x))^2";
+    for (line, from, to, exact) in [
+        (bell, "-727", "700", 1.0),
+        (bell, "-1000", "1000", 1.0),
+        (
+            "e^x/(1+e^x)",
+            "-10",
+            "1000",
+            1000.0 - (1.0 + (-10f64).exp()).ln(),
+        ),
+        ("(e^x-e^(-x))/(e^x+e^(-x))", "-800", "900", 100.0),
+    ] {
+        let found = measure(line, None, from, to);
+        assert!(
+            matches!(found.integral, Some(Ok(_))),
+            "{line}: {}",
+            text(&found.integral)
+        );
+        assert!(
+            is_honest(&found.integral, exact),
+            "{line}: {}",
+            text(&found.integral)
+        );
+        assert!(
+            matches!(found.length, Some(Ok(_))),
+            "{line}: {}",
+            text(&found.length)
+        );
+    }
+}
+
+#[test]
+fn many_waves_are_added_up() {
+    let whole = |line, from, to| texts(line, from, to)[..2].to_vec();
+    assert_eq!(
+        whole("sin(x)", "0", "400pi"),
+        ["0.000000000…", "800.0000000…"]
+    );
+    assert_eq!(
+        whole("sin(100x)", "0", "8pi"),
+        ["0.000000000…", "16.00000000…"]
+    );
+    assert_eq!(integral("abs(sin(x))", "0", "400pi"), "800.0000000…");
+    assert_eq!(integral("floor(x)", "0", "300"), "44850.00000…");
+    for (line, from, to, exact) in [
+        ("sin(x)", "0", "1000", 1.0 - 1000f64.cos()),
+        ("sin(100x)", "0", "10", (1.0 - 1000f64.cos()) / 100.0),
+        ("sin(100x)", "0", "30", (1.0 - 3000f64.cos()) / 100.0),
+    ] {
+        let found = measure(line, None, from, to).integral;
+        assert!(
+            matches!(found, Some(Ok(_))),
+            "{line} to {to}: {}",
+            text(&found)
+        );
+        assert!(
+            is_honest(&found, exact),
+            "{line} to {to}: {} {exact}",
+            text(&found)
+        );
+    }
+}
+
+#[test]
+fn waves_too_short_to_be_seen_give_no_wrong_area() {
+    // Whole numbers of waves, with about as many or a multiple of the steps that are looked at.
+    for waves in [400, 1010, 1990, 2010, 4010, 7990, 8010] {
+        let line = format!("sin(2pi*{waves}*x)");
+        let found = measure(&line, None, "0", "1");
+        let area = 2.0 / std::f64::consts::PI;
+        let Some(Ok(integral)) = &found.integral else {
+            continue;
+        };
+        assert!(integral.value.abs() < 1e-9, "{waves}: {}", integral.text);
+        assert!(
+            is_honest(&found.area, area),
+            "{waves}: {}",
+            text(&found.area)
+        );
+    }
+}

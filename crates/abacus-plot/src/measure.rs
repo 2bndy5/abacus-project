@@ -12,14 +12,19 @@ use core::cmp::Ordering;
 const LIMITS: &Limits = &Limits::DEFAULT;
 /// How many steps the first look at a function takes.
 const STEPS: u32 = 2000;
+/// How many it takes if the function has many waves.
+const MOST_STEPS: u32 = 8000;
+/// A wave needs about this many steps to be seen reliably.
+const STEPS_PER_TURN: usize = 8;
 /// More parts than this are not worth adding up.
-const MOST_PARTS: usize = 100;
+const MOST_PARTS: usize = 1000;
 /// Narrow peaks that become ends of parts, as long as there are not more.
 const MOST_PEAKS: usize = 40;
 /// How much slower an exact evaluation is.
 const EXACT_WORK: usize = 100;
-/// The evaluations for one quantity.
+/// The evaluations for one quantity, and how many more there may be for each part.
 const MOST_WORK: usize = 100_000;
+const WORK_PER_PART: usize = 1000;
 
 /// Why there is no number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +235,10 @@ struct Integral {
     parts: Vec<f64>,
     apart: f64,
     refused: Option<Refused>,
+    /// Whether the integrand has both signs inside of a part, so that the area is not known.
+    has_unseen_turns: bool,
+    /// The evaluations that are allowed.
+    most_work: usize,
     /// Whether only a single point is missing at each end, once that was looked at.
     is_point: [Option<bool>; 2],
     used: usize,
@@ -277,6 +286,8 @@ impl Integral {
             parts: Vec::new(),
             apart: 0.0,
             refused: None,
+            has_unseen_turns: false,
+            most_work: MOST_WORK,
             is_point: [None; 2],
             used: 0,
         })
@@ -295,10 +306,17 @@ impl Integral {
             self.absolute = self.signed.clone();
             return Vec::new();
         }
-        let step = (to - from) / f64::from(STEPS);
-        let mut grid: Vec<_> = (1..STEPS).map(|i| from + step * f64::from(i)).collect();
-        self.used += grid.len();
-        let mut turns = self.probe.places(&grid, 0.0);
+        let mut steps = STEPS;
+        let (mut grid, mut turns) = loop {
+            let step = (to - from) / f64::from(steps);
+            let grid: Vec<_> = (1..steps).map(|i| from + step * f64::from(i)).collect();
+            self.used += grid.len();
+            let turns = self.probe.places(&grid, 0.0);
+            if turns.len() * STEPS_PER_TURN < steps as usize || steps >= MOST_STEPS {
+                break (grid, turns);
+            }
+            steps *= 4;
+        };
         turns.retain(|place| place.signs.0 * place.signs.1 < 0.0 && self.probe.is_steady(place));
         self.plan_exactly(&turns);
         if self.signed.is_some() && self.absolute.is_some() {
@@ -346,6 +364,7 @@ impl Integral {
             self.refused = Some(Refused::Unreliable);
             return Vec::new();
         }
+        self.most_work = self.used + MOST_WORK + WORK_PER_PART * parts.len();
         parts
     }
 
@@ -440,7 +459,7 @@ impl Integral {
             if value.is_nan() {
                 return Err(Refused::Gap);
             }
-            if self.used > MOST_WORK {
+            if self.used > self.most_work {
                 return Err(Refused::Unreliable);
             }
             let (left, right) = ((value - low.1).abs(), (high.1 - value).abs());
@@ -513,19 +532,19 @@ impl Integral {
         if self.refused.is_some() {
             return;
         }
-        if self.used > MOST_WORK {
+        if self.used > self.most_work {
             self.refused = Some(Refused::Unreliable);
             return;
         }
         let part = (from, to);
         let (one, other) = (self.by_exponents(part), self.by_halves(part));
         self.parts.push(one);
-        self.apart += (one - other).abs() + self.noise(part);
+        self.apart += (one - other).abs() + self.noise(part, one);
     }
 
     /// What the errors of single values add up to. Both ways share these: near 0, for example,
     /// nothing is left of `1-cos(x)`. Only at the ends are such errors common.
-    fn noise(&mut self, part: (f64, f64)) -> f64 {
+    fn noise(&mut self, part: (f64, f64), value: f64) -> f64 {
         let length = part.1 - part.0;
         let places: Vec<_> = [(part.0, 1.0), (part.1, -1.0)]
             .into_iter()
@@ -539,7 +558,9 @@ impl Integral {
             || places.iter().any(|(end, distance)| {
                 let [before, here, after] =
                     [1.0 - 1e-6, 1.0, 1.0 + 1e-6].map(|by| self.at(end + by * distance));
-                (before - here + (after - here)).abs() > 1e-11 * here.abs()
+                let rough = (before - here + (after - here)).abs();
+                // Where the integrand is zero it always looks rough, but that has no weight.
+                rough > 1e-11 * here.abs() && rough * distance.abs() > 1e-13 * value.abs()
             });
         if !is_rough {
             return 0.0;
@@ -576,15 +597,17 @@ impl Integral {
         let all = -count(step)..=count(step);
         let mut sum: f64 = all.map(|i| point(f64::from(i) * step)).sum();
         let mut last = sum * step;
+        let mut change = f64::INFINITY;
         for _ in 0..7 {
             step /= 2.0;
             let reach = count(step);
             let odd = (-reach..=reach).filter(|i| i % 2 != 0);
             sum += odd.map(|i| point(f64::from(i) * step)).sum::<f64>();
             let now = sum * step;
-            let is_settled = (now - last).abs() <= 1e-14 * now.abs();
+            let before = change;
+            change = (now - last).abs();
             last = now;
-            if is_settled {
+            if change <= 1e-14 * now.abs() || is_only_noise(change, before, now) {
                 break;
             }
         }
@@ -594,21 +617,31 @@ impl Integral {
     /// Gauss-Kronrod rules on ever shorter pieces, after stretching both ends.
     fn by_halves(&mut self, part: (f64, f64)) -> f64 {
         let length = part.1 - part.0;
+        let (mut low, mut high) = (0.0f64, 0.0f64);
         let mut point = |s: f64| {
             let (r, is_right) = if s > 0.5 { (1.0 - s, true) } else { (s, false) };
             let distance = (r * r) * (r * r) * (35.0 - r * (84.0 - r * (70.0 - 20.0 * r)));
             let both = r * (1.0 - r);
             let weight = 140.0 * both * both * both;
-            weight * self.near(part, is_right, distance * length)
+            let value = self.near(part, is_right, distance * length);
+            (low, high) = (low.min(value), high.max(value));
+            weight * value
         };
         let mut pieces: Vec<_> = (0..8u32)
             .map(|i| kronrod(&mut point, f64::from(i) / 8.0, f64::from(i + 1) / 8.0))
             .collect();
-        for _ in 0..150 {
+        let mut before = f64::INFINITY;
+        for round in 0..150 {
             let sum: f64 = pieces.iter().map(|piece| piece.value).sum();
             let error: f64 = pieces.iter().map(|piece| piece.error).sum();
             if error <= 1e-14 * sum.abs() {
                 break;
+            }
+            if round % 8 == 7 {
+                if is_only_noise(error, before, sum) {
+                    break;
+                }
+                before = error;
             }
             let worst = (0..pieces.len()).max_by(|a, b| {
                 let (a, b) = (pieces[*a].error, pieces[*b].error);
@@ -620,6 +653,7 @@ impl Integral {
             pieces.push(kronrod(&mut point, from, middle));
             pieces.push(kronrod(&mut point, middle, to));
         }
+        self.has_unseen_turns |= (-low).min(high) > 1e-9 * (-low).max(high);
         pieces.iter().map(|piece| piece.value).sum::<f64>() * length
     }
 
@@ -635,6 +669,7 @@ impl Integral {
     fn area(&self) -> Result<Number, Refused> {
         match &self.absolute {
             Some(number) => Ok(number.clone()),
+            None if self.has_unseen_turns => Err(self.refused.unwrap_or(Refused::Unreliable)),
             None => self.known(self.parts.iter().map(|part| part.abs()).sum()),
         }
     }
@@ -668,6 +703,12 @@ impl Integral {
             });
         numbers.next().ok_or(Refused::Unreliable)
     }
+}
+
+/// Whether more work does not help any more, since the values themselves are not more precise. This
+/// is common far from 0, where `sin(100x)` gets a rounded angle.
+fn is_only_noise(change: f64, before: f64, value: f64) -> bool {
+    change <= 1e-11 * value.abs() && change >= 0.5 * before
 }
 
 /// The same number with the other sign, if asked for.

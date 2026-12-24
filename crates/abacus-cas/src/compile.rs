@@ -205,12 +205,76 @@ impl Step {
                 };
                 (sign, ln * exponent)
             }
-            _ => {
-                let value = self.at(x);
-                (libm::copysign(1.0, value), libm::log(fabs(value)))
+            Self::Reciprocal(base) => {
+                let (sign, ln) = base.sign_and_ln(x);
+                (sign, -above_zero(ln))
             }
+            Self::SquareRoot(base) => match base.sign_and_ln(x) {
+                (sign, ln) if sign > 0.0 || ln == f64::NEG_INFINITY => (1.0, ln / 2.0),
+                _ => (f64::NAN, f64::NAN),
+            },
+            Self::Power(base, exponent) => {
+                let (power, (sign, ln)) = (exponent.at(x), base.sign_and_ln(x));
+                if sign > 0.0 && ln.is_finite() && power.is_finite() {
+                    (1.0, ln * power)
+                } else {
+                    self.of_value(x)
+                }
+            }
+            Self::Sum(parts) => {
+                let value = self.at(x);
+                let is_in_range = value.is_finite() && value != 0.0;
+                if is_in_range || value == 0.0 && parts.iter().any(|part| part.at(x) != 0.0) {
+                    return (libm::copysign(1.0, value), libm::log(fabs(value)));
+                }
+                sum_of_logarithms(parts, x)
+            }
+            Self::One(Head::Sinh | Head::Cosh, a) if self.at(x).is_infinite() => {
+                // Here e^-|a| is nothing next to e^|a|.
+                let (sign, ln) = (libm::copysign(1.0, self.at(x)), fabs(a.at(x)));
+                (sign, ln - core::f64::consts::LN_2)
+            }
+            Self::X | Self::One(..) | Self::Two(..) => self.of_value(x),
         }
     }
+
+    fn of_value(&self, x: f64) -> (f64, f64) {
+        let value = self.at(x);
+        (libm::copysign(1.0, value), libm::log(fabs(value)))
+    }
+}
+
+/// Turns the logarithm of 0 into NaN, for divisors.
+fn above_zero(ln: f64) -> f64 {
+    if ln == f64::NEG_INFINITY {
+        f64::NAN
+    } else {
+        ln
+    }
+}
+
+/// Adds numbers that are out of range, by comparing them to the largest one.
+fn sum_of_logarithms(parts: &[Step], x: f64) -> (f64, f64) {
+    let undefined = (f64::NAN, f64::NAN);
+    let mut most = f64::NEG_INFINITY;
+    let found: Vec<_> = parts.iter().map(|part| part.sign_and_ln(x)).collect();
+    for (sign, ln) in &found {
+        if sign.is_nan() || ln.is_nan() || *ln == f64::INFINITY {
+            return undefined;
+        }
+        most = most.max(*ln);
+    }
+    if most == f64::NEG_INFINITY {
+        return (1.0, most);
+    }
+    let sum: f64 = (found.iter())
+        .map(|(sign, ln)| sign * libm::exp(ln - most))
+        .sum();
+    // The logarithms are not precise enough for what is left after more digits cancel.
+    if fabs(sum) < 1e-6 {
+        return undefined;
+    }
+    (libm::copysign(1.0, sum), most + libm::log(fabs(sum)))
 }
 
 fn one(head: Head, a: f64) -> f64 {

@@ -82,3 +82,40 @@ fn other_variables_have_no_value() {
     let error = expr("x+y").compile("x").err().unwrap();
     assert_eq!(error.kind(), &ErrorKind::MissingValue("y".into()));
 }
+
+#[test]
+fn quotients_of_huge_numbers_have_a_value() {
+    for (text, x, value) in [
+        ("e^(-x)/(1+e^(-x))^2", -727.0, (-727f64).exp()),
+        ("e^x/(1+e^x)", 1000.0, 1.0),
+        ("(e^x-e^(-x))/(e^x+e^(-x))", 900.0, 1.0),
+        ("(e^x-e^(-x))/(e^x+e^(-x))", -900.0, -1.0),
+        ("sqrt(1+e^x)/(3+e^(x/2))", 1600.0, 1.0),
+        (
+            "e^(-x)/(e^(-x)+e^(-x-1))",
+            900.0,
+            1.0 / (1.0 + (-1f64).exp()),
+        ),
+        ("x^x/(1+x^x)", 200.0, 1.0),
+        ("sinh(x)/cosh(x)", -800.0, -1.0),
+        ("cosh(x)/e^x", 800.0, 0.5),
+    ] {
+        let found = at(text, x);
+        assert!(
+            (found - value).abs() <= 1e-11 * value.abs(),
+            "{text}: {found} {value}"
+        );
+    }
+    // These still have none, and these are still zero.
+    for (text, x) in [
+        ("(e^x+1)/(x-1)", 1.0),
+        ("e^x*ln(-x)", 800.0),
+        ("(x-1)^2/(x^2-1)", 1.0),
+        ("e^x/(x-800)^2", 800.0),
+        ("x^(-x)/x", 0.0),
+    ] {
+        assert!(at(text, x).is_nan(), "{text}: {}", at(text, x));
+    }
+    assert_eq!(at("(x-1)*(e^x+3)", 1.0), 0.0);
+    assert_eq!(at("(x-800)*e^x", 800.0), 0.0);
+}
