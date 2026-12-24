@@ -3,8 +3,8 @@
 
 use abacus::session::Edit::{self, *};
 use abacus::session::{
-    Action, Base, Entry, Job, MemoryKey, Mode, Quantity, Session, Settings, Shown, Theme, Unit,
-    Work, calculate,
+    Action, Base, DecimalText, Entry, Job, MemoryKey, Mode, Quantity, Session, Settings, Shown,
+    Theme, Unit, Work, calculate,
 };
 use abacus_cas::{AngleUnit, Limits};
 use proptest::prelude::*;
@@ -525,6 +525,111 @@ fn units_past_the_limits_are_left_out() {
         .map(|(unit, _)| unit.symbol())
         .collect();
     assert!(units.contains(&"cm") && !units.contains(&"nm"), "{units:?}");
+}
+
+/// Converts a line on its own, for each unit but `m`.
+fn directly(line: &str, from: &'static Unit, digits: usize) -> Vec<(&'static str, DecimalText)> {
+    let limits = &Limits::DEFAULT;
+    let settings = abacus_cas::Settings::default();
+    let expr = abacus_cas::parse(line, limits).unwrap().tidy(&settings);
+    let expr = expr.unwrap();
+    let mut found = Vec::new();
+    for unit in from.quantity().units().iter().filter(|unit| *unit != from) {
+        let expr = from.convert(&expr, unit, limits).unwrap();
+        let text = expr.approx(digits, &[], limits).unwrap().to_string();
+        let read = abacus_cas::parse(&text, limits).unwrap();
+        let rounded = read.tidy(&settings).unwrap() != expr;
+        found.push((unit.symbol(), DecimalText { text, rounded }));
+    }
+    found
+}
+
+#[test]
+fn all_units_get_the_right_digits() {
+    for (quantity, symbol, lines) in [
+        (
+            Quantity::Length,
+            "m",
+            vec![
+                "1/3",
+                "√2",
+                "π*10^30",
+                "√2/10^30",
+                "-√3",
+                "0",
+                "2.5",
+                "1.5√4",
+            ],
+        ),
+        (
+            Quantity::Temperature,
+            "K",
+            // Little is left of some of these in °C and °F.
+            vec![
+                "√2",
+                "273.15+√2/10^30",
+                "273.15",
+                "459.67*5/9+π/10^9",
+                "10^20*π",
+                "1/3",
+            ],
+        ),
+    ] {
+        let from = quantity.unit(symbol).unwrap();
+        for digits in [16, 50] {
+            for line in &lines {
+                let expected = directly(line, from, digits);
+                let mut keys = Keys::new();
+                let settings = Settings {
+                    digits,
+                    ..Settings::default()
+                };
+                keys.act(Action::Change(settings));
+                keys.act(Action::Quantity(quantity));
+                keys.act(Action::From(from));
+                keys.edit(Insert((*line).into()));
+                let converted = keys.0.converted().unwrap();
+                for (unit, value) in &converted.others {
+                    let (_, expected) = (expected.iter())
+                        .find(|(symbol, _)| *symbol == unit.symbol())
+                        .unwrap();
+                    let symbol = unit.symbol();
+                    assert_eq!(value, expected, "{line} in {symbol}, {digits} digits");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_units_take_little_longer_than_one() {
+    let line: Vec<_> = (2..60).map(|n| format!("sin(√{n})^2")).collect();
+    let line = line.join("+");
+    let mut keys = Keys::new();
+    let settings = Settings {
+        digits: 50,
+        ..Settings::default()
+    };
+    keys.act(Action::Change(settings));
+    let job = keys.0.act(Action::Edit(Insert(line))).unwrap();
+    let alone = Job {
+        pair: None,
+        must_convert: false,
+        ..job.clone()
+    };
+    // The best of a few, so that a busy machine does not matter.
+    let time = |job: &Job| {
+        let times = (0..5).map(|_| {
+            let start = std::time::Instant::now();
+            calculate(job);
+            start.elapsed()
+        });
+        times.min().unwrap()
+    };
+    let (alone, all) = (time(&alone), time(&job));
+    assert!(all < alone * 5, "{all:?} in place of {alone:?}");
+    let outcome = calculate(&job);
+    assert!(outcome.converted.unwrap().others.len() > 8);
 }
 
 #[test]
