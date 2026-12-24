@@ -40,8 +40,8 @@ There can be ten curves. The dot before a line hides its curve, and `⋯` adds t
 Angles are always in radians here. Parametric and polar curves have a range, which can be typed, such as `4π`.
 
 - Drag the graph to move it, and turn the wheel or pinch to zoom. Drag an axis to stretch only that one.
-- Point at a curve to see the point and the slope there. Zeros, peaks, valleys and crossings attract the pointer. A
-  click or tap pins the point, and Escape lets go of it.
+- Point at a curve to see the point and the slope there. Zeros, peaks, valleys and crossings attract the pointer, and
+  so do points where a curve crosses itself. A click or tap pins the point, and Escape lets go of it.
 - *Area* measures the part between two edges, to the x axis or to another function. Drag the edges, or type them.
 
 As everywhere, a `…` marks a number that is not exact. The digits before it are right, except that the last one is

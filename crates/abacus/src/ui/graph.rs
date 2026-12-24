@@ -91,6 +91,7 @@ fn describe(found: &[Found]) -> String {
         Found::Peak => "peak",
         Found::Valley => "valley",
         Found::Crossing { .. } => "crossing",
+        Found::CrossesItself => "crosses itself",
         Found::MeetsX => "on the x axis",
         Found::MeetsY => "on the y axis",
         Found::Level => "level",

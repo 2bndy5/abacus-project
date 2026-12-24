@@ -12,6 +12,8 @@ use core::cmp::Ordering;
 const LIMITS: &Limits = &Limits::DEFAULT;
 /// More than this are of no use.
 const MOST: usize = 100;
+/// This close to each other in the picture, two curves may touch.
+const NEAR: f64 = 3.0;
 /// What an exact evaluation costs, compared to a fast one.
 const EXACT: usize = 200;
 
@@ -29,6 +31,8 @@ pub enum Found {
         /// The index of the other curve.
         with: usize,
     },
+    /// A parametric or polar curve goes through the same point more than once.
+    CrossesItself,
     /// A parametric or polar curve is on the x axis.
     MeetsX,
     /// The curve is on the y axis.
@@ -73,10 +77,10 @@ enum Aim {
 enum Job {
     Trace(usize, Trace<2>),
     Scan(usize, Probe, Option<Probe>, Aim),
-    /// The curves have no formula for their crossings.
+    /// The curves have no formula for their common points. It can be the same curve twice.
     Meet(usize, usize),
     Settle(Candidate),
-    SettleMeeting(usize, usize, f64, f64),
+    SettleMeeting(Contact, usize, usize, f64, f64),
 }
 
 #[derive(Debug, Clone)]
@@ -168,8 +172,8 @@ impl Search {
                     self.settle(&candidate);
                     10 * EXACT
                 }
-                Job::SettleMeeting(a, b, t, s) => {
-                    self.settle_meeting(a, b, t, s);
+                Job::SettleMeeting(contact, a, b, t, s) => {
+                    self.settle_meeting(contact, a, b, t, s);
                     10 * EXACT
                 }
             };
@@ -462,37 +466,80 @@ impl Search {
         }
     }
 
-    /// Looks for crossings of two curves of which neither is a function.
+    /// Looks for common points of two curves of which neither is a function, or of one with itself.
     fn meet(&mut self, a: usize, b: usize) -> usize {
-        let (Some((first, _)), Some((second, _))) = (&self.curves[a], &self.curves[b]) else {
+        let (Some(first), Some(second)) = (self.motion(a), self.motion(b)) else {
             return 0;
         };
-        let (first, second) = (first.clone(), second.clone());
-        let (ones, others) = (self.chunks(a, &first), self.chunks(b, &second));
+        let (ones, others) = (self.chunks(a, &first.curve), self.chunks(b, &second.curve));
         let mut used = 0;
-        for one in &ones {
-            for other in &others {
+        // Where something was found, in the picture.
+        let mut known: Vec<[f64; 2]> = Vec::new();
+        for (i, one) in ones.iter().enumerate() {
+            for (j, other) in others.iter().enumerate() {
                 used += 1;
-                if !one.touches(other) {
+                if a == b && j < i || !one.touches(other) {
                     continue;
                 }
                 used += one.points.len() * other.points.len() / 8;
-                for p in one.points.windows(2) {
-                    for q in other.points.windows(2) {
-                        let Some((t, s)) = cross(p[0], p[1], q[0], q[1]) else {
-                            continue;
+                let mut starts = Vec::new();
+                for (k, p) in one.points.windows(2).enumerate() {
+                    let skipped = if a == b && i == j { k + 1 } else { 0 };
+                    for q in other.points.windows(2).skip(skipped) {
+                        let start = cross(p[0], p[1], q[0], q[1]);
+                        starts.extend(start.map(|start| (Contact::Crossing, start)));
+                    }
+                }
+                if a != b {
+                    used += one.points.len() * other.points.len() / 4;
+                    let near = nearest(&one.points, &other.points).into_iter();
+                    let back = nearest(&other.points, &one.points).into_iter();
+                    let near = near.chain(back.map(|(s, t)| (t, s)));
+                    starts.extend(near.map(|start| (Contact::Touch, start)));
+                }
+                for (contact, (t, s)) in starts {
+                    // Petals can go through the same point again and again.
+                    let is_known = |place: [f64; 2]| {
+                        let gap = |other: &[f64; 2]| {
+                            libm::hypot(place[0] - other[0], place[1] - other[1])
                         };
-                        let Some((t, s)) = approach(&first, &second, t, s) else {
-                            continue;
-                        };
-                        if self.sees(first.path().at(t)) && !self.has_too_many {
-                            self.suggest(Job::SettleMeeting(a, b, t, s));
-                        }
+                        known.iter().any(|other| gap(other) < 0.1)
+                    };
+                    let place = |t: f64| self.view.place(first.curve.path().at(t));
+                    if (a == b || contact == Contact::Touch) && is_known(place(t)) {
+                        continue;
+                    }
+                    used += 20;
+                    let Some((t, s)) = contact.settle(&first, &second, t, s) else {
+                        continue;
+                    };
+                    if a == b && !first.is_twice(t, s) || !self.sees(first.curve.path().at(t)) {
+                        continue;
+                    }
+                    if (a == b || contact == Contact::Touch) && is_known(place(t)) {
+                        continue;
+                    }
+                    known.push(place(t));
+                    if !self.has_too_many {
+                        self.suggest(Job::SettleMeeting(contact, a, b, t, s));
                     }
                 }
             }
         }
         used
+    }
+
+    fn motion(&self, index: usize) -> Option<Motion> {
+        let (curve, range) = self.curves[index].clone()?;
+        let slopes = curve.slopes.clone().and_then(|slopes| {
+            let [dx, dy] = slopes.map(|slope| Probe::new(slope, curve.variable()));
+            Some([dx?, dy?])
+        });
+        Some(Motion {
+            curve,
+            range,
+            slopes,
+        })
     }
 
     fn chunks(&self, index: usize, curve: &Curve) -> Vec<Chunk> {
@@ -512,17 +559,17 @@ impl Search {
         chunks
     }
 
-    fn settle_meeting(&mut self, a: usize, b: usize, t: f64, s: f64) {
-        let (Some((first, _)), Some((second, _))) = (&self.curves[a], &self.curves[b]) else {
+    fn settle_meeting(&mut self, contact: Contact, a: usize, b: usize, t: f64, s: f64) {
+        let (Some(first), Some(second)) = (self.motion(a), self.motion(b)) else {
             return;
         };
-        let (first, second) = (first.clone(), second.clone());
         // Another start has to lead to the same place.
         let by = 1e-7;
-        let Some((t2, s2)) = approach(&first, &second, t * (1.0 + by) + by, s * (1.0 - by) - by)
-        else {
+        let (near_t, near_s) = (t * (1.0 + by) + by, s * (1.0 - by) - by);
+        let Some((t2, s2)) = contact.settle(&first, &second, near_t, near_s) else {
             return;
         };
+        let (first, second) = (first.curve, second.curve);
         let apart = ((t - t2) / t.abs().max(1e-3)).abs();
         let apart = apart.max(((s - s2) / s.abs().max(1e-3)).abs());
         let known = if apart == 0.0 {
@@ -560,6 +607,19 @@ impl Search {
             Exactness::Exact(t) => curve.slope_at(t),
             Exactness::Digits(_) => curve.slope(t),
         };
+        if a == b {
+            let slope = slope(&first, &t_known, t);
+            self.add(
+                a,
+                &first,
+                &t_known,
+                t,
+                [false; 2],
+                slope,
+                &[Found::CrossesItself],
+            );
+            return;
+        }
         let slopes = (slope(&first, &t_known, t), slope(&second, &s_known, s));
         let crossing = |with| [Found::Crossing { with }];
         self.add(a, &first, &t_known, t, [false; 2], slopes.0, &crossing(b));
@@ -641,6 +701,7 @@ fn single(index: usize, curve: &Curve, jobs: &mut VecDeque<Job>) {
         scan(dy, Aim::Zero(Found::Level), false);
         scan(dx, Aim::Zero(Found::Upright), false);
     }
+    jobs.push_back(Job::Meet(index, index));
 }
 
 /// How to look for the crossings of two curves.
@@ -687,7 +748,10 @@ impl Chunk {
     }
 
     fn touches(&self, other: &Self) -> bool {
-        (0..2).all(|axis| self.low[axis] <= other.high[axis] && other.low[axis] <= self.high[axis])
+        // Lines between points on curves that touch do not have to.
+        (0..2).all(|axis| {
+            self.low[axis] <= other.high[axis] + NEAR && other.low[axis] <= self.high[axis] + NEAR
+        })
     }
 }
 
@@ -709,34 +773,155 @@ fn cross(p: Knot, q: Knot, r: Knot, s: Knot) -> Option<(f64, f64)> {
     (room.contains(&u) && room.contains(&v)).then_some(place)
 }
 
-/// Newton's method for a common point of two curves. `None` if they do not clearly cross.
-fn approach(a: &Curve, b: &Curve, t: f64, s: f64) -> Option<(f64, f64)> {
-    let (start, mut t, mut s) = ((t, s), t, s);
-    let speed = |curve: &Curve, t: f64| {
-        let by = 1e-6 * t.abs().max(1.0);
-        let (before, after) = (curve.path().at(t - by), curve.path().at(t + by));
-        [0, 1].map(|axis| (after[axis] - before[axis]) / (2.0 * by))
-    };
-    for _ in 0..30 {
-        let (p, q) = (a.path().at(t), b.path().at(s));
-        let (u, v) = (speed(a, t), speed(b, s));
-        let size = u[1] * v[0] - u[0] * v[1];
-        let together = libm::hypot(u[0], u[1]) * libm::hypot(v[0], v[1]);
-        if size.is_nan() || size.abs() <= 1e-4 * together {
-            return None;
-        }
-        let gap = [q[0] - p[0], q[1] - p[1]];
-        let dt = (gap[1] * v[0] - gap[0] * v[1]) / size;
-        let ds = (u[0] * gap[1] - u[1] * gap[0]) / size;
-        t += dt;
-        s += ds;
-        if dt.abs() <= 1e-15 * t.abs().max(1.0) && ds.abs() <= 1e-15 * s.abs().max(1.0) {
-            break;
+/// The parameters of the points that come nearer to a line than their neighbors do, and of the
+/// places on that line.
+fn nearest(points: &[Knot], line: &[Knot]) -> Vec<(f64, f64)> {
+    let distances: Vec<_> = (points.iter())
+        .map(|(_, point)| {
+            let all = line
+                .windows(2)
+                .map(|ends| to_line(*point, ends[0], ends[1]));
+            all.fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a })
+        })
+        .collect();
+    let mut found = Vec::new();
+    for (index, (distance, s)) in distances.iter().enumerate() {
+        let beside = [index.checked_sub(1), Some(index + 1)];
+        let mut beside = beside.iter().flatten().filter_map(|at| distances.get(*at));
+        if *distance < NEAR && beside.all(|(other, _)| distance <= other) {
+            found.push((points[index].0, *s));
         }
     }
-    let is_near = (t - start.0).abs() < 0.5 && (s - start.1).abs() < 0.5;
-    let (p, q) = (a.path().at(t), b.path().at(s));
-    let size = p[0].abs().max(p[1].abs()).max(1.0);
-    let is_common = (0..2).all(|axis| (p[axis] - q[axis]).abs() <= 1e-12 * size);
-    (is_near && is_common).then_some((t, s))
+    found
+}
+
+/// The distance of a point from a short line, and the parameter there.
+fn to_line(point: [f64; 2], from: Knot, to: Knot) -> (f64, f64) {
+    let along = [to.1[0] - from.1[0], to.1[1] - from.1[1]];
+    let away = [point[0] - from.1[0], point[1] - from.1[1]];
+    let size = along[0] * along[0] + along[1] * along[1];
+    let part = if size > 0.0 {
+        ((away[0] * along[0] + away[1] * along[1]) / size).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let distance = libm::hypot(away[0] - part * along[0], away[1] - part * along[1]);
+    (distance, from.0 + part * (to.0 - from.0))
+}
+
+/// A curve with its range and the speed along it.
+struct Motion {
+    curve: Curve,
+    range: (f64, f64),
+    slopes: Option<[Probe; 2]>,
+}
+
+impl Motion {
+    fn speed(&self, t: f64) -> [f64; 2] {
+        match &self.slopes {
+            Some(slopes) => slopes.each_ref().map(|slope| slope.at(t)),
+            None => change(t, 1e-6, |t| self.curve.path().at(t)),
+        }
+    }
+
+    fn has(&self, t: f64) -> bool {
+        let (low, high) = (
+            self.range.0.min(self.range.1),
+            self.range.0.max(self.range.1),
+        );
+        let room = 1e-9 * (high - low);
+        t >= low - room && t <= high + room
+    }
+
+    /// Whether two parameters are different ones, and not only both ends of a closed curve.
+    fn is_twice(&self, t: f64, s: f64) -> bool {
+        let (from, to) = self.range;
+        let near = 1e-6 * (to - from).abs();
+        let is_end = |t: f64| (t - from).abs() <= near || (t - to).abs() <= near;
+        (t - s).abs() > near && !(is_end(t) && is_end(s))
+    }
+}
+
+/// How fast a point changes.
+fn change(t: f64, by: f64, at: impl Fn(f64) -> [f64; 2]) -> [f64; 2] {
+    let by = by * t.abs().max(1.0);
+    let (before, after) = (at(t - by), at(t + by));
+    [0, 1].map(|axis| (after[axis] - before[axis]) / (2.0 * by))
+}
+
+/// How two curves meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    Crossing,
+    /// They have the same direction, but not the same curvature.
+    Touch,
+}
+
+impl Contact {
+    /// Newton's method for a common point of two curves near these parameters. `None` if they do
+    /// not clearly meet this way.
+    fn settle(self, a: &Motion, b: &Motion, t: f64, s: f64) -> Option<(f64, f64)> {
+        let (start, mut t, mut s) = ((t, s), t, s);
+        for _ in 0..30 {
+            let (dt, ds) = match self {
+                Self::Crossing => to_crossing(a, b, t, s)?,
+                Self::Touch => to_touch(a, b, t, s)?,
+            };
+            t += dt;
+            s += ds;
+            if dt.abs() <= 1e-15 * t.abs().max(1.0) && ds.abs() <= 1e-15 * s.abs().max(1.0) {
+                break;
+            }
+        }
+        let is_near = (t - start.0).abs() < 0.5 && (s - start.1).abs() < 0.5;
+        let (p, q) = (a.curve.path().at(t), b.curve.path().at(s));
+        let size = p[0].abs().max(p[1].abs()).max(1.0);
+        let is_common = (0..2).all(|axis| (p[axis] - q[axis]).abs() <= 1e-12 * size);
+        (is_near && is_common && a.has(t) && b.has(s)).then_some((t, s))
+    }
+}
+
+fn times(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+/// Zero if both have the same direction.
+fn across(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// One step towards a crossing.
+fn to_crossing(a: &Motion, b: &Motion, t: f64, s: f64) -> Option<(f64, f64)> {
+    let (p, q) = (a.curve.path().at(t), b.curve.path().at(s));
+    let (u, v) = (a.speed(t), b.speed(s));
+    let size = -across(u, v);
+    let together = libm::hypot(u[0], u[1]) * libm::hypot(v[0], v[1]);
+    if size.is_nan() || size.abs() <= 1e-4 * together {
+        return None;
+    }
+    let gap = [q[0] - p[0], q[1] - p[1]];
+    Some((-across(gap, v) / size, across(u, gap) / size))
+}
+
+/// One step to where both have the same direction, and the gap between them is upright to it.
+/// Asking for no gap instead would not lead to a single place.
+fn to_touch(a: &Motion, b: &Motion, t: f64, s: f64) -> Option<(f64, f64)> {
+    let (p, q) = (a.curve.path().at(t), b.curve.path().at(s));
+    let (u, v) = (a.speed(t), b.speed(s));
+    let turn_a = change(t, 1e-5, |t| a.speed(t));
+    let turn_b = change(s, 1e-5, |s| b.speed(s));
+    let gap = [p[0] - q[0], p[1] - q[1]];
+    let (direction, along) = (across(u, v), times(gap, u));
+    let by_t = (across(turn_a, v), times(u, u) + times(gap, turn_a));
+    let by_s = (across(u, turn_b), -times(v, u));
+    let size = by_t.0 * by_s.1 - by_s.0 * by_t.1;
+    let length = |a: [f64; 2]| libm::hypot(a[0], a[1]);
+    let usual = times(u, u) * (length(turn_a) * length(v) + length(u) * length(turn_b));
+    // Two lines, or twice the same circle.
+    if size.is_nan() || size.abs() <= 1e-6 * usual {
+        return None;
+    }
+    let dt = (by_s.0 * along - direction * by_s.1) / size;
+    let ds = (direction * by_t.1 - by_t.0 * along) / size;
+    Some((dt, ds))
 }
