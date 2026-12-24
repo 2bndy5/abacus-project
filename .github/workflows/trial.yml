@@ -43,6 +43,7 @@ jobs:
           for p in abacus abacus-cas abacus-icons abacus-plot abacus-units abacus-words; do git tag "$p/v0.1.0"; done
           echo >> crates/abacus-cas/src/lib.rs; git commit -qam "feat(abacus-cas): add a thing (#7)"
           echo >> crates/abacus-words/src/lib.rs; git commit -qam "docs(abacus-words): say a thing"
+          echo >> crates/abacus-plot/src/lib.rs; echo >> crates/abacus/src/lib.rs; git commit -qam "fix(abacus): touch both (#8)"
           echo ==== second; release-plz update --config .config/release-plz.toml; git diff --stat; git diff
 
   build:

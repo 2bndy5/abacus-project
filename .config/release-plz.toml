@@ -13,6 +13,8 @@ pr_name = "chore: release{% if package and version %} {{ package }} v{{ version 
 
 [[package]]
 name = "abacus"
+# Who uses the app also wants to know what changed in its libraries.
+changelog_include = ["abacus-cas", "abacus-icons", "abacus-plot", "abacus-units", "abacus-words"]
 # The release workflow adds the programs, then publishes the draft.
 git_release_draft = true
 
@@ -32,7 +34,7 @@ body = """
 {% for commit in commits %}
 - {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | split(pat="\n") | first | upper_first | trim }}\
   {% if commit.remote.pr_number %} in [#{{ commit.remote.pr_number }}]({{ remote.link }}/pull/{{ commit.remote.pr_number }})\
-  {% else %} in [`{{ commit.id | truncate(length=7, end="") }}`]({{ remote.link }}/commit/{{ commit.id }})\
+  {% elif not commit.id is starting_with("0000000") %} in [`{{ commit.id | truncate(length=7, end="") }}`]({{ remote.link }}/commit/{{ commit.id }})\
   {% endif %}
 {%- endfor %}
 {% endfor %}
@@ -54,5 +56,7 @@ commit_parsers = [
   { message = "^build", group = "<!-- 6 -->📦 Dependencies" },
   { message = "^docs", group = "<!-- 7 -->📝 Documentation" },
   { message = "^refactor", group = "<!-- 8 -->🗨️ Changed" },
+  # What release-plz says when only a library of this workspace, or of others, is new.
+  { message = "^chore: updated? ", group = "<!-- 6 -->📦 Dependencies" },
   { message = "^(chore|ci|style|test)", skip = true },
 ]
