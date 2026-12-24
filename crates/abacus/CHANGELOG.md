@@ -1,0 +1,19 @@
+# Changelog
+
+## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-app/v0.1.0) - 2026-12-24
+
+### 🚀 Added
+
+- Add initial implementation in [`affe26f`](https://github.com/2bndy5/abacus-project/commit/affe26f641e231683c1af461165f4a0e19aff85a)
+- Give the Windows program its icon in [#21](https://github.com/2bndy5/abacus-project/pull/21)
+- Stop a calculation once nobody waits for it in [#23](https://github.com/2bndy5/abacus-project/pull/23)
+- Mark where curves touch or cross themselves in [#27](https://github.com/2bndy5/abacus-project/pull/27)
+- Publish on crates.io, the app as abacus-app in [#33](https://github.com/2bndy5/abacus-project/pull/33)
+
+### 🛠️ Fixed
+
+- Keep brackets of programmer mode away from the other line in [#28](https://github.com/2bndy5/abacus-project/pull/28)
+- Open the on-screen keyboard only for the line in [#30](https://github.com/2bndy5/abacus-project/pull/30)
+- Deliver the full license texts of the libraries in [#22](https://github.com/2bndy5/abacus-project/pull/22)
+- Convert one decimal to all units instead of the whole line in [#24](https://github.com/2bndy5/abacus-project/pull/24)
+- Read saved values without factoring them again in [#25](https://github.com/2bndy5/abacus-project/pull/25)
