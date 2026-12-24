@@ -1,7 +1,9 @@
 # Abacus
 
-A calculator with exact answers and the look of Windows Calculator. It is still in the making. These are its
-parts:
+A calculator with exact answers and the look of Windows Calculator. It is still in the making.
+[Try it in the browser](https://2bndy5.github.io/abacus-project/), where each commit on `main` is published.
+
+These are its parts:
 
 - [`abacus`](crates/abacus/README.md): the app, with standard, scientific, graphing and programmer mode, and a
   unit converter.

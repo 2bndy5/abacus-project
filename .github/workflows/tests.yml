@@ -40,19 +40,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        id: rust
-        run: |
-          rustup show
-          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Restore the last build
+        run: rustup show
+      - name: Restore the downloaded crates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            target
-          key: lint-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: lint-${{ steps.rust.outputs.version }}-
+          key: crates-app-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-app-
       - name: Check the format
         run: cargo fmt --check
       - name: Run Clippy
@@ -67,19 +63,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        id: rust
-        run: |
-          rustup show
-          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Restore the last build
+        run: rustup show
+      - name: Restore the downloaded crates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            target
-          key: tests-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: tests-${{ steps.rust.outputs.version }}-
+          key: crates-app-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-app-
       - name: Run the tests
         # The pictures differ between graphics drivers.
         run: cargo test --no-fail-fast -- --skip pictures

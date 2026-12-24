@@ -40,19 +40,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        id: rust
-        run: |
-          rustup show
-          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Restore the last build
+        run: rustup show
+      - name: Restore the downloaded crates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            target
-          key: embedded-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: embedded-${{ steps.rust.outputs.version }}-
+          key: crates-libraries-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-libraries-
       - name: Build for the Pico
         run: cargo build -p 'abacus-*' --no-default-features --target thumbv6m-none-eabi
       - name: Build for the Pico 2
@@ -69,19 +65,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        id: rust
-        run: |
-          rustup show
-          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Restore the last build
+        run: rustup show
+      - name: Restore the downloaded crates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
-            target
-          key: speed-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: speed-${{ steps.rust.outputs.version }}-
+          key: crates-libraries-${{ hashFiles('Cargo.lock') }}
+          restore-keys: crates-libraries-
       - name: Check the math library
         run: cargo test --release -p abacus-cas --test budget -- --ignored
       - name: Check the curves
