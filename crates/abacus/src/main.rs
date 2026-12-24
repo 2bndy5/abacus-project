@@ -25,27 +25,13 @@ fn main() -> eframe::Result {
     eframe::run_native("Abacus", options, Box::new(start))
 }
 
-/// An equals sign on a blue square with round corners.
 #[cfg(not(target_arch = "wasm32"))]
 fn icon() -> eframe::egui::IconData {
-    const SIZE: i32 = 64;
-    const RADIUS: i32 = 12;
-    let mut rgba = Vec::new();
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let to_corner = |at: i32| (RADIUS - at).max(at - (SIZE - 1 - RADIUS)).max(0);
-            let distance = f64::from(to_corner(x).pow(2) + to_corner(y).pow(2)).sqrt();
-            let cover = (f64::from(RADIUS) + 0.5 - distance).clamp(0.0, 1.0);
-            let is_sign = (14..50).contains(&x) && ((21..28).contains(&y) || (36..43).contains(&y));
-            let color = if is_sign { [255; 3] } else { [0, 95, 184] };
-            rgba.extend(color);
-            rgba.push((255.0 * cover) as u8);
-        }
-    }
+    const SIZE: u32 = 64;
     eframe::egui::IconData {
-        rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
+        rgba: abacus::logo::draw(SIZE as i32),
+        width: SIZE,
+        height: SIZE,
     }
 }
 
