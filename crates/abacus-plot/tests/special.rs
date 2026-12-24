@@ -253,3 +253,69 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn curves_that_only_touch() {
+    let circle = "(cos(t), sin(t))";
+    // Points above each other are in no certain order.
+    let sorted = |lines: &[&str]| {
+        let mut points = points(lines, CROSSING);
+        points.sort();
+        points
+    };
+    for (other, expected) in [
+        // From outside, and from inside.
+        ("(cos(t)+2, sin(t))", vec!["1, 0"]),
+        ("(cos(t)/2+1/2, sin(t)/2)", vec!["1, 0"]),
+        ("(t-3, 1)", vec!["0, 1"]),
+        ("r = 2", vec![]),
+        (
+            "(cos(t)+2cos(1), sin(t)+2sin(1))",
+            vec!["0.5403023059…, 0.8414709848…"],
+        ),
+        // It crosses the circle too.
+        (
+            "(2cos(t)+1, sin(t))",
+            vec![
+                "-1, 0",
+                "0.3333333333…, -0.9428090416…",
+                "0.3333333333…, 0.9428090416…",
+            ],
+        ),
+        // They do not quite meet, or are the same.
+        ("(cos(t)+2.0001, sin(t))", vec![]),
+        ("(cos(2t), sin(2t))", vec![]),
+        ("r = 1", vec![]),
+        // It ends before it gets there.
+        ("(t-7, 1)", vec![]),
+    ] {
+        assert_eq!(sorted(&[circle, other]), expected, "{other}");
+        assert_eq!(sorted(&[other, circle]), expected, "{other} first");
+    }
+    let close = points(&[circle, "(cos(t)+1.9999, sin(t))"], CROSSING);
+    assert_eq!(close.len(), 2, "{close:?}");
+}
+
+#[test]
+fn curves_that_cross_themselves() {
+    let itself = |line| points(&[line], Found::CrossesItself);
+    assert_eq!(itself("(cos(t), sin(2t))"), ["0, 0"]);
+    assert_eq!(itself("r = 1+2cos(θ)"), ["0, 0"]);
+    // Many times at the same point.
+    assert_eq!(itself("r = cos(2θ)"), ["0, 0"]);
+    assert_eq!(itself("r = cos(8θ)"), ["0, 0"]);
+    assert_eq!(itself("(cos(3t), sin(2t))").len(), 7);
+    let none: [&str; 0] = [];
+    for line in [
+        "(cos(t), sin(t))",
+        // Twice the same way.
+        "(cos(2t), sin(2t))",
+        // A tip, a corner, and ends that meet.
+        "r = 1+cos(θ)",
+        "(t-3, abs(t-3))",
+        "(t*(2pi-t), sin(t))",
+        "(t, sin(t))",
+    ] {
+        assert_eq!(itself(line), none, "{line}");
+    }
+}
