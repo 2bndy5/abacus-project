@@ -9,8 +9,8 @@ use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
 use eframe::egui::epaint::ColorMode;
 use eframe::egui::{
-    Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect,
-    Shape, TouchPhase, Vec2, ViewportId, vec2,
+    Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
+    Pos2, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -2980,4 +2980,95 @@ fn the_small_window_remembers_scientific_mode() {
     assert_eq!(window.state().session().mode(), Mode::Programmer);
     act(&mut window, Action::Recall(0));
     assert_eq!(window.state().session().mode(), Mode::Scientific);
+}
+
+/// Whether the system is asked for its on-screen keyboard.
+fn wants_keyboard(window: &Window) -> bool {
+    window.output().platform_output.ime.is_some()
+}
+
+/// Touches a widget. Returns whether the system was asked for its keyboard at any time.
+fn tap(window: &mut Window, name: &str) -> bool {
+    let pos = window.get_by_label(name).rect().center();
+    let touch = |phase| Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut is_wanted = false;
+    // In a browser, the pointer is pressed before anything tells that it is a finger.
+    for event in [
+        button(true),
+        touch(TouchPhase::Start),
+        button(false),
+        Event::PointerGone,
+        touch(TouchPhase::End),
+    ] {
+        window.event(event);
+        window.step();
+        is_wanted |= wants_keyboard(window);
+    }
+    settle(window);
+    is_wanted
+}
+
+#[test]
+fn a_finger_on_a_key_does_not_open_the_keyboard() {
+    let mut window = phone();
+    assert!(!wants_keyboard(&window));
+    assert!(!tap(&mut window, "7"));
+    assert!(!tap(&mut window, "8"));
+    // Keys of a real keyboard still work.
+    type_in(&mut window, "+1");
+    assert_eq!(answer(&window), "79");
+    assert!(!wants_keyboard(&window));
+}
+
+#[test]
+fn a_finger_on_the_line_opens_the_keyboard() {
+    let mut window = phone();
+    tap(&mut window, "7");
+    tap(&mut window, "Calculation");
+    assert!(wants_keyboard(&window));
+    type_in(&mut window, "+1");
+    assert!(wants_keyboard(&window));
+    tap(&mut window, "2");
+    assert!(!wants_keyboard(&window));
+    // It was touched left of the 7.
+    assert_eq!(line(&window), "+127");
+    assert!(!tap(&mut window, "3"));
+}
+
+#[test]
+fn a_mouse_keeps_text_input_on() {
+    // Without it, a browser does not combine accents and other input of several keys.
+    let mut window = window();
+    assert!(wants_keyboard(&window));
+    tap(&mut window, "7");
+    click(&mut window, &["8"]);
+    assert!(wants_keyboard(&window));
+}
+
+#[test]
+fn a_finger_hides_the_keyboard_on_a_computer_too() {
+    let mut window = window();
+    tap(&mut window, "7");
+    assert!(!wants_keyboard(&window));
+    assert!(!tap(&mut window, "8"));
+}
+
+fn phone() -> Window {
+    let mut window = Harness::builder()
+        .with_size(vec2(360.0, 640.0))
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
+    settle(&mut window);
+    window
 }
