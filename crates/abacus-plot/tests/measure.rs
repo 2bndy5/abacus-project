@@ -229,6 +229,27 @@ fn a_tiny_error_does_not_change_the_last_digit() {
     assert!(matches!(found, Some(Ok(_))));
 }
 
+/// With these edges, a step of the first look lands beside the top, but not on it. Even what is
+/// between the two has some weight then.
+#[test]
+fn nothing_is_left_out_at_the_top_of_a_narrow_peak() {
+    let (width, steep) = (10f64.powf(4.3), 1e5f64);
+    for (line, exact) in [
+        (
+            format!("e^(-({width}*x)^2)"),
+            std::f64::consts::PI.sqrt() / width,
+        ),
+        (
+            format!("1/(1+({steep}*x)^2)"),
+            ((58.0 * steep).atan() + (232.0 * steep).atan()) / steep,
+        ),
+    ] {
+        let found = measure(&line, None, "-58", "232").integral;
+        assert!(is_honest(&found, exact), "{line}: {} {exact}", text(&found));
+        assert!(matches!(found, Some(Ok(_))), "{line}");
+    }
+}
+
 #[test]
 fn canceled_digits_are_not_shown() {
     // Near 0, an f64 has no digits left of this.
