@@ -49,7 +49,10 @@ rounded.
 
 ## Run it
 
-`cargo install abacus-app` installs the program `abacus`. From a copy of the repository:
+`cargo install abacus-app` installs the program `abacus`, and `cargo binstall abacus-app` does so without building it.
+The programs are also at each [release](https://github.com/2bndy5/abacus-project/releases/latest).
+
+From a copy of the repository:
 
 ```
 cargo run --release -p abacus-app

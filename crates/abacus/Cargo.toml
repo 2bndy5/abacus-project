@@ -14,6 +14,10 @@ name = "abacus"
 name = "abacus"
 path = "src/main.rs"
 
+# Where `cargo binstall` finds the programs. The release workflow names them.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/{ name }/v{ version }/abacus-{ version }-{ target }{ archive-suffix }"
+
 [lints]
 workspace = true
 
