@@ -21,6 +21,10 @@ const ACCENTS: [(&str, [u8; 3]); 8] = [
 
 const LIBRARIES: &str = include_str!("../../assets/libraries.txt");
 const TEXTS: &str = include_str!("../../assets/library-licenses.txt");
+const PEDROM: &str = include_str!("../../assets/pedrom/pedrom.txt");
+const PEDROM_SOURCE: &str = "\
+Its source comes with the source of Abacus: https://github.com/2bndy5/abacus-project, in the folder \
+crates/abacus/assets/pedrom, as pedrom-src.tar.bz2.\n\n";
 const SELAWIK: &str = include_str!("../../assets/selawik-license.txt");
 
 /// Draws the settings. Returns what was changed.
@@ -125,8 +129,13 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
         "Icons and the signs −, √, π, θ, →, ′ and ″: drawn for Abacus, same license.",
     ));
     ui.label(text("Text: Selawik, SIL Open Font License 1.1."));
+    ui.label(text(
+        "PedroM, a system for TI calculators: GNU General Public License, version 2 or later.",
+    ));
+    let pedrom = [PEDROM_SOURCE, PEDROM].concat();
     for (name, content) in [
         ("License of Selawik", SELAWIK),
+        ("PedroM and its source", &pedrom),
         ("Libraries and their licenses", LIBRARIES),
         ("Full texts of their licenses", TEXTS),
     ] {

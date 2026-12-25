@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, io, path::Path};
 
 /// More copies than this are not kept.
-const MOST: usize = 20;
+pub(crate) const MOST_COPIES: usize = 20;
 
 /// Copies a file that cannot be read at all to another name beside it. Otherwise, it would be taken
 /// for empty and be replaced.
@@ -34,7 +34,7 @@ pub(crate) fn keep_copy(
     bytes: &[u8],
     name: impl Fn(usize) -> String,
 ) -> io::Result<()> {
-    for number in 1..=MOST {
+    for number in 1..=MOST_COPIES {
         let copy = folder.join(name(number));
         match fs::read(&copy) {
             Ok(kept) if kept == bytes => return Ok(()),

@@ -1,7 +1,6 @@
 //! A real TI calculator, without a window.
 
 pub mod keys;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 
 use std::collections::VecDeque;
@@ -103,6 +102,8 @@ fn reason(error: impl std::fmt::Display) -> String {
 impl Ti {
     /// The largest file that is looked at.
     pub const MOST: usize = 8 << 20;
+    /// What is said about a larger one.
+    pub const TOO_LARGE: &str = "This file is too large";
 
     /// Switches on a calculator with this ROM.
     ///
@@ -111,7 +112,7 @@ impl Ti {
     /// The reason for the owner, if the ROM cannot be used.
     pub fn open(rom: Arc<[u8]>) -> Result<Self, String> {
         if rom.len() > Self::MOST {
-            return Err("This file is too large".into());
+            return Err(Self::TOO_LARGE.into());
         }
         let image = RomImage::from_bytes(&rom).map_err(reason)?;
         let model = image.model().unwrap_or(CalculatorModel::Ti89);

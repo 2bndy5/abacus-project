@@ -11,7 +11,9 @@ mod settings;
 mod shade;
 mod theme;
 mod ti;
+mod ti_files;
 mod ti_input;
+mod ti_menu;
 mod ti_mode;
 mod units;
 mod words;
@@ -21,6 +23,7 @@ use crate::session::{
     Place, Session, Size, Worker,
 };
 use crate::ti::Ti;
+use crate::ti::store::Store;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
@@ -32,6 +35,7 @@ pub use panel::Panel;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
+pub use ti_mode::TiCommand;
 use ti_mode::TiMode;
 
 /// Where the state is saved.
@@ -87,6 +91,8 @@ pub enum Command {
     CopyAnswer,
     /// Copies a text.
     CopyText(String),
+    /// Something for the TI calculator.
+    Ti(TiCommand),
 }
 
 /// A field beside the lines of a graph.
@@ -198,7 +204,10 @@ pub struct App {
 impl App {
     /// Prepares the window, with what was saved last time.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::with_storage(&cc.egui_ctx, cc.storage)
+        Self {
+            ti: TiMode::kept(),
+            ..Self::with_storage(&cc.egui_ctx, cc.storage)
+        }
     }
 
     /// Prepares the window with what is in a storage.
@@ -258,6 +267,18 @@ impl App {
     pub fn with_ti(mut self, ti: Ti) -> Self {
         self.ti = TiMode::with_ti(ti);
         self
+    }
+
+    /// Keeps the TI calculator there.
+    #[must_use]
+    pub fn with_ti_store(mut self, store: Store) -> Self {
+        self.ti = TiMode::with_store(store);
+        self
+    }
+
+    /// Opens a file with a ROM for the TI calculator. Asks before it replaces another one.
+    pub fn open_ti(&mut self, bytes: Vec<u8>) {
+        self.ti.open(Ok(bytes));
     }
 
     /// The TI calculator.
@@ -396,6 +417,7 @@ impl App {
                 }
             }
             Command::CopyText(text) => ctx.copy_text(text),
+            Command::Ti(command) => self.ti.follow(ctx, command),
             Command::Second => view.is_second ^= true,
             Command::Switch {
                 is_inverse,
@@ -569,7 +591,7 @@ impl App {
     fn use_ti(&mut self, ctx: &Context, rect: Rect) {
         let line = display::line_id();
         ctx.memory_mut(|memory| memory.surrender_focus(line));
-        let commands = self.ti.update(ctx, rect);
+        let commands = self.ti.update(ctx, rect, self.session.settings().ti_speed);
         self.catch_up(ctx, commands);
     }
 
@@ -751,7 +773,19 @@ impl eframe::App for App {
         }
     }
 
+    /// Without a frame, this is all that happens.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().visible()) == Some(false) {
+            self.ti.pause();
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.ti.finish();
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.ti.keep();
         if let Some(text) = self.unread.take() {
             let mut keys = (1..=20).map(|number| format!("{STORAGE_UNREAD}-{number}"));
             let free = keys.find(|key| storage.get_string(key).is_none_or(|kept| kept == text));
@@ -801,9 +835,13 @@ impl App {
         }
         if !is_small && self.session.mode() == Mode::TiCalculator {
             self.view.is_open = false;
-            let places = ti::places(rect);
-            commands.extend(self.header(ui, places.header, colors));
-            self.ti.draw(ui, rect, colors);
+            // The page without a calculator has the whole width.
+            let header = match self.ti.ti() {
+                Some(_) => ti::places(rect).header,
+                None => rect.with_max_y(rect.top() + 40.0),
+            };
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.ti.draw(ui, rect, colors));
             return commands;
         }
         if self.view.is_wide {
@@ -1025,6 +1063,11 @@ impl App {
         // A page in a browser cannot stay on top.
         if !cfg!(target_arch = "wasm32") && button(ui, icons::KEEP_ON_TOP, "Keep on top") {
             command = Some(Command::Small);
+        }
+        if mode == Mode::TiCalculator && self.ti.ti().is_some() {
+            right -= 36.0;
+            let place = square(pos2(right, rect.center().y));
+            command = ti_menu::more(ui, place, self.session.settings(), colors).or(command);
         }
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);

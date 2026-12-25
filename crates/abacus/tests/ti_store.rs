@@ -57,7 +57,7 @@ fn next(store: &Store) -> Event {
 
 fn loaded(store: &Store) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     match next(store) {
-        Event::Loaded(kept) => kept.map(|Kept { rom, state }| (rom, state)),
+        Event::Loaded(kept) => kept.map(|Kept { rom, state, .. }| (rom, state)),
         other => panic!("{other:?}"),
     }
 }
@@ -235,4 +235,46 @@ fn only_the_newest_state_is_written() {
     let header = folder.read("ti-state");
     let count = u64::from_be_bytes(header[13..21].try_into().unwrap());
     assert!((2..100).contains(&count), "{count}");
+}
+
+/// A state without its ROM would later run with the old one.
+#[test]
+fn a_state_waits_for_its_rom() {
+    let folder = Folder::new();
+    with(&folder, |store| {
+        store.replace(b"old".as_slice().into());
+        store.save(b"old state".to_vec());
+    });
+    let mut store = folder.open();
+    loaded(&store);
+    let blocked = folder.0.join("ti-rom.new");
+    fs::create_dir(&blocked).unwrap();
+    store.replace(b"new".as_slice().into());
+    assert!(matches!(next(&store), Event::Failed(_)));
+    store.save(b"new state".to_vec());
+    assert!(matches!(next(&store), Event::Failed(_)));
+    let kept = |folder: &Folder| loaded(&folder.open()).unwrap();
+    assert_eq!(kept(&folder).0, b"old");
+    assert_eq!(kept(&folder).1.unwrap(), b"old state");
+    fs::remove_dir(&blocked).unwrap();
+    store.save(b"newer state".to_vec());
+    store.finish();
+    assert_eq!(kept(&folder).0, b"new");
+    assert_eq!(kept(&folder).1.unwrap(), b"newer state");
+}
+
+#[test]
+fn damage_is_told() {
+    let folder = Folder::new();
+    let is_damaged = || match next(&folder.open()) {
+        Event::Loaded(kept) => kept.unwrap().is_damaged,
+        other => panic!("{other:?}"),
+    };
+    with(&folder, |store| store.replace(b"rom".as_slice().into()));
+    // It was closed before the first state.
+    assert!(!is_damaged());
+    with(&folder, |store| store.save(b"state".to_vec()));
+    assert!(!is_damaged());
+    fs::write(folder.0.join("ti-state"), b"something").unwrap();
+    assert!(is_damaged());
 }

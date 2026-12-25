@@ -7,6 +7,12 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use files::Store;
+#[cfg(target_arch = "wasm32")]
+pub use web::Store;
+
+#[cfg(target_arch = "wasm32")]
+#[path = "store_web.rs"]
+mod web;
 
 /// What the state begins with, before the version.
 const TAG: &[u8; 4] = b"ABTI";
@@ -21,6 +27,8 @@ pub struct Kept {
     pub rom: Vec<u8>,
     /// The state of a calculator with this ROM.
     pub state: Option<Vec<u8>>,
+    /// Whether there was a state that cannot be read. A copy of it is kept.
+    pub is_damaged: bool,
 }
 
 /// What has happened to the files.
@@ -156,10 +164,19 @@ mod files {
             let thread = thread::Builder::new()
                 .name("ti-store".into())
                 .spawn(move || Files::new(folder).work(&waiting, &tell));
+            let (thread, events) = match thread {
+                Ok(thread) => (Some(thread), events),
+                Err(error) => {
+                    let (sender, events) = channel();
+                    // The other end is right here.
+                    let _ = sender.send(Event::Failed(error.to_string()));
+                    (None, events)
+                }
+            };
             Self {
                 jobs: Some(jobs),
                 events,
-                thread: thread.ok(),
+                thread,
             }
         }
 
@@ -212,6 +229,8 @@ mod files {
         known: Mark,
         /// Whether this window may write.
         is_ours: bool,
+        /// A new ROM that is not written yet. No state is written before it.
+        pending: Option<Arc<[u8]>>,
     }
 
     /// Why a job was not done.
@@ -233,6 +252,7 @@ mod files {
                 rom: 0,
                 known: Mark::Missing,
                 is_ours: true,
+                pending: None,
             }
         }
 
@@ -270,12 +290,17 @@ mod files {
             let rom = read(&self.path(ROM))?;
             let state = read(&self.path(STATE))?;
             self.known = state.as_deref().map_or(Mark::Missing, Mark::read);
-            if self.known == Mark::Unreadable {
+            let is_damaged = self.known == Mark::Unreadable;
+            if is_damaged {
                 self.refuse()?;
             }
             self.rom = rom.as_deref().map_or(0, sum);
             let state = state.and_then(|state| state_in(&state, self.rom));
-            Ok(rom.map(|rom| Kept { rom, state }))
+            Ok(rom.map(|rom| Kept {
+                rom,
+                state,
+                is_damaged,
+            }))
         }
 
         /// What the file with the state says now.
@@ -295,15 +320,13 @@ mod files {
             }
             match job {
                 Job::Replace(rom) => {
-                    fs::create_dir_all(&self.folder)?;
-                    // If it stops between the two, the state is one for another ROM.
-                    write(&self.path(ROM), &rom)?;
-                    self.rom = sum(&rom);
+                    self.pending = Some(rom);
                     self.save(&[])?;
                 }
                 Job::Save(state) => self.save(&state)?,
                 Job::Refuse => self.refuse()?,
                 Job::Remove => {
+                    self.pending = None;
                     for name in [STATE, ROM] {
                         match fs::remove_file(self.path(name)) {
                             Err(error) if error.kind() != ErrorKind::NotFound => Err(error)?,
@@ -317,8 +340,15 @@ mod files {
         }
 
         fn save(&mut self, state: &[u8]) -> io::Result<()> {
+            if let Some(rom) = &self.pending {
+                fs::create_dir_all(&self.folder)?;
+                // If it stops after this, the state is one for another ROM.
+                write(&self.path(ROM), rom)?;
+                self.rom = sum(rom);
+            }
             let mark = self.known.next(self.rom);
             write(&self.path(STATE), &mark.file(state))?;
+            self.pending = None;
             self.known = mark;
             Ok(())
         }
