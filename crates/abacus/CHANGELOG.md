@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.0...abacus-app/v0.1.1) - 2026-12-25
+
+### 🛠️ Fixed
+
+- Let cargo-binstall find the released programs in [#35](https://github.com/2bndy5/abacus-project/pull/35)
+
 ## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-app/v0.1.0) - 2026-12-24
 
 ### 🚀 Added
