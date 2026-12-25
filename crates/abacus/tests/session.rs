@@ -44,7 +44,6 @@ fn keys_edit_the_line() {
         ("2|", insert("+3\r\n+4\t"), "2+3  +4 |"),
         ("2+|", Call("sin"), "2+sin(|"),
         ("[2+3]", Call("sin"), "sin(2+3)|"),
-        ("[2+3]×4", Call("√"), "√(2+3)|×4"),
         ("√π|", Backspace, "√|"),
         ("[√π]", Backspace, "|"),
         ("|√π", Backspace, "|√π"),
@@ -143,13 +142,41 @@ fn functions_of_two_values_take_the_item_before_the_cursor() {
         ("e|", Call("sin"), "e×sin(|"),
         ("x|", CallWith("mod"), "mod(x,|"),
         ("2|", Call("sin"), "2sin(|"),
-        ("x|", Call("√"), "x√(|"),
         ("2e3|", Exponent, "2e3|"),
         ("x|", Exponent, "x|"),
         ("|", Exponent, "|"),
     ] {
         assert_eq!(after_edit(before, &edit), after, "{before} {edit:?}");
     }
+}
+
+#[test]
+fn roots_go_around_the_item_before_the_cursor() {
+    for (before, after) in [
+        ("9|", "√(9)|"),
+        ("x|", "√(x)|"),
+        ("2+9|", "2+√(9)|"),
+        ("2+1|6×3", "2+√(16)|×3"),
+        ("2+(3+4)|", "2+√(3+4)|"),
+        ("(1+2)(3+4)|", "(1+2)√(3+4)|"),
+        ("(3+4)!|", "√((3+4)!)|"),
+        ("(3)^(4)|", "√((3)^(4))|"),
+        ("2×sin(3)|", "2×√(sin(3))|"),
+        ("√(9)|", "√(√(9))|"),
+        ("2^3|", "√(2^3)|"),
+        ("2-9|", "2-√(9)|"),
+        // As in the other keys, a negative number counts as one item.
+        ("-9|", "√(-9)|"),
+        ("[2+3]×4", "√(2+3)|×4"),
+        // Without such an item, its number is typed after it.
+        ("|", "√(|"),
+        ("2+|", "2+√(|"),
+        ("sin(|", "sin(√(|"),
+        ("√(|", "√(√(|"),
+    ] {
+        assert_eq!(after_edit(before, &Root("√")), after, "{before}");
+    }
+    assert_eq!(after_edit("2+8|", &Root("cbrt")), "2+cbrt(8)|");
 }
 
 /// A session that calculates each job at once.
@@ -282,6 +309,7 @@ fn a_number_after_an_answer_starts_a_new_line() {
     for (edit, line) in [
         (Square, "ans^2"),
         (Reciprocal, "ans^(-1)"),
+        (Root("√"), "√(ans)"),
         (Negate, "-ans"),
         (CallWith("mod"), "mod(ans,"),
         (Call("sin"), "sin("),

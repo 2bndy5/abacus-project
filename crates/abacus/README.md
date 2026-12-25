@@ -77,7 +77,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 |---|---|
 | Enter or `=` | Finish the calculation |
 | Escape | Clear, or close what is open |
-| `@` | Square root |
+| `@` | Square root of the item before the cursor, or of what comes next |
 | F9 | Change the sign |
 | F3, F4, F5 | Degrees, radians, gradians, in scientific mode |
 | F5, F6, F7, F8 | Hex, decimal, octal, binary, in programmer mode |
