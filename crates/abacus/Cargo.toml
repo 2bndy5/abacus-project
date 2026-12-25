@@ -29,6 +29,7 @@ abacus-units = { version = "0.1.0", path = "../abacus-units" }
 abacus-words = { version = "0.1.0", path = "../abacus-words" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
+ti-emu-m68k = { version = "0.1.0", path = "../../../ti-emu-rs/ti-emu-m68k" }
 
 [dependencies.eframe]
 version = "0.38"

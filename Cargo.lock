@@ -16,6 +16,7 @@ dependencies = [
  "proptest",
  "ron",
  "serde",
+ "ti-emu-m68k",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -472,6 +473,17 @@ name = "bit-vec"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+
+[[package]]
+name = "bitfield-struct"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8769c4854c5ada2852ddf6fd09d15cf43d4c2aaeccb4de6432f5402f08a6003b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "bitflags"
@@ -1893,6 +1905,13 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "m68k-emu"
+version = "0.1.0"
+dependencies = [
+ "bitfield-struct",
+]
 
 [[package]]
 name = "memchr"
@@ -3353,6 +3372,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "ti-emu-m68k"
+version = "0.1.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "m68k-emu",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
