@@ -6,11 +6,13 @@
     <title>Abacus</title>
     <style>
       html, body { height: 100%; margin: 0; overflow: hidden; background: #202020; }
+      /* Typing would scroll to the hidden text field, which may be outside after the window has shrunk. */
+      div { position: relative; height: 100%; overflow: clip; }
       canvas { display: block; width: 100%; height: 100%; }
     </style>
   </head>
   <body>
-    <canvas id="abacus"></canvas>
+    <div><canvas id="abacus"></canvas></div>
     <script type="module">
       import start from "./abacus.js";
       start();

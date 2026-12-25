@@ -1029,6 +1029,12 @@ fn files_that_are_no_rom_change_nothing() {
     window.run_steps(3);
     assert!(says(&window, "This file is too large"));
 
+    // A better file ends that.
+    window.state_mut().open_ti(titanium());
+    window.run_steps(3);
+    click(&mut window, "Cancel");
+    assert!(!says(&window, "This file is too large"));
+
     // The page without a calculator says it too.
     let mut window = Folder::new().window();
     window.state_mut().open_ti(b"Hello".to_vec());

@@ -757,6 +757,8 @@ impl<'a> Button<'a> {
         };
         // At the bottom, but letters such as p stay off the edge if there is room.
         let bottom = rect.bottom() - if rect.height() < 27.0 { 0.0 } else { 1.0 };
+        // On a high key, it is nearer to the middle.
+        let bottom = bottom - (0.5 * (rect.height() - 44.0)).max(0.0);
         let below = rect.with_max_y(bottom);
         let below = below.with_min_y(bottom - 1.25 * self.size - 1.0);
         self.draw_label(ui, below, text);

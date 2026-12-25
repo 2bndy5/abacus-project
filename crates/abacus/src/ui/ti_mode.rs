@@ -359,6 +359,8 @@ impl TiMode {
     }
 
     fn offer(&mut self, ti: Ti) {
+        // What was wrong with the file before does not matter any more.
+        self.message.clone_from(&self.lost);
         if self.ti.is_some() {
             self.question = Some(Question::Replace(Box::new(ti)));
         } else {
@@ -374,7 +376,6 @@ impl TiMode {
         self.input = TiInput::default();
         self.ran_at = None;
         self.saved_at = f64::NEG_INFINITY;
-        self.message.clone_from(&self.lost);
     }
 
     /// Does what was asked for.
