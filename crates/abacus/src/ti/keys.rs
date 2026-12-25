@@ -107,6 +107,11 @@ impl TiKey {
         }
     }
 
+    /// The name of what it does without a modifier.
+    pub const fn name(&self) -> &'static str {
+        self.own.name
+    }
+
     /// What it shows while a modifier is active, or without one.
     pub fn shown(&self, active: Option<Modifier>) -> Shown {
         let own = (self.own.face, None);

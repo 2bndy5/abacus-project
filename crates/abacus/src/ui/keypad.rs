@@ -1,6 +1,7 @@
 //! The keys.
 
-use super::{Command, Panel, fonts, theme::Colors};
+use super::theme::{Colors, contrast, shades};
+use super::{Command, Panel, fonts};
 use crate::session::{Action, Base, Edit, MemoryKey, Session};
 use abacus_icons::icons;
 use eframe::egui::{
@@ -560,7 +561,21 @@ pub struct Button<'a> {
     is_on: bool,
     is_chosen: Option<bool>,
     id: Option<&'a str>,
+    /// Small labels at the top. The large one is lower then.
+    corners: Option<[Corner<'a>; 2]>,
+    /// The size of their text.
+    corner_size: f32,
+    /// A color for the box, and whether it is filled with it.
+    tint: Option<(Color32, bool)>,
+    /// The color of the label.
+    color: Option<Color32>,
+    is_strong: bool,
+    /// Whether it is down, if that is not up to the pointer.
+    is_down: Option<bool>,
 }
+
+/// A small label and its color.
+pub type Corner<'a> = Option<(Label<'a>, Color32)>;
 
 impl<'a> Button<'a> {
     /// A button without a box.
@@ -573,6 +588,12 @@ impl<'a> Button<'a> {
             is_on: true,
             is_chosen: None,
             id: None,
+            corners: None,
+            corner_size: 9.0,
+            tint: None,
+            color: None,
+            is_strong: false,
+            is_down: None,
         }
     }
 
@@ -626,8 +647,53 @@ impl<'a> Button<'a> {
         }
     }
 
+    /// Sets how it looks.
+    pub fn kind(self, kind: Kind) -> Self {
+        Self { kind, ..self }
+    }
+
+    /// Adds small labels at the left and the right.
+    pub fn corners(self, left: Corner<'a>, right: Corner<'a>, size: f32) -> Self {
+        Self {
+            corners: Some([left, right]),
+            corner_size: size,
+            ..self
+        }
+    }
+
+    /// Gives it a border in a color. While it is active, it is filled with that.
+    pub fn tint(self, color: Color32, is_active: bool) -> Self {
+        Self {
+            tint: Some((color, is_active)),
+            color: Some(color),
+            is_chosen: Some(is_active),
+            ..self
+        }
+    }
+
+    /// Sets the color of its label.
+    pub fn colored(self, color: Color32) -> Self {
+        Self {
+            color: Some(color),
+            ..self
+        }
+    }
+
+    /// Makes its text bolder.
+    pub fn strong(self, is_strong: bool) -> Self {
+        Self { is_strong, ..self }
+    }
+
+    /// Sets whether it is down, in place of the pointer.
+    pub fn down(self, is_down: bool) -> Self {
+        Self {
+            is_down: Some(is_down),
+            ..self
+        }
+    }
+
     /// Draws it.
-    pub fn show(self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Response {
+    pub fn show(mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Response {
         let sense = if self.is_on {
             Sense::click()
         } else {
@@ -648,7 +714,8 @@ impl<'a> Button<'a> {
         let ctx = ui.ctx();
         let is_hovered = self.is_on && response.hovered();
         let hover = ctx.animate_bool_with_time(response.id.with("hover"), is_hovered, 0.08);
-        let is_down = response.is_pointer_button_down_on();
+        let is_down = self.is_down;
+        let is_down = is_down.unwrap_or_else(|| response.is_pointer_button_down_on());
         let down = ctx.animate_bool_with_time(response.id.with("down"), is_down, 0.05);
         let (fill, text) = match self.kind {
             Kind::Digit => (colors.digit, colors.text),
@@ -656,8 +723,20 @@ impl<'a> Button<'a> {
             Kind::Accent => (colors.accent, colors.on_accent),
             Kind::Flat => (colors.flat, colors.text),
         };
+        let (fill, text) = match (self.tint, self.color) {
+            (Some((color, true)), _) => (shades(color, colors.background), contrast(color)),
+            (_, Some(color)) if self.kind != Kind::Accent => (fill, color),
+            _ => (fill, text),
+        };
+        if self.kind == Kind::Accent || self.tint.is_some_and(|(_, is_active)| is_active) {
+            // The colors of the small labels could not be read on it.
+            for (_, color) in self.corners.iter_mut().flatten().flatten() {
+                *color = text;
+            }
+        }
         let fill = (fill[0].lerp_to_gamma(fill[1], hover)).lerp_to_gamma(fill[2], down);
         let edge = match self.kind {
+            _ if let Some((color, _)) = self.tint => Stroke::new(1.0, color),
             Kind::Flat => Stroke::NONE,
             _ => Stroke::new(1.0, colors.edge),
         };
@@ -672,13 +751,40 @@ impl<'a> Button<'a> {
         } else {
             colors.off
         };
-        self.draw_label(ui, rect, text);
+        let Some(corners) = self.corners else {
+            self.draw_label(ui, rect, text);
+            return response;
+        };
+        // At the bottom, but letters such as p stay off the edge if there is room.
+        let bottom = rect.bottom() - if rect.height() < 27.0 { 0.0 } else { 1.0 };
+        let below = rect.with_max_y(bottom);
+        let below = below.with_min_y(bottom - 1.25 * self.size - 1.0);
+        self.draw_label(ui, below, text);
+        for (corner, align) in corners
+            .into_iter()
+            .zip([Align2::LEFT_TOP, Align2::RIGHT_TOP])
+        {
+            let Some((label, color)) = corner else {
+                continue;
+            };
+            let (text, font) = match label {
+                Label::Icon(icon) => (icon, fonts::icon(self.corner_size)),
+                Label::Text(text) => (text, fonts::text(self.corner_size)),
+                _ => continue,
+            };
+            let place = align.pos_in_rect(&rect.shrink2(vec2(4.0, 1.0)));
+            ui.painter().text(place, align, text, font, color);
+        }
         response
     }
 
     fn draw_label(&self, ui: &Ui, rect: Rect, color: Color32) {
         let painter = ui.painter();
-        let font = fonts::text(self.size);
+        let font = if self.is_strong {
+            fonts::semibold(self.size)
+        } else {
+            fonts::text(self.size)
+        };
         let icon = |icon: &str, x: f32, size: f32| {
             // Icons are sharpest at odd sizes, on whole points.
             let size = (size / 2.0).round() * 2.0 + 1.0;

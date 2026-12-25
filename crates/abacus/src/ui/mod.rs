@@ -10,6 +10,7 @@ mod panel;
 mod settings;
 mod shade;
 mod theme;
+mod ti;
 mod units;
 mod words;
 
@@ -17,6 +18,7 @@ use crate::session::{
     Action, Area, Base, Edit, Entry, GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode,
     Place, Session, Size, Worker,
 };
+use crate::ti::Ti;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
@@ -28,6 +30,7 @@ pub use panel::Panel;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
+use ti_emu_m68k::KeyMask;
 
 /// Where the state is saved.
 const STORAGE: &str = "abacus";
@@ -187,6 +190,8 @@ pub struct App {
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
+    ti: Option<Ti>,
+    ti_picture: ti::Picture,
 }
 
 impl App {
@@ -236,6 +241,8 @@ impl App {
             view: View::default(),
             field: None,
             held: VecDeque::new(),
+            ti: None,
+            ti_picture: ti::Picture::default(),
         }
     }
 
@@ -244,6 +251,18 @@ impl App {
     pub fn for_touch(mut self) -> Self {
         self.view.is_touch = true;
         self
+    }
+
+    /// Starts with a TI calculator that is not kept.
+    #[must_use]
+    pub fn with_ti(mut self, ti: Ti) -> Self {
+        self.ti = Some(ti);
+        self
+    }
+
+    /// The TI calculator.
+    pub fn ti(&self) -> Option<&Ti> {
+        self.ti.as_ref()
     }
 
     /// The state of the calculator.
@@ -775,8 +794,12 @@ impl App {
         }
         if !is_small && self.session.mode() == Mode::TiCalculator {
             self.view.is_open = false;
-            let (header, _) = rect.split_top_bottom_at_y(rect.top() + 40.0);
-            commands.extend(self.header(ui, header, colors));
+            let places = ti::places(rect);
+            commands.extend(self.header(ui, places.header, colors));
+            if let Some(ti) = &self.ti {
+                ti::screen(ui, places.screen, ti, &mut self.ti_picture);
+                ti::keys(ui, &places, ti, KeyMask::empty(), colors);
+            }
             return commands;
         }
         if self.view.is_wide {
@@ -1002,6 +1025,10 @@ impl App {
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = units::quantity(ui, place, &self.session, colors).or(command);
+        } else if let Some(ti) = &self.ti
+            && mode == Mode::TiCalculator
+        {
+            title(ui, rect, &ti.model().to_string(), colors);
         } else {
             title(ui, rect, mode_name(mode), colors);
         }

@@ -36,6 +36,12 @@ pub struct Colors {
     pub accent: [Color32; 3],
     /// Text on the accent color.
     pub on_accent: Color32,
+    /// The 2nd key of a TI calculator, and what it changes.
+    pub second: Color32,
+    /// The diamond key, and what it changes.
+    pub diamond: Color32,
+    /// The alpha key, and the letters.
+    pub letter: Color32,
 }
 
 impl Colors {
@@ -67,6 +73,9 @@ impl Colors {
                 flat: [Color32::TRANSPARENT, gray(0x2D), gray(0x28)],
                 accent: shades(accent, gray(0x20)),
                 on_accent: contrast(accent),
+                second: from_hex(0xFCC85C),
+                diamond: from_hex(0x3FD0BF),
+                letter: from_hex(0xB3A5FF),
             }
         } else {
             Self {
@@ -89,6 +98,9 @@ impl Colors {
                 flat: [Color32::TRANSPARENT, gray(0xE9), gray(0xED)],
                 accent: shades(accent, gray(0xF3)),
                 on_accent: contrast(accent),
+                second: from_hex(0x8A5200),
+                diamond: from_hex(0x007F75),
+                letter: from_hex(0x6A4CE2),
             }
         }
     }
@@ -99,11 +111,12 @@ fn from_hex(color: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn shades(color: Color32, background: Color32) -> [Color32; 3] {
+pub(super) fn shades(color: Color32, background: Color32) -> [Color32; 3] {
     [0.0, 0.1, 0.2].map(|part| color.lerp_to_gamma(background, part))
 }
 
-fn contrast(color: Color32) -> Color32 {
+/// Black or white, whichever can be read on a color.
+pub(super) fn contrast(color: Color32) -> Color32 {
     let [r, g, b, _] = color.to_array().map(f32::from);
     if 0.3 * r + 0.59 * g + 0.11 * b > 140.0 {
         Color32::BLACK
@@ -158,6 +171,30 @@ mod tests {
             0.0259 * l + 0.7828 * m - 0.8087 * s,
         ];
         (0.2126 * r + 0.7152 * g + 0.0722 * b, lab)
+    }
+
+    #[test]
+    fn labels_of_the_ti_calculator_can_be_read() {
+        for is_dark in [true, false] {
+            let colors = Colors::new(is_dark, [0, 95, 184]);
+            let Colors {
+                second,
+                diamond,
+                letter,
+                text,
+                ..
+            } = colors;
+            let contrast_of = |a: Color32, b: Color32| {
+                let (a, b) = (seen(a).0, seen(b).0);
+                (a.max(b) + 0.05) / (a.min(b) + 0.05)
+            };
+            for color in [second, diamond, letter, text] {
+                for key in [colors.digit[0], colors.other[0], contrast(color)] {
+                    let contrast = contrast_of(color, key);
+                    assert!(contrast >= 4.5, "{color:?} on {key:?}: {contrast}");
+                }
+            }
+        }
     }
 
     #[test]
