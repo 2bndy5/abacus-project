@@ -99,11 +99,10 @@ Measured on the owner's PC, for one frame of 60 in a second:
 
 - 2nd functions are gold, ◆ functions teal, letters purple. Each has a darker shade for the light theme.
 - **At rest,** a key shows its own label large, and the others small at the top.
-- **While a modifier is active,** it is filled with its color. Each key that it changes shows the new label large in that
-  color and its own small at the top left. Keys that it does not change are dimmed, but still work. This goes for the
-  other modifiers too, such as CUT on 2nd or a-lock on alpha, except that they and the arrows are never dimmed.
-- alpha shows small letters. ⇧ and the lock for capitals show capital letters, since that is what is typed. With
-  letters, X, Y, Z and T are not dimmed.
+- **While a modifier is active,** the two labels swap places on each key that it changes: the new one is large, in its
+  color, and the key's own is small in its corner. Nothing else changes: no fill, no dimming, and keys without such a
+  label stay as they are (decided).
+- alpha shows small letters. ⇧ and the lock for capitals show capital letters, since that is what is typed.
 - Two keys can be held at the same time with two fingers, since games need that. A finger that slides off lets go.
 - Screen readers get the name of each key, with what it does now. The calculator's screen is only a picture to them.
 
@@ -147,7 +146,7 @@ Measured on the owner's PC, for one frame of 60 in a second:
 - Each frame runs the time since the last one, at most a tenth of a second. After 10 ms of work the frame ends, and the
   rest of the time is dropped. So the calculator becomes slow before the window does.
 - It runs only while the mode is open. In another mode, and in a hidden or closed window, it is paused, and goes on from
-  the same place.
+  the same place. Browsers go on drawing hidden pages now and then, so this has to be asked for.
 - The window draws 60 times a second while the calculator is busy, 20 times while it waits for a key, and once a second
   while it is off. A key wakes it at once.
 
@@ -156,9 +155,11 @@ Measured on the owner's PC, for one frame of 60 in a second:
 - Two files of their own beside `app.ron`: the ROM as it was opened, and the saved state of 2 to 4 MB. In browsers they are
   in IndexedDB, since the store that Abacus uses there holds only about 5 MB of text.
 - `app.ron` gets the speed. Its version becomes 5, and files of versions 1 to 4 load with everything in them.
-- The state is written when the mode or the window is left, and every 30 seconds if the calculator has run. A new file
-  is written completely before it takes the place of the old one. Closing a page in a browser can lose what came after
-  the last of these, since browsers do not wait.
+- The state is written when the window loses the focus, is hidden or closed, and when the mode is left. It is also written
+  once the calculator has nothing left to do, but not more than every 5 seconds, and at least every 30 seconds while it
+  runs. In browsers, losing the focus covers a change of the tab or the app, while the page lives on to finish writing. A new file
+  is written completely before it takes the place of the old one. Only closing the page in the middle of
+  work can lose the last seconds, since browsers do not wait.
 - A state that cannot be read is kept under another name, as `app.ron` is, and the calculator starts from its ROM. A
   message says so.
 - If saving fails, for example in a private window, the mode still works and says that nothing will be kept.
@@ -172,15 +173,16 @@ Measured on the owner's PC, for one frame of 60 in a second:
   handles storage, once for files and once for browsers.
 - The calculator's keys are drawn by the same code as the others, extended by small labels.
 - **`abacus-icons`:** the arrows up, left and right as icons. The text fonts for signs get `⇧ ◆ ⇆ ▸ ∞ ∫ ∠ ≈ ␣ ⁻`.
-- **New dependency:** `rfd` for choosing files, since a file cannot be dropped on Wayland or a phone. It adds few
-  packages and no C. In browsers it uses the browser's own window.
+- **New dependency:** `rfd` for choosing files, since a file cannot be dropped on Wayland or a phone. It is under
+  the MIT license. On Windows, Linux and the web it is the only new package, has no C, and brings no second version of
+  another. In browsers it uses the browser's own window.
 - Nothing here is `unsafe` or can panic. The emulator returns errors for damaged files.
 
 ## Before it can be released
 
 Work goes on in a branch with the emulator from its local folder. It cannot be merged before:
 
-1. `m68k-emu` has a license, and both emulator crates are public and on crates.io. GitHub's checks and crates.io refuse
+1. Both emulator crates, which are under the GPL like Abacus, are public and on crates.io. GitHub's checks and crates.io refuse
    local folders.
 2. The format of saved states is fixed. From then on, a newer emulator must read older states.
 
@@ -192,6 +194,7 @@ Work goes on in a branch with the emulator from its local folder. It cannot be m
 - In the window, with PedroM: type `12+34*5` by mouse, touch and keyboard; hold two keys; use each modifier; change the
   mode and come back; close and open; choose a wrong, a damaged and a huge file; drop a file.
 - Random keys, files and saved states never crash it.
+- Saving: typing something, then losing the focus, keeps it, on the desktop and in a browser.
 - Files: a state that is damaged, a full disk, and a stop in the middle of writing never lose the last good state.
 - Pictures, only with PedroM: light and dark, each modifier, upright, landscape and the smallest window.
 - Idle: no CPU use in another mode, and nearly none while the calculator is off.
