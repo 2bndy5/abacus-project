@@ -17,11 +17,6 @@ path = "src/main.rs"
 # Where `cargo binstall` finds the programs. The release workflow names them.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/{ name }/v{ version }/abacus-{ version }-{ target }{ archive-suffix }"
-bin-dir = "abacus-{ version }-{ target }/{ bin }{ binary-ext }"
-pkg-fmt = "tgz"
-
-[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
-pkg-fmt = "zip"
 
 [lints]
 workspace = true
