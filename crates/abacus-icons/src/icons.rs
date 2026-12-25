@@ -125,6 +125,15 @@ pub const MORE: &str = "\u{e027}";
 /// The `show-everything` icon.
 pub const SHOW_EVERYTHING: &str = "\u{e028}";
 
+/// The `chevron-up` icon.
+pub const CHEVRON_UP: &str = "\u{e029}";
+
+/// The `chevron-left` icon.
+pub const CHEVRON_LEFT: &str = "\u{e02a}";
+
+/// The `chevron-right` icon.
+pub const CHEVRON_RIGHT: &str = "\u{e02b}";
+
 /// Every icon: its name, and the text that shows it.
 #[rustfmt::skip]
 pub const ALL: &[(&str, &str)] = &[
@@ -169,4 +178,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("swap", SWAP),
     ("more", MORE),
     ("show-everything", SHOW_EVERYTHING),
+    ("chevron-up", CHEVRON_UP),
+    ("chevron-left", CHEVRON_LEFT),
+    ("chevron-right", CHEVRON_RIGHT),
 ];

@@ -5,3 +5,14 @@
 2032 prime 6.2
 2033 double-prime 10.2
 03B8 theta 12.6
+21E7 shift 15.4
+25C6 diamond 13.0
+21C6 switch 19.0
+25B8 small-arrow 8.6
+221E infinity 18.0
+222B integral 9.6
+2220 angle 15.4
+2248 about 15.4
+2423 space 15.4
+207B raised-minus 7.4
+02E3 raised-x 7.6

@@ -39,3 +39,6 @@ E025 bits
 E026 swap
 E027 more
 E028 show-everything
+E029 chevron-up
+E02A chevron-left
+E02B chevron-right
