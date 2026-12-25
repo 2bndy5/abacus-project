@@ -149,7 +149,7 @@ Measured on the owner's PC, for one frame of 60 in a second:
 - Each frame runs the time since the last one, at most a tenth of a second. After 10 ms of work the frame ends, and the
   rest of the time is dropped. So the calculator becomes slow before the window does.
 - It runs only while the mode is open. In another mode, and in a hidden or closed window, it is paused, and goes on from
-  the same place. Browsers go on drawing hidden pages now and then, so this has to be asked for.
+  the same place. In a hidden window or page, `eframe` only calls `App::logic`, which pauses it.
 - The window draws 60 times a second while the calculator is busy, 20 times while it waits for a key, and once a second
   while it is off. A key wakes it at once.
 

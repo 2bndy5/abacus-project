@@ -47,6 +47,26 @@ Angles are always in radians here. Parametric and polar curves have a range, whi
 As everywhere, a `…` marks a number that is not exact. The digits before it are right, except that the last one is
 rounded.
 
+## A real TI-89
+
+| At rest | After 2nd |
+|---|---|
+| ![The TI-89 with PedroM](tests/snapshots/ti-dark.png) | ![What the keys do after 2nd](tests/snapshots/ti-second.png) |
+
+The mode *TI calculator* runs a TI-89 or a TI-89 Titanium with the emulator `ti-emu-m68k`.
+The large label of a key is what it does now, so it changes with 2nd, ◆, ⇧ and alpha.
+
+It needs a ROM: a copy of your own calculator, or an upgrade of its system from TI, such as `.89u`. **Abacus has nothing
+of TI in it, and cannot give you a ROM.** To look around without one, try PedroM. That is a free system with a command
+line, but without the menus and the algebra of TI. Its [license](assets/pedrom/pedrom.txt) and
+[source](assets/pedrom/pedrom-src.tar.bz2) are in this repository.
+
+- Open a ROM with `⋯`, or drop the file on the window.
+- Everything in the calculator's memory is there again next time. It stands still while you are in another mode, and
+  while the window is hidden or closed.
+- `⋯` also makes it 2, 5 or 10 times as fast, for programs that calculate for long. Games are hard to play then.
+- *Reset* takes the batteries out. Only what is archived is left.
+
 ## Run it
 
 `cargo install abacus-app` installs the program `abacus`, and `cargo binstall abacus-app` does so without building it.
@@ -87,7 +107,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
 | Ctrl+L | Clear the memory |
 | Ctrl+H | History |
-| Alt+1 to Alt+5 | Standard, scientific, graphing, programmer, converter |
+| Alt+1 to Alt+6 | Standard, scientific, graphing, programmer, converter, TI calculator |
 | Tab, then Space or Enter | Reach and press any key or menu |
 | Up, Down | Move in an open list of units |
 
@@ -102,12 +122,28 @@ With the Tab key, the graph itself can be reached too. Then:
 | Shift with the arrows | Move the view |
 | Ctrl+C | Copy the point |
 
+In the mode with the TI calculator, characters are typed with whatever keys they need there. For the others:
+
+| Keys | The key of the calculator |
+|---|---|
+| Enter, Escape, Backspace, arrows | The same |
+| Shift, tapped alone or with an arrow | ⇧ |
+| Page Up, Page Down, Insert | 2nd, ◆, alpha |
+| Delete | CLEAR |
+| Home, End | HOME, ON |
+| F1 to F8 | The same. F6 to F8 are 2nd with F1 to F3 |
+
 ## The saved file
 
 Settings, history and memory are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and `~/.local/share/abacus` on
 Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are still used. The old text is
 kept in the same file under `abacus-unread-1` and so on. A file that cannot be read at all is copied to
 `app-unread-1.ron` beside it. There can be 20 of each.
+
+The TI calculator has two files beside it: `ti-rom` is the ROM as you opened it, and `ti-state` is everything in the
+calculator, 2 to 5 MB. A state that cannot be read is copied to `ti-state-unread-1` and so on. In browsers, both are in
+IndexedDB, in the database `abacus`. If Abacus is open twice, the window that saved the calculator last goes on saving
+it, and the other one says that it no longer does.
 
 ## Tests
 
