@@ -2,6 +2,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::session::{Action, Mode, Session, Settings, Theme};
+use abacus::start::Start;
 use abacus::ti::store::Store;
 use abacus::ti::{Pace, Ti, keys};
 use abacus::ui::App;
@@ -1112,6 +1113,52 @@ fn a_file_that_comes_early_waits_and_asks() {
     window.run_steps(3);
     assert_eq!(ti(&window).model(), CalculatorModel::Ti89);
     assert!(says(&window, "will be lost"));
+}
+
+/// The window after a start with this file.
+fn started_with(folder: &Folder, rom: PathBuf) -> Window {
+    let place = folder.0.clone();
+    let mut window = folder.build((340.0, 580.0), move |ctx| {
+        let app = App::with_session(ctx, Session::default());
+        let app = app.with_ti_store(Store::in_folder(place, || {}));
+        app.starting(Start::read([rom.into_os_string()]))
+    });
+    settle(&mut window);
+    window.run_steps(3);
+    window
+}
+
+#[test]
+fn it_can_start_with_a_rom() {
+    let folder = Folder::new();
+    let path = folder.0.join("titanium.tib");
+    fs::write(&path, titanium()).unwrap();
+    let window = started_with(&folder, path);
+    assert_eq!(ti(&window).model(), CalculatorModel::Ti89Ti);
+
+    let folder = Folder::new();
+    let window = started_with(&folder, folder.0.join("missing"));
+    assert!(says(&window, "This file cannot be read"));
+    assert!(window.state().ti().is_none());
+}
+
+#[test]
+fn starting_with_the_same_rom_goes_on() {
+    let folder = Folder::with_pedrom();
+    let path = folder.0.join("mine.89u");
+    fs::write(&path, pedrom().rom()).unwrap();
+    let mut window = started_with(&folder, path);
+    assert!(!says(&window, "will be lost"));
+    wait(&mut window, 0.5);
+    assert!(still(ti(&window)) == still(&pedrom()));
+    drop(window);
+
+    // Another one asks, as always.
+    let path = folder.0.join("other.tib");
+    fs::write(&path, titanium()).unwrap();
+    let window = started_with(&folder, path);
+    assert!(says(&window, "will be lost"));
+    assert_eq!(ti(&window).model(), CalculatorModel::Ti89);
 }
 
 #[test]

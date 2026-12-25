@@ -4,5 +4,6 @@ pub mod files;
 pub mod logo;
 pub mod math;
 pub mod session;
+pub mod start;
 pub mod ti;
 pub mod ui;

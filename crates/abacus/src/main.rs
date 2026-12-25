@@ -20,7 +20,9 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let start = |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
-        Ok(Box::new(abacus::ui::App::new(cc)))
+        // The first argument is the program itself.
+        let start = abacus::start::Start::read(std::env::args_os().skip(1));
+        Ok(Box::new(abacus::ui::App::new(cc).starting(start)))
     };
     eframe::run_native("Abacus", options, Box::new(start))
 }
