@@ -161,6 +161,8 @@ pub fn list(
     let mut command = None;
     let salt = pair.from.quantity().name();
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(salt));
+    // The area would show a little of the next row.
+    child.shrink_clip_rect(rect);
     let area = ScrollArea::vertical().auto_shrink(false);
     area.show(&mut child, |ui| {
         let rows = units.len().div_ceil(2);

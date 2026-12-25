@@ -52,6 +52,14 @@ const MARGIN: f32 = 4.0;
 const WIDE: f32 = 600.0;
 /// From this width on, a window that is too low for everything has the keys beside the line.
 const BESIDE: f32 = 500.0;
+/// The heights of the title, the line, and in programmer mode the notes and the row of tools.
+const HEADER: f32 = 40.0;
+const LINE: f32 = 32.0;
+const NOTES: f32 = 28.0;
+const TOOLS: f32 = 30.0;
+/// The least height of the answer in programmer mode, and in the converter.
+const LEAST_ANSWER: f32 = 36.0;
+const LEAST_CONVERTED: f32 = 34.0;
 /// The smallest useful window.
 pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
 /// The window that stays on top, and how far it can shrink.
@@ -158,6 +166,8 @@ struct View {
     is_inverse: bool,
     is_hyperbolic: bool,
     is_wide: bool,
+    /// Whether the line has the place of the title.
+    is_untitled: bool,
     /// Whether programmer mode shows bits in place of keys.
     is_bits: bool,
     /// Whether graphing mode shows its keys.
@@ -838,6 +848,7 @@ impl App {
         }
 
         self.view.is_wide = !is_small && rect.width() >= WIDE;
+        self.view.is_untitled = false;
         if !is_small && self.session.mode() == Mode::Graphing {
             self.view.is_open = false;
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
@@ -888,18 +899,31 @@ impl App {
         }
 
         let is_programmer = !is_small && self.session.mode() == Mode::Programmer;
+        let whole = HEADER + LINE + LEAST_ANSWER + NOTES + words::BASES + TOOLS;
+        self.view.is_untitled = is_programmer && side.is_some() && rect.height() < whole;
         let mut top = rect.top();
         let mut take = |height: f32| {
             let part = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), height));
             top += height;
             part
         };
-        let header = take(40.0);
-        let line = take(32.0).shrink2(vec2(10.0, 0.0));
+        let header = take(HEADER);
+        let line = if self.view.is_untitled {
+            // Between the menu and the buttons.
+            let buttons = if cfg!(target_arch = "wasm32") {
+                1.0
+            } else {
+                2.0
+            };
+            let place = header.with_min_x(header.left() + 38.0);
+            place.with_max_x(header.right() - 36.0 * buttons - 6.0)
+        } else {
+            take(LINE).shrink2(vec2(10.0, 0.0))
+        };
         if is_programmer {
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.edit_line(ui, line, colors));
-            let below = rect.with_min_y(line.bottom());
+            let below = rect.with_min_y(line.bottom().max(header.bottom()));
             commands.extend(self.programmer(ui, below, side, colors));
             return commands;
         }
@@ -991,13 +1015,22 @@ impl App {
             part
         };
         // Everything fits the smallest window. In taller ones, the list grows first.
-        let height = (0.1 * (rect.height() - 380.0) + 46.0).clamp(46.0, 100.0);
+        let room = rect.height() - 60.0;
+        let (height, rows) = if side.is_some() {
+            let rows = ((room - LEAST_CONVERTED) / units::ROW).floor();
+            let rows = rows.clamp(1.0, 7.0);
+            (
+                (room - rows * units::ROW).clamp(LEAST_CONVERTED, 100.0),
+                rows,
+            )
+        } else {
+            let height = (0.1 * (rect.height() - 380.0) + 46.0).clamp(46.0, 100.0);
+            let rows = ((room - height - 180.0) / units::ROW).floor();
+            (height, rows.clamp(3.0, 7.0))
+        };
         let from = take(30.0);
         self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
         let to = take(30.0);
-        let room = rect.height() - height - 60.0;
-        let least = if side.is_some() { 0.0 } else { 180.0 };
-        let rows = ((room - least) / units::ROW).floor().clamp(3.0, 7.0);
         let list = take(rows * units::ROW);
         let below = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
         let keys = side.unwrap_or(below);
@@ -1037,13 +1070,13 @@ impl App {
         };
         // Everything fits the smallest window. In taller ones, keys and answer grow.
         let height = match side {
-            Some(_) => rect.height() - 28.0 - words::BASES - 30.0,
-            None => 0.15 * (rect.height() - 380.0) + 36.0,
+            Some(_) => rect.height() - NOTES - words::BASES - TOOLS,
+            None => 0.15 * (rect.height() - 380.0) + LEAST_ANSWER,
         };
-        let height = height.clamp(36.0, 140.0);
+        let height = height.clamp(LEAST_ANSWER, 140.0);
         self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
-        let notes = take(28.0).shrink2(vec2(10.0, 0.0));
-        let (bases, tools) = (take(words::BASES), take(30.0));
+        let notes = take(NOTES).shrink2(vec2(10.0, 0.0));
+        let (bases, tools) = (take(words::BASES), take(TOOLS));
         let (menus, keys) = match side {
             Some(side) => above_keys(side, keypad::PROGRAMMER.len()),
             None => {
@@ -1151,7 +1184,7 @@ impl App {
             if !is_upright {
                 title(ui, rect, &ti.model().to_string(), colors);
             }
-        } else {
+        } else if !self.view.is_untitled {
             title(ui, rect, mode_name(mode), colors);
         }
 

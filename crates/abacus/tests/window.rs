@@ -3086,8 +3086,15 @@ fn the_small_window_goes_back_to_the_ti_calculator() {
     assert_eq!(window.state().session().mode(), Mode::TiCalculator);
 }
 
-/// Phones on their side, with and without the bars of a browser, and a small one.
-const LOW: [(f32, f32); 3] = [(800.0, 360.0), (740.0, 290.0), (568.0, 280.0)];
+/// Phones on their side, with and without the bars of a browser. The last but one was measured on a
+/// real phone, whose status bar and address bar take a third of the height.
+const LOW: [(f32, f32); 5] = [
+    (800.0, 360.0),
+    (740.0, 290.0),
+    (568.0, 280.0),
+    (640.0, 247.0),
+    (568.0, 240.0),
+];
 
 fn low(size: (f32, f32), mode: Mode) -> Window {
     let mut window = window_with(size, Theme::Dark);
@@ -3111,12 +3118,12 @@ fn low_windows_have_the_keys_beside_the_line() {
         (
             Mode::Programmer,
             keypad::PROGRAMMER.iter().flatten().collect(),
-            &["Memory store", "Bitwise"],
+            &["Memory store", "Bitwise", "BIN: "],
         ),
         (
             Mode::Converter,
             keypad::CONVERTER.iter().flatten().collect(),
-            &["Swap", "Yards: 1.27777"],
+            &["Swap", "Feet: 3.8333"],
         ),
     ];
     for size in LOW {
@@ -3129,7 +3136,7 @@ fn low_windows_have_the_keys_beside_the_line() {
                 let place = window.get_by_label(key.name).rect();
                 let name = format!("{mode:?} {size:?} {}: {place}", key.name);
                 assert!(whole.contains_rect(place), "{name}");
-                assert!(place.height() >= 28.0, "{name}");
+                assert!(place.height() >= 27.0, "{name}");
                 assert!(place.left() >= line.right(), "{name}");
             }
             for name in *others {
@@ -3137,11 +3144,16 @@ fn low_windows_have_the_keys_beside_the_line() {
                 assert!(whole.contains_rect(place), "{mode:?} {size:?} {name}");
             }
             let answer = window.state().answer_area();
-            assert!(answer.height() >= 36.0, "{mode:?} {size:?} {answer}");
+            assert!(answer.height() >= 32.0, "{mode:?} {size:?} {answer}");
             for (text, place, visible) in painted(&window) {
                 let visible = visible.intersect(whole).expand(1.0);
                 assert!(
                     visible.contains_rect(place) || !visible.intersects(place),
+                    "{mode:?} {size:?} {text} {place}"
+                );
+                // Units that are not in sight can be reached by scrolling.
+                assert!(
+                    *mode == Mode::Converter || whole.intersects(place),
                     "{mode:?} {size:?} {text} {place}"
                 );
             }
@@ -3202,6 +3214,14 @@ fn pictures_of_low_windows() {
     let mut window = low(LOW[2], Mode::Scientific);
     type_in(&mut window, "√(8)/6=");
     take(window, "scientific-smallest");
+    for (mode, name) in [
+        (Mode::Programmer, "programmer-phone"),
+        (Mode::Converter, "converter-phone"),
+    ] {
+        let mut window = low(LOW[3], mode);
+        type_in(&mut window, "12+34");
+        take(window, name);
+    }
     let mut window = low(LOW[1], Mode::Scientific);
     type_in(&mut window, "√(8)/6=1+2=");
     click(&mut window, &["History"]);
