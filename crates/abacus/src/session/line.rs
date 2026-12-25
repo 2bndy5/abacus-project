@@ -22,6 +22,8 @@ pub enum Edit {
     Call(&'static str),
     /// The same for a function of two values. It takes the item before the cursor as the first.
     CallWith(&'static str),
+    /// Puts a root around the item before the cursor. Without one, it opens the root's bracket.
+    Root(&'static str),
     /// Squares the item before the cursor.
     Square,
     /// Cubes the item before the cursor.
@@ -153,6 +155,7 @@ impl Line {
                     self.replace(selected, &start);
                 }
             }
+            Edit::Root(name) => self.root(name),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -233,6 +236,21 @@ impl Line {
         if let Some((item, is_simple)) = Items::before(self).power() {
             let (before, after) = if is_simple { ("", "") } else { ("(", ")") };
             self.wrap(item, before, &format!("{after}{power}"));
+        }
+    }
+
+    fn root(&mut self, name: &'static str) {
+        let items = Items::before(self);
+        let item = items.power().filter(|_| self.selected().is_empty());
+        let Some((item, _)) = item else {
+            self.edit(&Edit::Call(name));
+            return;
+        };
+        if items.ends_with_group(item.start) {
+            // It has its brackets already.
+            self.wrap(item, name, "");
+        } else {
+            self.wrap(item, &format!("{name}("), ")");
         }
     }
 
@@ -398,6 +416,14 @@ impl Items {
             is_simple &= sign == 0;
             return Some((self.tokens[first - sign].1.start..self.end(), is_simple));
         }
+    }
+
+    /// Whether everything from there on is one pair of brackets.
+    fn ends_with_group(&self, start: usize) -> bool {
+        let count = self.tokens.len();
+        let first = self.atom(count).map(|first| &self.tokens[first]);
+        first.is_some_and(|(kind, range)| *kind == Kind::Open && range.start == start)
+            && self.kind(count - 1) == Kind::Close
     }
 
     /// The `3` in a `(-3)` that is everything from `first` on.

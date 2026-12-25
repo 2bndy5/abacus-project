@@ -328,7 +328,14 @@ fn keys_edit_numbers_of_every_base() {
         assert_eq!(edited(before, Backspace), after, "{before}");
     }
     // Powers and functions belong to the other modes.
-    for edit in [Square, Reciprocal, Call("sin"), CallWith("mod"), Exponent] {
+    for edit in [
+        Square,
+        Root("√"),
+        Reciprocal,
+        Call("sin"),
+        CallWith("mod"),
+        Exponent,
+    ] {
         assert_eq!(edited("5", edit), "5");
     }
 }

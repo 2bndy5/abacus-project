@@ -958,9 +958,12 @@ impl Session {
                     ""
                 }
             }
-            Edit::Square | Edit::Cube | Edit::Reciprocal | Edit::Negate | Edit::CallWith(_) => {
-                "ans"
-            }
+            Edit::Root(_)
+            | Edit::Square
+            | Edit::Cube
+            | Edit::Reciprocal
+            | Edit::Negate
+            | Edit::CallWith(_) => "ans",
             Edit::Name(_) | Edit::Call(_) | Edit::ClearEntry | Edit::Clear => "",
             Edit::Exponent
             | Edit::Backspace

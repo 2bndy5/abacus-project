@@ -664,7 +664,7 @@ fn resize(ctx: &Context, size: Vec2) {
 fn typed(text: &str, mode: Mode) -> Command {
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
-        "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
+        "@" if mode != Mode::Programmer => Action::Edit(Edit::Root("√")),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
     })
 }
