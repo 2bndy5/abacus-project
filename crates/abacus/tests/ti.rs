@@ -321,6 +321,24 @@ fn typing_into_an_unknown_system_ends() {
 }
 
 #[test]
+fn on_does_not_wait_while_it_works() {
+    let mut ti = Ti::open(counting().into()).unwrap();
+    for is_held in [false, true] {
+        for _ in 0..20 {
+            ti.type_character('a');
+        }
+        ti.run(0.1, || true);
+        if is_held {
+            ti.hold(KeyMask::ON);
+        } else {
+            ti.tap(KeyMask::ON);
+        }
+        ti.run(0.5, || true);
+        assert!(!ti.is_typing());
+    }
+}
+
+#[test]
 fn held_modifiers_are_active() {
     let mut ti = ti89();
     for (key, modifier) in [
@@ -460,6 +478,88 @@ fn the_systems_of_ti_calculate_too() {
         ti.type_key(KeyMask::ON, Some(Modifier::Second));
         ti.run(3.0, || true);
         assert_eq!(ti.pace(), Pace::Off, "{model}");
+    }
+}
+
+/// Both systems, at rest on the home screen.
+fn systems_of_ti() -> impl Iterator<Item = Ti> {
+    ["TI_89_ROM", "TI_89_TITANIUM_ROM"].into_iter().map(|name| {
+        let file = std::env::var_os(name).unwrap();
+        let mut ti = Ti::open(std::fs::read(file).unwrap().into()).unwrap();
+        ti.run(40.0, || true);
+        ti.tap(KeyMask::HOME);
+        ti.run(2.0, || true);
+        ti
+    })
+}
+
+/// Lets it work on this, and returns once it does.
+fn work_on(ti: &mut Ti, text: &str) {
+    type_in(ti, text);
+    ti.tap(KeyMask::ENTER);
+    ti.run(0.5, || true);
+    assert_eq!(ti.pace(), Pace::Busy);
+}
+
+fn run_to_rest(ti: &mut Ti) {
+    let mut seconds = 0;
+    while ti.pace() == Pace::Busy {
+        ti.run(1.0, || true);
+        seconds += 1;
+        assert!(seconds < 60, "still busy");
+    }
+}
+
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn text_waits_while_ti_works() {
+    for mut ti in systems_of_ti() {
+        let start = ti.state();
+        for text in ["12ab34+X[7]", "a1(b"] {
+            let mut screens = [String::new(), String::new()];
+            for (screen, is_busy) in screens.iter_mut().zip([false, true]) {
+                ti.load(&start).unwrap();
+                work_on(&mut ti, "For i,1,4000:EndFor");
+                if !is_busy {
+                    run_to_rest(&mut ti);
+                }
+                for character in text.chars() {
+                    assert!(ti.type_character(character));
+                }
+                run_to_rest(&mut ti);
+                ti.run(1.0, || true);
+                *screen = still(&ti);
+            }
+            assert!(screens[0] == screens[1], "{}\n{}", screens[0], screens[1]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn on_stops_ti_at_once() {
+    for mut ti in systems_of_ti() {
+        work_on(&mut ti, "Loop:EndLoop");
+        for character in "abcabc".chars() {
+            ti.type_character(character);
+        }
+        ti.run(3.0, || true);
+        assert!(ti.is_typing());
+        ti.tap(KeyMask::ON);
+        ti.run(3.0, || true);
+        assert_eq!((ti.is_typing(), ti.pace()), (false, Pace::Waiting));
+    }
+}
+
+/// A program can ask for a key itself.
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn a_program_of_ti_gets_a_typed_key() {
+    for mut ti in systems_of_ti() {
+        work_on(&mut ti, "While getKey()=0:EndWhile");
+        ti.type_character('y');
+        ti.run(4.0, || true);
+        assert_eq!((ti.is_typing(), ti.pace()), (false, Pace::Waiting));
     }
 }
 

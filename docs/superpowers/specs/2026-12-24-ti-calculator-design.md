@@ -119,7 +119,8 @@ Measured on the owner's PC, for one frame of 60 in a second:
 
 - Characters press the key with that label. If it is a second or alpha label, the modifier is pressed first, unless it is
   active already. So `a`, `[` and `<` can simply be typed. Another modifier that is active is ended first. TI's system
-  needs about a tenth of a second for each press, so what is typed faster waits.
+  needs about a tenth of a second for each press, so what is typed faster waits. While TI's system shows `BUSY`, text
+  waits until it is done, and ON stops it at once and forgets the text.
 - Enter, Escape, Backspace and the arrows are themselves. Delete is CLEAR, Home is HOME, End is ON, F1 to F8 are F1 to F8.
   Page Up, Page Down, Shift and Insert are 2nd, ◆, ⇧ and alpha, and can be held. Shift that only makes a character, such
   as `(`, is not passed on.

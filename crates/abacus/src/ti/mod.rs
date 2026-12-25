@@ -13,7 +13,7 @@ const SLICE: f64 = 0.002;
 /// comes sooner.
 const DOWN: f64 = 0.06;
 const UP: f64 = 0.05;
-/// How long typed text waits for a calculator that never sleeps, in seconds.
+/// How long a typed key waits for a calculator that never sleeps, in seconds.
 const PATIENCE: f64 = 1.0;
 /// How many typed keys can wait.
 const MOST_TYPED: usize = 500;
@@ -84,6 +84,8 @@ pub struct Ti {
     /// How many keys were pressed to end a modifier, and whether the wanted one was pressed.
     ends: u8,
     is_prepared: bool,
+    /// Whether a key was pressed since it works. TI's system remembers one, and drops the next.
+    is_ahead: bool,
     is_changed: bool,
     /// Since when it has not slept.
     awake_since: Option<u64>,
@@ -148,6 +150,7 @@ impl Ti {
             typing: Typing::Ready { since: 0 },
             ends: 0,
             is_prepared: false,
+            is_ahead: false,
             is_changed: true,
             awake_since: None,
             blank_since: None,
@@ -213,7 +216,7 @@ impl Ti {
         self.typing = Typing::Ready {
             since: self.clock(),
         };
-        (self.ends, self.is_prepared) = (0, false);
+        (self.ends, self.is_prepared, self.is_ahead) = (0, false, false);
         (self.awake_since, self.blank_since, self.key_at) = (None, None, None);
     }
 
@@ -263,6 +266,7 @@ impl Ti {
         let now = self.clock();
         if self.calculator.is_asleep() {
             self.awake_since = None;
+            self.is_ahead = false;
         } else {
             let since = *self.awake_since.get_or_insert(now);
             self.is_changed |= self.is_past(since, LONG_WORK);
@@ -302,6 +306,23 @@ impl Ti {
         self.key_at = Some(self.clock());
     }
 
+    /// Presses keys now.
+    fn press(&mut self, keys: KeyMask) -> bool {
+        self.is_ahead |= !keys.is_empty() && self.calculator.is_busy();
+        self.calculator.press(keys)
+    }
+
+    /// Whether new keys have to wait behind typed text. ON does not while it works, since it stops
+    /// that. The text is gone then.
+    fn has_to_wait(&mut self, keys: KeyMask) -> bool {
+        if keys.contains(KeyMask::ON) && !self.calculator.is_asleep() {
+            self.typed.clear();
+            (self.ends, self.is_prepared) = (0, false);
+            return false;
+        }
+        self.is_typing()
+    }
+
     /// Makes these the keys that are down. Keys wait behind typed text.
     pub fn hold(&mut self, keys: KeyMask) {
         if keys == self.held {
@@ -309,12 +330,12 @@ impl Ti {
         }
         self.note_key();
         let new = keys & !self.held;
-        if self.is_typing() {
+        if self.has_to_wait(new) {
             for key in new.iter() {
                 self.enqueue(key, Needs::Anything);
             }
         } else {
-            self.calculator.press(new);
+            self.press(new);
         }
         self.calculator.release(self.held & !keys);
         self.held = keys;
@@ -328,11 +349,11 @@ impl Ti {
     /// Presses keys and lets them go. They wait behind typed text.
     pub fn tap(&mut self, keys: KeyMask) {
         self.note_key();
-        if self.is_typing() {
+        if self.has_to_wait(keys) {
             for key in keys.iter() {
                 self.enqueue(key, Needs::Anything);
             }
-        } else if self.calculator.press(keys & !self.held) {
+        } else if self.press(keys & !self.held) {
             self.calculator.release(keys & !self.held);
         }
     }
@@ -390,17 +411,26 @@ impl Ti {
                 let Some(&next) = self.typed.front() else {
                     return;
                 };
-                // While it works, it would miss the key or its modifier.
-                if !self.calculator.is_asleep() && !self.is_past(since, PATIENCE) {
+                // While it works, it would miss the key or its modifier. A game may never sleep.
+                if !self.calculator.is_asleep()
+                    && (!self.is_past(since, PATIENCE) || self.would_miss(next))
+                {
                     return;
                 }
                 let key = self.next_key(next);
                 self.key_at = Some(now);
-                self.calculator.press(key);
+                self.press(key);
                 self.typing = Typing::Down(key, now + self.clocks(DOWN));
             }
             _ => {}
         }
+    }
+
+    /// Whether TI's system would drop this key, since it works. A program that asks for keys itself
+    /// gets the one that is not dropped.
+    fn would_miss(&self, next: Typed) -> bool {
+        let is_plain = !matches!(next.needs, Needs::Exactly(Some(_)));
+        self.calculator.is_busy() && (self.is_ahead || !is_plain)
     }
 
     /// The key that brings the calculator closer to the next typed one, or that itself.
