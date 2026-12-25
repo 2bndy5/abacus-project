@@ -5,8 +5,8 @@ A calculator with exact answers and the look of Windows Calculator. It is still 
 
 These are its parts:
 
-- [`abacus`](crates/abacus/README.md): the app, with standard, scientific, graphing and programmer mode, and a
-  unit converter.
+- [`abacus`](crates/abacus/README.md): the app, with standard, scientific, graphing and programmer mode, a unit
+  converter, and a real TI-89 for owners of its ROM.
 - [`abacus-cas`](crates/abacus-cas/README.md): the math library. Exact arithmetic, simplification,
   derivatives and decimal results.
 - [`abacus-words`](crates/abacus-words/README.md): whole numbers of 8 to 64 bits, for programmer mode.
@@ -18,8 +18,6 @@ These are its parts:
 - `icon-builder`: the tool that builds the font from its SVG files.
 
 Known gaps are listed as [issues](https://github.com/2bndy5/abacus-project/issues).
-
-A mode like the TI-89 comes next.
 
 ## Building
 

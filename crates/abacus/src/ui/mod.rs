@@ -10,6 +10,11 @@ mod panel;
 mod settings;
 mod shade;
 mod theme;
+mod ti;
+mod ti_files;
+mod ti_input;
+mod ti_menu;
+mod ti_mode;
 mod units;
 mod words;
 
@@ -17,6 +22,8 @@ use crate::session::{
     Action, Area, Base, Edit, Entry, GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode,
     Place, Session, Size, Worker,
 };
+use crate::ti::Ti;
+use crate::ti::store::Store;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
@@ -28,6 +35,8 @@ pub use panel::Panel;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
+pub use ti_mode::TiCommand;
+use ti_mode::TiMode;
 
 /// Where the state is saved.
 const STORAGE: &str = "abacus";
@@ -82,6 +91,8 @@ pub enum Command {
     CopyAnswer,
     /// Copies a text.
     CopyText(String),
+    /// Something for the TI calculator.
+    Ti(TiCommand),
 }
 
 /// A field beside the lines of a graph.
@@ -187,12 +198,16 @@ pub struct App {
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
+    ti: TiMode,
 }
 
 impl App {
     /// Prepares the window, with what was saved last time.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::with_storage(&cc.egui_ctx, cc.storage)
+        Self {
+            ti: TiMode::kept(),
+            ..Self::with_storage(&cc.egui_ctx, cc.storage)
+        }
     }
 
     /// Prepares the window with what is in a storage.
@@ -236,6 +251,7 @@ impl App {
             view: View::default(),
             field: None,
             held: VecDeque::new(),
+            ti: TiMode::default(),
         }
     }
 
@@ -244,6 +260,30 @@ impl App {
     pub fn for_touch(mut self) -> Self {
         self.view.is_touch = true;
         self
+    }
+
+    /// Starts with a TI calculator that is not kept.
+    #[must_use]
+    pub fn with_ti(mut self, ti: Ti) -> Self {
+        self.ti = TiMode::with_ti(ti);
+        self
+    }
+
+    /// Keeps the TI calculator there.
+    #[must_use]
+    pub fn with_ti_store(mut self, store: Store) -> Self {
+        self.ti = TiMode::with_store(store);
+        self
+    }
+
+    /// Opens a file with a ROM for the TI calculator. Asks before it replaces another one.
+    pub fn open_ti(&mut self, bytes: Vec<u8>) {
+        self.ti.open(Ok(bytes));
+    }
+
+    /// The TI calculator.
+    pub fn ti(&self) -> Option<&Ti> {
+        self.ti.ti()
     }
 
     /// The state of the calculator.
@@ -377,6 +417,7 @@ impl App {
                 }
             }
             Command::CopyText(text) => ctx.copy_text(text),
+            Command::Ti(command) => self.ti.follow(ctx, command),
             Command::Second => view.is_second ^= true,
             Command::Switch {
                 is_inverse,
@@ -546,6 +587,14 @@ impl App {
         self.catch_up(ctx, commands);
     }
 
+    /// Hands the input to the calculator, and lets it run.
+    fn use_ti(&mut self, ctx: &Context, rect: Rect) {
+        let line = display::line_id();
+        ctx.memory_mut(|memory| memory.surrender_focus(line));
+        let commands = self.ti.update(ctx, rect, self.session.settings().ti_speed);
+        self.catch_up(ctx, commands);
+    }
+
     /// The line always has the focus, for which a phone would always show its keyboard, over our
     /// keys. With fingers, only touching the line shows it, and touching anything else hides it.
     fn hide_keyboard(&mut self, ctx: &Context) {
@@ -620,9 +669,26 @@ fn typed(text: &str, mode: Mode) -> Command {
     })
 }
 
+/// The shortcuts in this frame's input, if there is no line.
+fn shortcuts(ctx: &Context) -> Vec<Command> {
+    ctx.input(|input| {
+        let commands = input.events.iter().filter_map(|event| match event {
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => shortcut(*key, *modifiers, Mode::TiCalculator),
+            _ => None,
+        });
+        commands.collect()
+    })
+}
+
 /// What a key without a character does.
 fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
-    let action = if modifiers.command_only() && mode != Mode::Graphing {
+    let has_lists = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
+    let action = if modifiers.command_only() && has_lists {
         match key {
             Key::M => Action::Memory(MemoryKey::Store),
             Key::R => Action::Memory(MemoryKey::Recall(0)),
@@ -633,14 +699,18 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             _ => return None,
         }
     } else if modifiers.alt && !modifiers.ctrl && !modifiers.shift {
-        match key {
-            Key::Num1 => Action::Mode(Mode::Standard),
-            Key::Num2 => Action::Mode(Mode::Scientific),
-            Key::Num3 => Action::Mode(Mode::Graphing),
-            Key::Num4 => Action::Mode(Mode::Programmer),
-            Key::Num5 => Action::Mode(Mode::Converter),
-            _ => return None,
-        }
+        let digits = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ];
+        let index = digits.iter().position(|&digit| digit == key)?;
+        Action::Mode(MODES[index])
+    } else if mode == Mode::TiCalculator {
+        return None;
     } else if modifiers.is_none() {
         match key {
             Key::Enter => Action::Equals,
@@ -677,11 +747,17 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let colors = theme::apply(&ctx, self.session.settings());
         self.receive(&ctx);
-        self.type_keys(&ctx);
-
         let window = ui.max_rect();
+        let inside = window.shrink(MARGIN);
+        if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
+            self.use_ti(&ctx, inside);
+        } else {
+            self.ti.pause();
+            self.type_keys(&ctx);
+        }
+
         ui.painter().rect_filled(window, 0.0, colors.background);
-        let commands = self.draw(ui, window.shrink(MARGIN), &colors);
+        let commands = self.draw(ui, inside, &colors);
         self.catch_up(&ctx, commands);
         self.hide_keyboard(&ctx);
         if let Some(job) = self.session.memory_job() {
@@ -697,7 +773,19 @@ impl eframe::App for App {
         }
     }
 
+    /// Without a frame, this is all that happens.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().visible()) == Some(false) {
+            self.ti.pause();
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.ti.finish();
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.ti.keep();
         if let Some(text) = self.unread.take() {
             let mut keys = (1..=20).map(|number| format!("{STORAGE_UNREAD}-{number}"));
             let free = keys.find(|key| storage.get_string(key).is_none_or(|kept| kept == text));
@@ -743,6 +831,17 @@ impl App {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.graphing(ui, below, colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::TiCalculator {
+            self.view.is_open = false;
+            // The page without a calculator has the whole width.
+            let header = match self.ti.ti() {
+                Some(_) => ti::places(rect).header,
+                None => rect.with_max_y(rect.top() + ti::HEADER),
+            };
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.ti.draw(ui, rect, colors));
             return commands;
         }
         if self.view.is_wide {
@@ -929,10 +1028,21 @@ impl App {
 
     fn header(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
         let mut command = None;
+        // Without room for a title, all are below each other.
+        let is_upright = rect.height() > rect.width();
         let mut right = rect.right();
+        let mut below = rect.top() + 17.0;
+        let mut next = || {
+            if is_upright {
+                below += 36.0;
+                square(pos2(rect.left(), below))
+            } else {
+                right -= 36.0;
+                square(pos2(right, rect.center().y))
+            }
+        };
         let mut switch = |ui: &mut Ui, icon, name, is_on: Option<bool>| {
-            right -= 36.0;
-            let place = square(pos2(right, rect.center().y));
+            let place = next();
             let button = Button::new(Label::Icon(icon), name);
             let button = is_on.map_or(button, |is_on| button.marked(is_on));
             if is_on == Some(true) {
@@ -957,52 +1067,42 @@ impl App {
             }
             return command;
         }
-        if !self.view.is_wide && mode != Mode::Graphing && button(ui, icons::HISTORY, "History") {
+        let has_history = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
+        if !self.view.is_wide && has_history && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
         // A page in a browser cannot stay on top.
         if !cfg!(target_arch = "wasm32") && button(ui, icons::KEEP_ON_TOP, "Keep on top") {
             command = Some(Command::Small);
         }
+        if mode == Mode::TiCalculator && self.ti.ti().is_some() {
+            command = ti_menu::more(ui, next(), self.session.settings(), colors).or(command);
+        }
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = units::quantity(ui, place, &self.session, colors).or(command);
+        } else if let Some(ti) = self.ti.ti()
+            && mode == Mode::TiCalculator
+        {
+            if !is_upright {
+                title(ui, rect, &ti.model().to_string(), colors);
+            }
         } else {
             title(ui, rect, mode_name(mode), colors);
         }
 
         let menu = Button::new(Label::Icon(icons::MENU), "Menu");
-        let menu = menu.show(ui, square(rect.left_center()), colors);
+        let place = if is_upright {
+            rect.left_top() + vec2(0.0, 17.0)
+        } else {
+            rect.left_center()
+        };
+        let menu = menu.show(ui, square(place), colors);
         Popup::from_toggle_button_response(&menu).show(|ui| {
-            let size = vec2(200.0, 36.0);
-            for (icon, name, item) in [
-                (
-                    "",
-                    mode_name(Mode::Standard),
-                    Command::Act(Action::Mode(Mode::Standard)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Scientific),
-                    Command::Act(Action::Mode(Mode::Scientific)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Graphing),
-                    Command::Act(Action::Mode(Mode::Graphing)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Programmer),
-                    Command::Act(Action::Mode(Mode::Programmer)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Converter),
-                    Command::Act(Action::Mode(Mode::Converter)),
-                ),
-                (icons::SETTINGS, "Settings", Command::Settings),
-            ] {
+            let size = vec2(200.0, item_height(ui, MODES.len() + 1));
+            let modes = MODES.map(|mode| ("", mode_name(mode), Command::Act(Action::Mode(mode))));
+            let settings = (icons::SETTINGS, "Settings", Command::Settings);
+            for (icon, name, item) in modes.into_iter().chain([settings]) {
                 let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let button = Button::new(Label::Item(icon, name), name);
                 if button.show(ui, place, colors).clicked() {
@@ -1055,6 +1155,16 @@ impl App {
     }
 }
 
+/// The modes in the order of the menu, and of Alt with a digit.
+const MODES: [Mode; 6] = [
+    Mode::Standard,
+    Mode::Scientific,
+    Mode::Graphing,
+    Mode::Programmer,
+    Mode::Converter,
+    Mode::TiCalculator,
+];
+
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Standard => "Standard",
@@ -1062,6 +1172,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Programmer => "Programmer",
         Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
+        Mode::TiCalculator => "TI calculator",
     }
 }
 
@@ -1085,6 +1196,13 @@ fn mark(ui: &Ui, place: Rect, colors: &Colors) {
     let mark = place.left_center() + vec2(5.0, 0.0);
     let mark = Rect::from_center_size(mark, vec2(3.0, 16.0));
     ui.painter().rect_filled(mark, 1.5, colors.accent[0]);
+}
+
+/// The height of each item of a menu, so that all fit into a low window.
+fn item_height(ui: &Ui, count: usize) -> f32 {
+    let room = ui.ctx().content_rect().height() - 24.0;
+    let between = ui.spacing().item_spacing.y;
+    (room / count as f32 - between).floor().clamp(20.0, 36.0)
 }
 
 /// The place of a button in the header, from the middle of its left edge.

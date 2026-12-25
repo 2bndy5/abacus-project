@@ -9,8 +9,8 @@ use ron::value::RawValue;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 /// Raised when an older Abacus could misread the file. The first version had no programmer mode, the
-/// second no converter, and the third no graph.
-const VERSION: u32 = 4;
+/// second no converter, the third no graph, and the fourth no TI calculator.
+const VERSION: u32 = 5;
 
 /// Taking factors out of a root is by far the slowest step. In a saved value, this was done.
 const ALREADY_TIDY: Limits = Limits {

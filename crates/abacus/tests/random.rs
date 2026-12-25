@@ -2,7 +2,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::session::Edit::{self, *};
-use abacus::session::{Action, Line, MemoryKey, Session, Settings, Shown, calculate};
+use abacus::session::{Action, Line, MemoryKey, Mode, Session, Settings, Shown, calculate};
 use abacus_cas::{AngleUnit, Expr, Limits, parse};
 use proptest::prelude::*;
 
@@ -61,6 +61,8 @@ fn action() -> impl Strategy<Value = Action> {
         2 => proptest::sample::select(vec![Square, Reciprocal, Negate, Backspace, Clear])
             .prop_map(Action::Edit),
         5 => Just(Action::Equals),
+        1 => Just(Action::Mode(Mode::TiCalculator)),
+        2 => Just(Action::Mode(Mode::Standard)),
         1 => proptest::sample::select(units).prop_map(Action::Angle),
         1 => (0..60usize).prop_map(|digits| Action::Change(Settings {
             digits,

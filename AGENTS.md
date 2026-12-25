@@ -45,6 +45,8 @@ change, say so and do not renew them.
   `abacus-units` and `abacus-words` must build for a Raspberry Pi Pico.
 - **Saved files stay readable.** After a change of the format, `tests/saved-*.ron` must still load. When an older
   version could misread the new format, raise `VERSION` in `session/saved.rs` and add a file for it.
+- **Nothing of TI in the repository:** no ROM, and no picture or text of its system. Pictures and tests use PedroM. The
+  tests with TI's systems are ignored, and read `TI_89_ROM` and `TI_89_TITANIUM_ROM`.
 - **Never change the character of an existing icon.** Append new ones to `characters.txt`.
 - **Every public item has a doc comment.** Comments are short, in plain English, and say why, not what.
 
@@ -53,6 +55,7 @@ change, say so and do not renew them.
 Write the test first and watch it fail. A bug gets a test that reproduces it.
 
 - `crates/abacus/tests/window.rs` drives the real window by clicks, touches and keys.
+- `ti_window.rs` does so for the TI calculator, `ti.rs` tests it without a window, and `ti_store.rs` its files.
 - `random.rs` and `properties.rs` try random input. When one fails, the bug is real: reproduce it with the printed input,
   and fix the cause.
 - What a simulated event leaves out can hide a bug. For example, browsers send `pointerdown` before `touchstart`, so for a
@@ -61,8 +64,12 @@ Write the test first and watch it fail. A bug gets a test that reproduces it.
 
 ## Do not touch the user's data
 
-The app saves to `%APPDATA%\abacus` on Windows and `~/.local/share/abacus` on Linux. Running it changes that file, which
-may be somebody's own history. Prefer the tests. If you must run the app, keep a copy of the file and put it back.
+The app saves to `%APPDATA%\abacus` on Windows and `~/.local/share/abacus` on Linux. Running it changes those files:
+`app.ron` may be somebody's own history, and `ti-state` is the memory of their calculator. Prefer the tests. If you must
+run the app, keep a copy of the folder and put it back.
+
+Only `App::new` opens the files of the TI calculator. Tests use `App::with_ti` or `App::with_ti_store`, with a folder of
+their own.
 
 ## Pull requests
 

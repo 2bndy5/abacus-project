@@ -29,6 +29,9 @@ abacus-units = { version = "0.1.0", path = "../abacus-units" }
 abacus-words = { version = "0.1.0", path = "../abacus-words" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
+web-time = "1"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+ti-emu-m68k = "0.1.0"
 
 [dependencies.eframe]
 version = "0.38"
@@ -39,7 +42,23 @@ features = ["accesskit", "clipboard", "default_fonts", "glow", "persistence", "w
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "HtmlCanvasElement", "MediaQueryList", "Window"] }
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "Document",
+    "DomException",
+    "File",
+    "HtmlCanvasElement",
+    "IdbDatabase",
+    "IdbFactory",
+    "IdbObjectStore",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "MediaQueryList",
+    "Window",
+] }
+rfd = { version = "0.18", default-features = false, features = ["file-handle-inner"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }

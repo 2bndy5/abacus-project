@@ -40,7 +40,9 @@ fn libraries() -> Vec<String> {
     let mut lines: Vec<String> = tree
         .lines()
         .map(|line| line.replace(" (*)", "").replace(" (proc-macro)", ""))
-        .filter(|line| !line.is_empty() && !line.contains("abacus"))
+        // The emulator is ours too, under the same license.
+        .filter(|line| !["abacus", "m68k"].iter().any(|ours| line.contains(ours)))
+        .filter(|line| !line.is_empty())
         .collect();
     lines.sort();
     lines.dedup();

@@ -1,5 +1,5 @@
 //! Checks the real icons in this repository.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use abacus_icons::FONT;
 use abacus_icons::icons::ALL;
@@ -35,6 +35,14 @@ fn the_sign_fonts_are_up_to_date_and_complete() {
             assert_eq!(face.glyph_hor_advance(glyph), Some(width), "{sign}");
             let bounds = face.glyph_bounding_box(glyph).unwrap();
             assert!(bounds.x_min >= 0 && bounds.x_max <= width as i16, "{sign}");
+        }
+        for sign in "−√πθ→′″⇧◆⇆▸∞∫∠≈␣⁻ˣ".chars() {
+            let glyph = face.glyph_index(sign);
+            let glyph = glyph.unwrap_or_else(|| panic!("{sign} is missing"));
+            let width = face.glyph_hor_advance(glyph).unwrap();
+            let ink = face.glyph_bounding_box(glyph).unwrap();
+            let is_inside = ink.x_min >= 0 && ink.x_max <= width as i16;
+            assert!(is_inside && ink.width() > 0, "{sign}: {ink:?}");
         }
         let pi = face.glyph_index('π').unwrap();
         let pi = face.glyph_bounding_box(pi).unwrap();

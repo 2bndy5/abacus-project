@@ -41,8 +41,7 @@ The builder refuses what it cannot turn into a font, and says why:
 
 ## Signs
 
-`SIGNS_REGULAR` and `SIGNS_SEMIBOLD` are small text fonts with only `−`, `√`, `π`, `θ`, `→`, `′` and `″`. Use them after
-Selawik, which lacks those. Their drawings are in `signs/`, and `signs/signs.txt` has the width of
+`SIGNS_REGULAR` and `SIGNS_SEMIBOLD` are small text fonts with only `−`, `√`, `π`, `θ`, `→`, `′`, `″`, `⇧`, `◆`, `⇆`, `▸`, `∞`, `∫`, `∠`, `≈`, `␣`, `⁻` and `ˣ`. Use them after Selawik, which lacks those. Their drawings are in `signs/`, and `signs/signs.txt` has the width of
 each. The baseline is 5 units above the bottom. The same command builds them.
 
 ## License
