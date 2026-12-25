@@ -762,20 +762,32 @@ impl<'a> Button<'a> {
         let below = rect.with_max_y(bottom);
         let below = below.with_min_y(bottom - 1.25 * self.size - 1.0);
         self.draw_label(ui, below, text);
-        for (corner, align) in corners
-            .into_iter()
-            .zip([Align2::LEFT_TOP, Align2::RIGHT_TOP])
-        {
-            let Some((label, color)) = corner else {
-                continue;
-            };
-            let (text, font) = match label {
-                Label::Icon(icon) => (icon, fonts::icon(self.corner_size)),
-                Label::Text(text) => (text, fonts::text(self.corner_size)),
-                _ => continue,
-            };
-            let place = align.pos_in_rect(&rect.shrink2(vec2(4.0, 1.0)));
-            ui.painter().text(place, align, text, font, color);
+        let room = rect.shrink2(vec2(4.0, 1.0));
+        let galleys = |size: f32| {
+            corners.map(|corner| {
+                let (label, color) = corner?;
+                let (text, font) = match label {
+                    Label::Icon(icon) => (icon, fonts::icon(size)),
+                    Label::Text(text) => (text, fonts::text(size)),
+                    _ => return None,
+                };
+                Some(ui.painter().layout_no_wrap(text.into(), font, color))
+            })
+        };
+        let mut both = galleys(self.corner_size);
+        if let [Some(left), Some(right)] = &both {
+            // On a narrow key, two words get smaller until they fit side by side.
+            let part = (room.width() - 2.0) / (left.size().x + right.size().x);
+            if part < 1.0 {
+                both = galleys(part * self.corner_size);
+            }
+        }
+        for (galley, align) in both.into_iter().zip([Align2::LEFT_TOP, Align2::RIGHT_TOP]) {
+            if let Some(galley) = galley {
+                let place = align.align_size_within_rect(galley.size(), room);
+                // The color is in the text already.
+                ui.painter().galley(place.min, galley, Color32::PLACEHOLDER);
+            }
         }
         response
     }

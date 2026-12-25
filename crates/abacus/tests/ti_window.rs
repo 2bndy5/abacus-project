@@ -184,7 +184,12 @@ fn only_active_modifier_keys_are_filled() {
 
 #[test]
 fn no_label_is_cut_off() {
-    for size in [(300.0, 460.0), (340.0, 580.0), (800.0, 360.0)] {
+    for size in [
+        (300.0, 460.0),
+        (340.0, 580.0),
+        (800.0, 360.0),
+        (627.0, 243.0),
+    ] {
         for modifier in EVERY {
             let window = window_with(pedrom_with(modifier), size, Theme::Dark);
             let boxes = boxes(&window);
@@ -279,6 +284,7 @@ fn pictures_of_the_ti_calculator() {
         ("dark".into(), pedrom(), UPRIGHT, Theme::Dark),
         ("light".into(), pedrom(), UPRIGHT, Theme::Light),
         ("landscape".into(), pedrom(), (800.0, 360.0), Theme::Dark),
+        ("low".into(), pedrom(), (627.0, 243.0), Theme::Dark),
         ("smallest".into(), second, (300.0, 460.0), Theme::Dark),
     ]);
 }

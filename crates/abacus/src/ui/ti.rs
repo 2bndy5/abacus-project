@@ -50,7 +50,12 @@ pub fn places(rect: Rect) -> Places {
     };
     let (header, below) = left.split_top_bottom_at_y(left.top() + HEADER);
     let height = (left.width() - BORDER.x) * FLATNESS + BORDER.y;
-    let most = if is_beside { 0.75 } else { 0.42 } * below.height();
+    let most = if is_beside {
+        // The three rows below get their height first. In a very low window, both are smaller.
+        (below.height() - GAP - 3.0 * (LOW + 2.0)).max(0.56 * below.height())
+    } else {
+        0.42 * below.height()
+    };
     let height = height.min(most).round();
     let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
     let below = below.with_min_y(below.top() + GAP);
@@ -304,7 +309,10 @@ mod tests {
             (590.0, 600.0, 20.0),
             (412.0, 915.0, 40.0),
             (720.0, 580.0, 30.0),
-            (800.0, 360.0, 20.0),
+            (800.0, 360.0, 30.0),
+            // Phones on their side, with the bars of a browser.
+            (627.0, 243.0, 24.0),
+            (667.0, 200.0, 19.0),
             (1920.0, 1080.0, 30.0),
         ] {
             let whole = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height)).shrink(4.0);
@@ -348,7 +356,12 @@ mod tests {
 
     #[test]
     fn pixels_are_sharp_unless_too_much_stays_empty() {
-        for (width, height) in [(340.0, 580.0), (300.0, 460.0), (800.0, 360.0)] {
+        for (width, height) in [
+            (340.0, 580.0),
+            (300.0, 460.0),
+            (800.0, 360.0),
+            (627.0, 243.0),
+        ] {
             for pixels_per_point in [1.0, 1.25, 1.5, 2.0, 2.625, 3.0] {
                 let whole = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
                 let screen = places(whole.shrink(4.0)).screen.size();
