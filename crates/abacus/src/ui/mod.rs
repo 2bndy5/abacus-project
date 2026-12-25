@@ -838,7 +838,7 @@ impl App {
             // The page without a calculator has the whole width.
             let header = match self.ti.ti() {
                 Some(_) => ti::places(rect).header,
-                None => rect.with_max_y(rect.top() + 40.0),
+                None => rect.with_max_y(rect.top() + ti::HEADER),
             };
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.ti.draw(ui, rect, colors));
@@ -1028,10 +1028,21 @@ impl App {
 
     fn header(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
         let mut command = None;
+        // Without room for a title, all are below each other.
+        let is_upright = rect.height() > rect.width();
         let mut right = rect.right();
+        let mut below = rect.top() + 17.0;
+        let mut next = || {
+            if is_upright {
+                below += 36.0;
+                square(pos2(rect.left(), below))
+            } else {
+                right -= 36.0;
+                square(pos2(right, rect.center().y))
+            }
+        };
         let mut switch = |ui: &mut Ui, icon, name, is_on: Option<bool>| {
-            right -= 36.0;
-            let place = square(pos2(right, rect.center().y));
+            let place = next();
             let button = Button::new(Label::Icon(icon), name);
             let button = is_on.map_or(button, |is_on| button.marked(is_on));
             if is_on == Some(true) {
@@ -1065,9 +1076,7 @@ impl App {
             command = Some(Command::Small);
         }
         if mode == Mode::TiCalculator && self.ti.ti().is_some() {
-            right -= 36.0;
-            let place = square(pos2(right, rect.center().y));
-            command = ti_menu::more(ui, place, self.session.settings(), colors).or(command);
+            command = ti_menu::more(ui, next(), self.session.settings(), colors).or(command);
         }
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
@@ -1075,15 +1084,22 @@ impl App {
         } else if let Some(ti) = self.ti.ti()
             && mode == Mode::TiCalculator
         {
-            title(ui, rect, &ti.model().to_string(), colors);
+            if !is_upright {
+                title(ui, rect, &ti.model().to_string(), colors);
+            }
         } else {
             title(ui, rect, mode_name(mode), colors);
         }
 
         let menu = Button::new(Label::Icon(icons::MENU), "Menu");
-        let menu = menu.show(ui, square(rect.left_center()), colors);
+        let place = if is_upright {
+            rect.left_top() + vec2(0.0, 17.0)
+        } else {
+            rect.left_center()
+        };
+        let menu = menu.show(ui, square(place), colors);
         Popup::from_toggle_button_response(&menu).show(|ui| {
-            let size = vec2(200.0, 36.0);
+            let size = vec2(200.0, item_height(ui, MODES.len() + 1));
             let modes = MODES.map(|mode| ("", mode_name(mode), Command::Act(Action::Mode(mode))));
             let settings = (icons::SETTINGS, "Settings", Command::Settings);
             for (icon, name, item) in modes.into_iter().chain([settings]) {
@@ -1180,6 +1196,13 @@ fn mark(ui: &Ui, place: Rect, colors: &Colors) {
     let mark = place.left_center() + vec2(5.0, 0.0);
     let mark = Rect::from_center_size(mark, vec2(3.0, 16.0));
     ui.painter().rect_filled(mark, 1.5, colors.accent[0]);
+}
+
+/// The height of each item of a menu, so that all fit into a low window.
+fn item_height(ui: &Ui, count: usize) -> f32 {
+    let room = ui.ctx().content_rect().height() - 24.0;
+    let between = ui.spacing().item_spacing.y;
+    (room / count as f32 - between).floor().clamp(20.0, 36.0)
 }
 
 /// The place of a button in the header, from the middle of its left edge.

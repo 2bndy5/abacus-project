@@ -436,7 +436,7 @@ impl TiMode {
         let Some(ti) = &mut self.ti else {
             // Loading takes a moment. A page that goes away at once would only flicker.
             let is_there = self.stage == Stage::Ready;
-            let below = rect.with_min_y(places.header.bottom());
+            let below = rect.with_min_y(rect.top() + ti::HEADER);
             let message = self.message.as_deref();
             return is_there
                 .then(|| ti_menu::start(ui, below, message, colors))

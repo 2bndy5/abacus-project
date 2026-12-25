@@ -3,7 +3,7 @@
 use super::keypad::{Button, Kind, Label};
 use super::theme::Colors;
 use super::ti_mode::TiCommand;
-use super::{Command, cell, fonts, mark};
+use super::{Command, cell, fonts, item_height, mark};
 use crate::session::{Action, Settings, TI_SPEEDS};
 use abacus_icons::icons;
 use eframe::egui::{Align, Align2, Layout, Popup, Rect, RichText, Sense, Ui, UiBuilder, vec2};
@@ -17,7 +17,9 @@ const MODELS: [(&str, CalculatorModel); 2] = [
 
 /// An item of a menu. Returns whether it was chosen.
 fn item(ui: &mut Ui, name: &str, is_marked: bool, colors: &Colors) -> bool {
-    let (place, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+    // As if it were in the longest menu.
+    let height = item_height(ui, TI_SPEEDS.len() + 3);
+    let (place, _) = ui.allocate_exact_size(vec2(220.0, height), Sense::hover());
     let button = Button::new(Label::Item("", name), name);
     let is_chosen = button.show(ui, place, colors).clicked();
     if is_marked {
@@ -64,14 +66,20 @@ pub fn more(ui: &mut Ui, place: Rect, settings: &Settings, colors: &Colors) -> O
 
 /// The page without a calculator.
 pub fn start(ui: &mut Ui, rect: Rect, message: Option<&str>, colors: &Colors) -> Option<Command> {
-    let width = (rect.width() - 24.0).min(380.0);
+    // In a low window, longer lines and less space leave room for both buttons.
+    let (most, space) = if rect.height() < 270.0 {
+        (600.0, 2.0)
+    } else {
+        (380.0, 8.0)
+    };
+    let width = (rect.width() - 24.0).min(most);
     let place = Align2::CENTER_TOP.align_size_within_rect(vec2(width, rect.height()), rect);
     let layout = Layout::top_down(Align::Min);
     let mut child = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
     let ui = &mut child;
     let text = |ui: &mut Ui, text: &str, color| {
         ui.label(RichText::new(text).font(fonts::text(14.0)).color(color));
-        ui.add_space(8.0);
+        ui.add_space(space);
     };
     let button = |ui: &mut Ui, name: &str, kind| {
         let (place, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
@@ -79,11 +87,11 @@ pub fn start(ui: &mut Ui, rect: Rect, message: Option<&str>, colors: &Colors) ->
             .kind(kind)
             .size(14.0)
             .show(ui, place, colors);
-        ui.add_space(8.0);
+        ui.add_space(space);
         response
     };
     let mut command = None;
-    ui.add_space(8.0);
+    ui.add_space(space);
     if let Some(message) = message {
         text(ui, message, colors.text);
     }
@@ -96,7 +104,7 @@ pub fn start(ui: &mut Ui, rect: Rect, message: Option<&str>, colors: &Colors) ->
     if button(ui, "Open a ROM…", Kind::Accent).clicked() {
         command = Some(TiCommand::Pick);
     }
-    ui.add_space(8.0);
+    ui.add_space(space);
     text(
         ui,
         "PedroM is a free system that comes with Abacus. It has a command line, but not the menus \

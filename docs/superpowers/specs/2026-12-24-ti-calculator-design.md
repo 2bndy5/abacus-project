@@ -75,6 +75,8 @@ Measured on the owner's PC, for one frame of 60 in a second:
 
 - **Landscape** (600 or wider, and wider than high): the screen, F1 to F5, the modifiers and the arrows are on the left,
   and the other seven rows on the right, over the full height (decided).
+- **Low landscape** (lower than 318, as a phone's browser): there is no title. Both menus are in a strip left of the screen,
+  and F1 to F5 are above the other keys on the right. The owner chose this after trying it on a phone.
 - **The arrows** are two high keys at the sides, with up and down stacked between them (decided).
 - **The screen** is dark on light green, with light and dark themes alike (call). One of its pixels is a whole number of
   pixels of the monitor. Only if that would leave more than a fifth of the width empty is it scaled smoothly instead.

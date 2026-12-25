@@ -127,6 +127,24 @@ fn keys_are_found_by_what_they_do() {
     assert!(!is_chosen(&window, "Diamond"));
 }
 
+#[test]
+fn both_menus_fit_in_a_low_window() {
+    for (menu, items) in [
+        ("Menu", ["Standard", "TI calculator", "Settings"]),
+        ("More", ["Open a ROM…", "Reset…", "Remove this calculator…"]),
+    ] {
+        for item in items {
+            let mut window = window_with(pedrom(), (627.0, 243.0), Theme::Dark);
+            click(&mut window, menu);
+            window.get_by_label(item).scroll_to_me();
+            window.run_steps(30);
+            let place = window.get_by_label(item).rect();
+            let whole = Rect::from_min_size(Pos2::ZERO, vec2(627.0, 243.0));
+            assert!(whole.contains_rect(place), "{item} {place}");
+        }
+    }
+}
+
 /// The boxes of the keys: fill and border.
 fn boxes(window: &Window) -> Vec<(Rect, [u8; 4], [u8; 4])> {
     let shapes = window.output().shapes.iter();
@@ -1331,7 +1349,12 @@ fn the_settings_tell_about_pedrom() {
 
 #[test]
 fn pages_and_cards_fit() {
-    for size in [(300.0, 460.0), (340.0, 580.0), (800.0, 360.0)] {
+    for size in [
+        (300.0, 460.0),
+        (340.0, 580.0),
+        (800.0, 360.0),
+        (627.0, 243.0),
+    ] {
         let folder = Folder::new();
         let mut window = folder.window_in(Mode::TiCalculator, size);
         window.state_mut().open_ti(b"Hello".to_vec());

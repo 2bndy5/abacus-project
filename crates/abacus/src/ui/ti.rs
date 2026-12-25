@@ -14,7 +14,12 @@ use ti_emu_m68k::{KeyMask, Modifier};
 const DARK: Color32 = Color32::from_rgb(0x1A, 0x21, 0x18);
 const LIGHT: Color32 = Color32::from_rgb(0xC3, 0xCF, 0xAE);
 
-const HEADER: f32 = 40.0;
+/// The height of the title.
+pub const HEADER: f32 = 40.0;
+/// A window beside whose screen the keys are, and that is lower than this, has no title.
+const LOW_WINDOW: f32 = 310.0;
+/// The width of the menus then, which are left of the screen.
+const STRIP: f32 = 38.0;
 /// The space above and below the screen.
 const GAP: f32 = 4.0;
 /// How much larger than the picture the screen is.
@@ -28,7 +33,7 @@ const EMPTY: f32 = 0.2;
 
 /// Where everything is.
 pub struct Places {
-    /// The title and the menus.
+    /// The title and the menus. If this is upright, it only has room for the menus.
     pub header: Rect,
     /// The calculator's screen, with its border.
     pub screen: Rect,
@@ -36,7 +41,8 @@ pub struct Places {
     pub keys: Vec<(&'static TiKey, Rect)>,
 }
 
-/// Divides the window. In a wide one, most keys are beside the screen.
+/// Divides the window. In a wide one, most keys are beside the screen. If it is low too, as a phone
+/// on its side, the screen gets the height of the title and of the function keys.
 pub fn places(rect: Rect) -> Places {
     let is_beside = rect.width() >= super::WIDE && rect.width() > rect.height();
     let (left, main) = if is_beside {
@@ -48,34 +54,52 @@ pub fn places(rect: Rect) -> Places {
     } else {
         (rect, None)
     };
-    let (header, below) = left.split_top_bottom_at_y(left.top() + HEADER);
-    let height = (left.width() - BORDER.x) * FLATNESS + BORDER.y;
-    let most = if is_beside {
-        // The three rows below get their height first. In a very low window, both are smaller.
-        (below.height() - GAP - 3.0 * (LOW + 2.0)).max(0.56 * below.height())
+    let is_low = is_beside && rect.height() < LOW_WINDOW;
+    let (header, screen, below) = if is_low {
+        // The rows are as high as those beside them.
+        let below = cell(left, 1, 8, 0, 6).union(cell(left, 1, 8, 0, 7));
+        let above = cell(left, 1, 8, 0, 0).union(cell(left, 1, 8, 0, 5));
+        let (header, screen) = above.split_left_right_at_x(left.left() + STRIP);
+        (header, screen, below)
     } else {
-        0.42 * below.height()
+        let (header, below) = left.split_top_bottom_at_y(left.top() + HEADER);
+        let height = (left.width() - BORDER.x) * FLATNESS + BORDER.y;
+        let most = if is_beside {
+            // The three rows below get their height first.
+            below.height() - GAP - 3.0 * (LOW + 2.0)
+        } else {
+            0.42 * below.height()
+        };
+        let height = height.min(most).round();
+        let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
+        (header, screen, below.with_min_y(below.top() + GAP))
     };
-    let height = height.min(most).round();
-    let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
-    let below = below.with_min_y(below.top() + GAP);
 
-    let rows = if is_beside { 3 } else { 10 };
+    // The row of the modifiers, and how many there are.
+    let (second, rows) = match (is_low, is_beside) {
+        (true, _) => (0, 2),
+        (_, true) => (1, 3),
+        _ => (1, 10),
+    };
     let mut all = Vec::with_capacity(50);
     for (column, key) in keys::FUNCTIONS.iter().enumerate() {
-        all.push((key, cell(below, 5, rows, column, 0)));
+        let place = match main {
+            Some(main) if is_low => cell(main, 5, 8, column, 0),
+            _ => cell(below, 5, rows, column, 0),
+        };
+        all.push((key, place));
     }
     let area = |row: usize, columns: std::ops::Range<usize>| {
         let first = cell(below, 5, rows, columns.start, row);
         first.union(cell(below, 5, rows, columns.end - 1, row + 1))
     };
-    let modifiers = area(1, 0..3);
+    let modifiers = area(second, 0..3);
     for (row, keys) in keys::MODIFIERS.iter().enumerate() {
         for (column, key) in keys.iter().enumerate() {
             all.push((key, cell(modifiers, 3, 2, column, row)));
         }
     }
-    let arrows = area(1, 3..5);
+    let arrows = area(second, 3..5);
     let side = (0.31 * arrows.width()).round();
     let middle = arrows.shrink2(vec2(side + 2.0, 0.0));
     let places = [
@@ -86,6 +110,7 @@ pub fn places(rect: Rect) -> Places {
     ];
     all.extend(keys::ARROWS.iter().zip(places));
     let (main, first, rows) = match main {
+        Some(main) if is_low => (main, 1, 8),
         Some(main) => (main, 0, 7),
         None => (below, 3, 10),
     };
@@ -311,8 +336,10 @@ mod tests {
             (720.0, 580.0, 30.0),
             (800.0, 360.0, 30.0),
             // Phones on their side, with the bars of a browser.
-            (627.0, 243.0, 24.0),
-            (667.0, 200.0, 19.0),
+            (627.0, 243.0, 27.0),
+            (667.0, 200.0, 21.0),
+            (740.0, 317.0, 36.0),
+            (740.0, 318.0, 27.0),
             (1920.0, 1080.0, 30.0),
         ] {
             let whole = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height)).shrink(4.0);
@@ -349,7 +376,9 @@ mod tests {
             let is_below = main.clone().all(|place| place.top() > screen.bottom());
             assert_eq!((is_beside, is_below), (width >= 600.0, width < 600.0));
             if is_beside {
-                assert_eq!(keys[15].1.top(), whole.top());
+                // In a low window, the function keys are above them.
+                let highest = if height < 318.0 { 0 } else { 15 };
+                assert_eq!(keys[highest].1.top(), whole.top());
             }
         }
     }
@@ -375,6 +404,12 @@ mod tests {
                 let best = ((screen - BORDER).x * FLATNESS).min((screen - BORDER).y) / FLATNESS;
                 assert!(size.x >= 0.79 * best, "{size} of {best}");
             }
+        }
+        // On a phone on its side, it is as large as it can be.
+        for pixels_per_point in [1.0, 2.0, 2.625, 3.0, 3.5] {
+            let whole = Rect::from_min_size(pos2(4.0, 4.0), vec2(619.0, 235.0));
+            let (size, _) = picture_size(places(whole).screen.size(), [160, 100], pixels_per_point);
+            assert!(size.x >= 228.0, "{size} at {pixels_per_point}");
         }
         let (size, is_sharp) = picture_size(vec2(332.0, 208.0), [160, 100], 1.0);
         assert_eq!((size, is_sharp), (vec2(320.0, 200.0), true));
