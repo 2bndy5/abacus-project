@@ -1,6 +1,6 @@
 //! Keeps the calculator in a database of the browser.
 
-use super::{Event, Job, Kept, Mark, needed, state_in, sum};
+use super::{Event, Job, Kept, Mark, is_lost, needed, state_in, sum};
 use crate::files::MOST_COPIES;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -132,6 +132,8 @@ struct Files {
     is_ours: bool,
     /// A new ROM that is not written yet.
     pending: Option<Arc<[u8]>>,
+    /// Whether the state that is there needs a copy before it is replaced.
+    is_refused: bool,
 }
 
 impl Default for Files {
@@ -142,6 +144,7 @@ impl Default for Files {
             known: Mark::Missing,
             is_ours: true,
             pending: None,
+            is_refused: false,
         }
     }
 }
@@ -256,14 +259,16 @@ impl Files {
         let rom = get(&table, ROM).await?;
         let state = get(&table, STATE).await?;
         self.known = mark(state.as_deref());
-        let is_damaged = self.known == Mark::Unreadable;
+        self.rom = rom.as_deref().map_or(0, sum);
+        let is_damaged = state
+            .as_deref()
+            .is_some_and(|state| is_lost(state, self.rom));
         if let Some(state) = state.as_deref().filter(|_| is_damaged) {
             keep_copy(&table, state).await?;
         }
         end.await.map_err(|_| reason(transaction.error()))?;
-        self.rom = rom.as_deref().map_or(0, sum);
         let state = state.and_then(|state| state_in(&state, self.rom));
-        Ok(rom.map(|rom| Kept {
+        Ok((rom.is_some() || is_damaged).then_some(Kept {
             rom,
             state,
             is_damaged,
@@ -272,25 +277,27 @@ impl Files {
 
     /// Does a job in one transaction, so that no other page can come between.
     async fn follow(&mut self, job: Job) -> Result<(), Problem> {
+        // These are not forgotten if something fails. The next write makes up for them.
+        match &job {
+            Job::Replace(rom) => self.pending = Some(rom.clone()),
+            Job::Refuse => self.is_refused = true,
+            Job::Save(_) | Job::Remove => {}
+        }
         let (transaction, table) = self.begin()?;
         let end = end(&transaction);
         let old = get(&table, STATE).await?;
         if mark(old.as_deref()) != self.known {
             return Err(Problem::Taken);
         }
+        let is_removed = matches!(job, Job::Remove);
+        if let Some(old) = old.filter(|_| self.is_refused && !is_removed) {
+            keep_copy(&table, &old).await?;
+        }
         let mut known = self.known;
         let state = match job {
-            Job::Replace(rom) => {
-                self.pending = Some(rom);
-                Some(Vec::new())
-            }
+            Job::Replace(_) => Some(Vec::new()),
             Job::Save(state) => Some(state),
-            Job::Refuse => {
-                if let Some(old) = &old {
-                    keep_copy(&table, old).await?;
-                }
-                None
-            }
+            Job::Refuse => None,
             Job::Remove => {
                 self.pending = None;
                 for key in [STATE, ROM] {
@@ -316,6 +323,7 @@ impl Files {
             end.await.map_err(|_| reason(transaction.error()))?;
         }
         self.known = known;
+        self.is_refused = false;
         Ok(())
     }
 }

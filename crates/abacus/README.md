@@ -141,7 +141,7 @@ kept in the same file under `abacus-unread-1` and so on. A file that cannot be r
 `app-unread-1.ron` beside it. There can be 20 of each.
 
 The TI calculator has two files beside it: `ti-rom` is the ROM as you opened it, and `ti-state` is everything in the
-calculator, 2 to 5 MB. A state that cannot be read is copied to `ti-state-unread-1` and so on. In browsers, both are in
+calculator, 2 to 5 MB. A state that cannot be read, or not with this ROM, is copied to `ti-state-unread-1` and so on. In browsers, both are in
 IndexedDB, in the database `abacus`. If Abacus is open twice, the window that saved the calculator last goes on saving
 it, and the other one says that it no longer does.
 

@@ -1091,6 +1091,34 @@ fn a_file_that_comes_early_waits_and_asks() {
 }
 
 #[test]
+fn a_rom_that_is_gone_or_damaged_does_not_cost_the_memory() {
+    for (rom, message) in [
+        (None, "is not there any more"),
+        (Some(b"no ROM".as_slice()), "cannot be used"),
+    ] {
+        let folder = Folder::with_pedrom();
+        let whole = fs::read(folder.0.join("ti-state")).unwrap();
+        let path = folder.0.join("ti-rom");
+        match rom {
+            Some(rom) => fs::write(&path, rom).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        let mut window = folder.new_window(Mode::TiCalculator, (340.0, 580.0));
+        let start = Instant::now();
+        while !says(&window, message) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{message}");
+            window.run_steps(2);
+        }
+        assert!(says(&window, "A copy of its memory is kept."));
+        window.state_mut().open_ti(pedrom().rom().to_vec());
+        settle(&mut window);
+        window.run_steps(3);
+        drop(window);
+        assert!(fs::read(folder.0.join("ti-state-unread-1")).unwrap() == whole);
+    }
+}
+
+#[test]
 fn reset_and_remove_ask_first() {
     let folder = Folder::with_pedrom();
     let mut window = folder.window();

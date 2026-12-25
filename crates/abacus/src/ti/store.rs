@@ -23,11 +23,11 @@ const HEADER: usize = 21;
 /// What was kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
-    /// The ROM as it was opened.
-    pub rom: Vec<u8>,
+    /// The ROM as it was opened. `None` if only its state is there.
+    pub rom: Option<Vec<u8>>,
     /// The state of a calculator with this ROM.
     pub state: Option<Vec<u8>>,
-    /// Whether there was a state that cannot be read. A copy of it is kept.
+    /// Whether there was a state that cannot be read, or not with this ROM. A copy of it is kept.
     pub is_damaged: bool,
 }
 
@@ -116,6 +116,12 @@ fn state_in(file: &[u8], rom: u64) -> Option<Vec<u8>> {
     is_ours.then(|| state.to_vec())
 }
 
+/// Whether there is a state in a file that cannot be used with this ROM.
+fn is_lost(file: &[u8], rom: u64) -> bool {
+    let has_state = Mark::read(file) == Mark::Unreadable || file.len() > HEADER;
+    has_state && state_in(file, rom).is_none()
+}
+
 /// Tells ROMs apart. This is the sum FNV-1a.
 fn sum(rom: &[u8]) -> u64 {
     rom.iter().fold(0xCBF2_9CE4_8422_2325, |sum, &byte| {
@@ -125,7 +131,7 @@ fn sum(rom: &[u8]) -> u64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod files {
-    use super::{Event, HEADER, Job, Kept, Mark, needed, state_in, sum};
+    use super::{Event, HEADER, Job, Kept, Mark, is_lost, needed, state_in, sum};
     use crate::files::keep_copy;
     use std::fs::{self, File};
     use std::io::{self, ErrorKind, Read, Write};
@@ -231,6 +237,8 @@ mod files {
         is_ours: bool,
         /// A new ROM that is not written yet. No state is written before it.
         pending: Option<Arc<[u8]>>,
+        /// Whether the state that is there needs a copy before it is replaced.
+        is_refused: bool,
     }
 
     /// Why a job was not done.
@@ -253,6 +261,7 @@ mod files {
                 known: Mark::Missing,
                 is_ours: true,
                 pending: None,
+                is_refused: false,
             }
         }
 
@@ -290,13 +299,15 @@ mod files {
             let rom = read(&self.path(ROM))?;
             let state = read(&self.path(STATE))?;
             self.known = state.as_deref().map_or(Mark::Missing, Mark::read);
-            let is_damaged = self.known == Mark::Unreadable;
+            self.rom = rom.as_deref().map_or(0, sum);
+            let is_damaged = state
+                .as_deref()
+                .is_some_and(|state| is_lost(state, self.rom));
             if is_damaged {
                 self.refuse()?;
             }
-            self.rom = rom.as_deref().map_or(0, sum);
             let state = state.and_then(|state| state_in(&state, self.rom));
-            Ok(rom.map(|rom| Kept {
+            Ok((rom.is_some() || is_damaged).then_some(Kept {
                 rom,
                 state,
                 is_damaged,
@@ -315,18 +326,21 @@ mod files {
         }
 
         fn follow(&mut self, job: Job) -> Result<(), Problem> {
+            // These are not forgotten if something fails. The next write makes up for them.
+            match &job {
+                Job::Replace(rom) => self.pending = Some(rom.clone()),
+                Job::Refuse => self.is_refused = true,
+                Job::Save(_) | Job::Remove => {}
+            }
             if self.mark()? != self.known {
                 return Err(Problem::Taken);
             }
             match job {
-                Job::Replace(rom) => {
-                    self.pending = Some(rom);
-                    self.save(&[])?;
-                }
+                Job::Replace(_) => self.save(&[])?,
                 Job::Save(state) => self.save(&state)?,
                 Job::Refuse => self.refuse()?,
                 Job::Remove => {
-                    self.pending = None;
+                    (self.pending, self.is_refused) = (None, false);
                     for name in [STATE, ROM] {
                         match fs::remove_file(self.path(name)) {
                             Err(error) if error.kind() != ErrorKind::NotFound => Err(error)?,
@@ -340,6 +354,9 @@ mod files {
         }
 
         fn save(&mut self, state: &[u8]) -> io::Result<()> {
+            if self.is_refused {
+                self.refuse()?;
+            }
             if let Some(rom) = &self.pending {
                 fs::create_dir_all(&self.folder)?;
                 // If it stops after this, the state is one for another ROM.
@@ -353,11 +370,14 @@ mod files {
             Ok(())
         }
 
-        fn refuse(&self) -> io::Result<()> {
-            let bytes = fs::read(self.path(STATE))?;
-            keep_copy(&self.folder, &bytes, |number| {
-                format!("{STATE}-unread-{number}")
-            })
+        fn refuse(&mut self) -> io::Result<()> {
+            if let Some(bytes) = read(&self.path(STATE))? {
+                keep_copy(&self.folder, &bytes, |number| {
+                    format!("{STATE}-unread-{number}")
+                })?;
+            }
+            self.is_refused = false;
+            Ok(())
         }
     }
 

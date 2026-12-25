@@ -319,17 +319,29 @@ impl TiMode {
                 store.refuse();
             }
         };
-        let mut ti = match Ti::open(kept.rom.into()) {
+        let mut is_damaged = kept.is_damaged;
+        let copied = "A copy of its memory is kept.";
+        let Some(rom) = kept.rom else {
+            self.message = Some(format!(
+                "The ROM of the calculator is not there any more. {copied}"
+            ));
+            return;
+        };
+        let mut ti = match Ti::open(rom.into()) {
             Ok(ti) => ti,
             Err(why) => {
+                let mut message = format!("The ROM that was kept cannot be used. {why}.");
                 if kept.state.is_some() {
                     refuse(&self.store);
+                    is_damaged = true;
                 }
-                self.message = Some(format!("The ROM that was kept cannot be used. {why}."));
+                if is_damaged {
+                    message = format!("{message} {copied}");
+                }
+                self.message = Some(message);
                 return;
             }
         };
-        let mut is_damaged = kept.is_damaged;
         if let Some(state) = kept.state
             && ti.load(&state).is_err()
         {
@@ -338,8 +350,8 @@ impl TiMode {
         }
         if is_damaged {
             self.message = Some(
-                "The memory of the calculator could not be read, so it starts anew. A copy of the \
-                 damaged file is kept."
+                "The memory of the calculator could not be read, so it starts anew. A copy of it \
+                 is kept."
                     .into(),
             );
         }

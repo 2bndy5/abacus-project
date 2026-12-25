@@ -57,7 +57,7 @@ fn next(store: &Store) -> Event {
 
 fn loaded(store: &Store) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     match next(store) {
-        Event::Loaded(kept) => kept.map(|Kept { rom, state, .. }| (rom, state)),
+        Event::Loaded(kept) => kept.map(|Kept { rom, state, .. }| (rom.unwrap(), state)),
         other => panic!("{other:?}"),
     }
 }
@@ -277,4 +277,106 @@ fn damage_is_told() {
     assert!(!is_damaged());
     fs::write(folder.0.join("ti-state"), b"something").unwrap();
     assert!(is_damaged());
+}
+
+/// A calculator that was used.
+fn used() -> Folder {
+    let folder = Folder::new();
+    with(&folder, |store| {
+        store.replace(b"old".as_slice().into());
+        store.save(b"old state".to_vec());
+    });
+    folder
+}
+
+/// A folder in the place of the file cannot be read. This puts one there for a while.
+fn while_unreadable(folder: &Folder, name: &str, does: impl FnOnce()) {
+    let (file, aside) = (folder.0.join(name), folder.0.join("aside"));
+    fs::rename(&file, &aside).unwrap();
+    fs::create_dir(&file).unwrap();
+    does();
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&aside, &file).unwrap();
+}
+
+/// Something else may have the state open just when another ROM is opened.
+#[test]
+fn a_new_rom_is_not_forgotten() {
+    let folder = used();
+    let mut store = folder.open();
+    loaded(&store);
+    while_unreadable(&folder, "ti-state", || {
+        store.replace(b"new".as_slice().into());
+        assert!(matches!(next(&store), Event::Failed(_)));
+    });
+    store.save(b"new state".to_vec());
+    store.finish();
+    assert_eq!(store.receive(), None);
+    let kept = Some((b"new".to_vec(), Some(b"new state".to_vec())));
+    assert_eq!(loaded(&folder.open()), kept);
+}
+
+/// The memory may be worth much, whatever has happened to the ROM.
+#[test]
+fn a_state_without_its_rom_is_kept() {
+    for is_missing in [false, true] {
+        let folder = used();
+        let whole = folder.read("ti-state");
+        let rom = folder.0.join("ti-rom");
+        if is_missing {
+            fs::remove_file(&rom).unwrap();
+        } else {
+            fs::write(&rom, b"olt").unwrap();
+        }
+        let mut store = folder.open();
+        let kept = Kept {
+            rom: (!is_missing).then(|| b"olt".to_vec()),
+            state: None,
+            is_damaged: true,
+        };
+        assert_eq!(next(&store), Event::Loaded(Some(kept)));
+        store.replace(b"old".as_slice().into());
+        store.save(b"fresh".to_vec());
+        store.finish();
+        assert_eq!(folder.read("ti-state-unread-1"), whole);
+        assert!(folder.read("ti-state").ends_with(b"fresh"));
+        assert_eq!(folder.names(), ["ti-rom", "ti-state", "ti-state-unread-1"]);
+    }
+}
+
+/// A full disk must not cost the only copy.
+#[test]
+fn a_refused_state_stays_until_it_is_copied() {
+    let folder = used();
+    let whole = folder.read("ti-state");
+    let mut store = folder.open();
+    loaded(&store);
+    // A folder there cannot be written as a file.
+    let blocked = folder.0.join("ti-state-unread-1");
+    fs::create_dir(&blocked).unwrap();
+    store.refuse();
+    assert!(matches!(next(&store), Event::Failed(_)));
+    store.save(b"fresh".to_vec());
+    assert!(matches!(next(&store), Event::Failed(_)));
+    assert_eq!(folder.read("ti-state"), whole);
+    fs::remove_dir(&blocked).unwrap();
+    store.save(b"fresher".to_vec());
+    store.finish();
+    assert_eq!(folder.read("ti-state-unread-1"), whole);
+    assert!(folder.read("ti-state").ends_with(b"fresher"));
+}
+
+#[test]
+fn a_state_that_cannot_be_opened_is_refused_later() {
+    let folder = used();
+    let whole = folder.read("ti-state");
+    let mut store = folder.open();
+    loaded(&store);
+    while_unreadable(&folder, "ti-state", || {
+        store.refuse();
+        assert!(matches!(next(&store), Event::Failed(_)));
+    });
+    store.save(b"fresh".to_vec());
+    store.finish();
+    assert_eq!(folder.read("ti-state-unread-1"), whole);
 }
