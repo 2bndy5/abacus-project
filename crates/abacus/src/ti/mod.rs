@@ -319,6 +319,11 @@ impl Ti {
         self.held = keys;
     }
 
+    /// The keys that are down.
+    pub fn held(&self) -> KeyMask {
+        self.held
+    }
+
     /// Presses keys and lets them go. They wait behind typed text.
     pub fn tap(&mut self, keys: KeyMask) {
         self.note_key();

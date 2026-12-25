@@ -4,7 +4,10 @@
 use abacus::session::{Action, Mode, Session, Settings, Theme};
 use abacus::ti::{Ti, keys};
 use abacus::ui::App;
-use eframe::egui::{Context, FontFamily, FontId, Rect, Shape, vec2};
+use eframe::egui::{
+    Context, Event, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Shape,
+    TouchDeviceId, TouchId, TouchPhase, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::sync::OnceLock;
@@ -269,4 +272,387 @@ fn pictures_of_the_ti_calculator() {
     take(second(), upright, Theme::Light, "second-light");
     take(pedrom(), (800.0, 360.0), Theme::Dark, "landscape");
     take(second(), (300.0, 460.0), Theme::Dark, "smallest");
+}
+
+/// Lets some seconds pass.
+fn wait(window: &mut Window, seconds: f64) {
+    window.run_steps((seconds / 0.01).ceil() as usize);
+}
+
+fn ti(window: &Window) -> &Ti {
+    window.state().ti().unwrap()
+}
+
+/// The screen above the status line, without the cursor, which blinks.
+fn still(ti: &Ti) -> Vec<Vec<bool>> {
+    let rows = ti.screen().pixels().chunks(160).take(90);
+    let rows = rows.map(|row| row.iter().map(|&pixel| pixel != 0).collect::<Vec<_>>());
+    let is_cursor = |row: &Vec<bool>| row.iter().filter(|&&is_dark| is_dark).count() == 6;
+    let rows = rows.map(|row| {
+        if is_cursor(&row) {
+            vec![false; 160]
+        } else {
+            row
+        }
+    });
+    rows.collect()
+}
+
+/// What the screen shows after these keys. A letter comes with alpha before it.
+fn after(keys: &[KeyMask]) -> Vec<Vec<bool>> {
+    let mut ti = pedrom();
+    for &key in keys {
+        ti.tap(key);
+        ti.run(0.2, || true);
+    }
+    ti.run(0.5, || true);
+    still(&ti)
+}
+
+fn upright(ti: Ti) -> Window {
+    window_with(ti, (340.0, 580.0), Theme::Dark)
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn touch(finger: u64, phase: TouchPhase, pos: Pos2) -> Event {
+    Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(finger),
+        phase,
+        pos,
+        force: None,
+    }
+}
+
+fn place(window: &Window, name: &str) -> Pos2 {
+    window.get_by_label(name).rect().center()
+}
+
+fn key_event(key: Key, pressed: bool, repeat: bool, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers,
+    }
+}
+
+/// Presses and releases a key of the computer, some steps apart.
+fn press(window: &mut Window, key: Key) {
+    window.event(key_event(key, true, false, Modifiers::NONE));
+    wait(window, 0.05);
+    window.event(key_event(key, false, false, Modifiers::NONE));
+    wait(window, 0.1);
+}
+
+const SUM: [(&str, KeyMask); 8] = [
+    ("1", KeyMask::D1),
+    ("2", KeyMask::D2),
+    ("Add", KeyMask::ADD),
+    ("3", KeyMask::D3),
+    ("4", KeyMask::D4),
+    ("Multiply", KeyMask::MUL),
+    ("5", KeyMask::D5),
+    ("ENTER", KeyMask::ENTER),
+];
+
+#[test]
+fn clicks_fingers_and_the_keyboard_do_the_same() {
+    let expected = after(&SUM.map(|(_, key)| key));
+    let mut window = upright(pedrom());
+    for (name, _) in SUM {
+        window.get_by_label(name).click();
+        wait(&mut window, 0.1);
+    }
+    wait(&mut window, 1.0);
+    assert!(still(ti(&window)) == expected, "clicks");
+
+    let mut window = upright(pedrom());
+    for (name, _) in SUM {
+        let pos = place(&window, name);
+        // As browsers tell it: the pointer first, and all of it within one frame.
+        for event in [
+            button(pos, true),
+            touch(0, TouchPhase::Start, pos),
+            button(pos, false),
+            touch(0, TouchPhase::End, pos),
+            Event::PointerGone,
+        ] {
+            window.event(event);
+        }
+        window.step();
+    }
+    wait(&mut window, 2.5);
+    assert!(still(ti(&window)) == expected, "fingers");
+
+    let mut window = upright(pedrom());
+    for character in "12+34*5".chars() {
+        window.event(Event::Text(character.into()));
+    }
+    press(&mut window, Key::Enter);
+    wait(&mut window, 2.5);
+    assert!(still(ti(&window)) == expected, "keyboard");
+}
+
+#[test]
+fn two_fingers_hold_two_keys() {
+    let mut window = upright(pedrom());
+    let (second, equals) = (place(&window, "2nd"), place(&window, "Equals"));
+    window.event(touch(0, TouchPhase::Start, second));
+    wait(&mut window, 0.2);
+    window.event(touch(1, TouchPhase::Start, equals));
+    // The system moves the mouse too.
+    window.event(button(equals, true));
+    wait(&mut window, 0.2);
+    assert_eq!(ti(&window).held(), KeyMask::SECOND | KeyMask::EQUALS);
+    window.event(touch(0, TouchPhase::End, second));
+    wait(&mut window, 0.1);
+    assert_eq!(ti(&window).held(), KeyMask::EQUALS);
+    window.event(touch(1, TouchPhase::Cancel, equals));
+    wait(&mut window, 0.1);
+    assert_eq!(ti(&window).held(), KeyMask::empty());
+}
+
+#[test]
+fn what_slides_off_a_key_lets_it_go() {
+    let mut window = upright(pedrom());
+    let (from, to) = (place(&window, "7"), place(&window, "8"));
+    window.event(touch(0, TouchPhase::Start, from));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::D7);
+    window.event(touch(0, TouchPhase::Move, from + vec2(5.0, 5.0)));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::D7);
+    for pos in [to, from] {
+        window.event(touch(0, TouchPhase::Move, pos));
+        window.step();
+        assert_eq!(ti(&window).held(), KeyMask::empty());
+    }
+    window.event(touch(0, TouchPhase::End, from));
+    window.event(button(from, true));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::D7);
+    for pos in [to, from] {
+        window.event(Event::PointerMoved(pos));
+        window.step();
+        assert_eq!(ti(&window).held(), KeyMask::empty());
+    }
+}
+
+#[test]
+fn keys_of_the_computer_are_held() {
+    let mut window = upright(pedrom());
+    for (key, mask) in [
+        (Key::Enter, KeyMask::ENTER),
+        (Key::Escape, KeyMask::ESC),
+        (Key::Backspace, KeyMask::BACKSPACE),
+        (Key::ArrowLeft, KeyMask::LEFT),
+        (Key::ArrowRight, KeyMask::RIGHT),
+        (Key::ArrowUp, KeyMask::UP),
+        (Key::ArrowDown, KeyMask::DOWN),
+        (Key::Delete, KeyMask::CLEAR),
+        (Key::Home, KeyMask::HOME),
+        (Key::End, KeyMask::ON),
+        (Key::F1, KeyMask::F1),
+        (Key::F2, KeyMask::F2),
+        (Key::F3, KeyMask::F3),
+        (Key::F4, KeyMask::F4),
+        (Key::F5, KeyMask::F5),
+        (Key::PageUp, KeyMask::SECOND),
+        (Key::PageDown, KeyMask::DIAMOND),
+        (Key::Insert, KeyMask::ALPHA),
+    ] {
+        window.event(key_event(key, true, false, Modifiers::NONE));
+        window.step();
+        assert_eq!(ti(&window).held(), mask, "{key:?}");
+        window.event(key_event(key, true, true, Modifiers::NONE));
+        window.step();
+        assert_eq!(ti(&window).held(), mask, "{key:?}");
+        window.event(key_event(key, false, false, Modifiers::NONE));
+        window.step();
+        assert_eq!(ti(&window).held(), KeyMask::empty(), "{key:?}");
+    }
+    // The next frames show that it is active.
+    let mut window = upright(pedrom());
+    press(&mut window, Key::PageUp);
+    window.get_by_label("F6");
+}
+
+#[test]
+fn text_that_repeats_is_typed_once() {
+    let mut window = upright(pedrom());
+    for repeat in [false, true, true, true] {
+        window.event(key_event(Key::Num7, true, repeat, Modifiers::NONE));
+        window.event(Event::Text("7".into()));
+        window.step();
+    }
+    window.event(key_event(Key::Num7, false, false, Modifiers::NONE));
+    window.event(key_event(Key::Num7, true, false, Modifiers::NONE));
+    window.event(Event::Text("7".into()));
+    wait(&mut window, 1.0);
+    assert!(still(ti(&window)) == after(&[KeyMask::D7, KeyMask::D7]));
+}
+
+/// Sets which modifier keys of the computer are down.
+fn hold_modifiers(window: &mut Window, modifiers: Modifiers) {
+    window.event(Event::ModifiersChanged(modifiers));
+    window.step();
+}
+
+#[test]
+fn shift_is_the_calculators_or_the_computers() {
+    // Tapped alone.
+    let mut window = upright(pedrom());
+    hold_modifiers(&mut window, Modifiers::SHIFT);
+    wait(&mut window, 0.1);
+    assert_eq!(ti(&window).active(), None);
+    hold_modifiers(&mut window, Modifiers::NONE);
+    wait(&mut window, 0.2);
+    assert_eq!(ti(&window).active(), Some(Modifier::Shift));
+
+    // With an arrow.
+    let mut window = upright(pedrom());
+    hold_modifiers(&mut window, Modifiers::SHIFT);
+    window.event(key_event(Key::ArrowLeft, true, false, Modifiers::SHIFT));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::SHIFT | KeyMask::LEFT);
+    window.event(key_event(Key::ArrowLeft, false, false, Modifiers::SHIFT));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::SHIFT);
+    hold_modifiers(&mut window, Modifiers::NONE);
+    assert_eq!(ti(&window).held(), KeyMask::empty());
+
+    // For a character.
+    let mut window = upright(pedrom());
+    hold_modifiers(&mut window, Modifiers::SHIFT);
+    window.event(key_event(Key::ShiftLeft, true, false, Modifiers::SHIFT));
+    window.event(key_event(Key::Num8, true, false, Modifiers::SHIFT));
+    window.event(Event::Text("(".into()));
+    window.step();
+    hold_modifiers(&mut window, Modifiers::NONE);
+    wait(&mut window, 0.5);
+    assert!(still(ti(&window)) == after(&[KeyMask::LPAREN]));
+    assert_eq!(ti(&window).active(), None);
+}
+
+#[test]
+fn further_function_keys_need_second() {
+    let mut window = upright(pedrom());
+    press(&mut window, Key::F6);
+    let mut expected = pedrom();
+    expected.type_key(KeyMask::F1, Some(Modifier::Second));
+    expected.run(1.0, || true);
+    wait(&mut window, 1.0);
+    assert!(still(ti(&window)) == still(&expected));
+}
+
+#[test]
+fn shortcuts_do_not_reach_the_calculator() {
+    let mut window = upright(pedrom());
+    let before = still(ti(&window));
+    for event in [
+        Event::Copy,
+        Event::Cut,
+        Event::Paste("7".into()),
+        key_event(Key::M, true, false, Modifiers::COMMAND),
+        key_event(Key::Enter, true, false, Modifiers::ALT),
+        key_event(Key::Num6, true, false, Modifiers::ALT),
+    ] {
+        window.event(event);
+        window.step();
+        assert_eq!(ti(&window).held(), KeyMask::empty());
+    }
+    wait(&mut window, 0.5);
+    assert!(still(ti(&window)) == before);
+    window.event(key_event(Key::Num1, true, false, Modifiers::ALT));
+    window.step();
+    assert_eq!(window.state().session().mode(), Mode::Standard);
+}
+
+#[test]
+fn it_works_without_a_mouse() {
+    let mut window = upright(pedrom());
+    while !window.get_by_label("7").accesskit_node().is_focused() {
+        window.key_press(Key::Tab);
+        window.step();
+    }
+    window.key_press(Key::Enter);
+    wait(&mut window, 0.2);
+    window.event(key_event(Key::Space, true, false, Modifiers::NONE));
+    window.event(Event::Text(" ".into()));
+    window.event(key_event(Key::Space, false, false, Modifiers::NONE));
+    wait(&mut window, 0.2);
+    // An arrow is the calculator's.
+    press(&mut window, Key::ArrowLeft);
+    assert!(window.get_by_label("7").accesskit_node().is_focused());
+    press(&mut window, Key::ArrowRight);
+    wait(&mut window, 1.0);
+    assert!(still(ti(&window)) == after(&[KeyMask::D7, KeyMask::D7]));
+}
+
+#[test]
+fn nothing_reaches_a_calculator_that_is_covered() {
+    let mut window = upright(pedrom());
+    let before = still(ti(&window));
+    window.event(touch(0, TouchPhase::Start, place(&window, "7")));
+    window.event(key_event(Key::PageUp, true, false, Modifiers::NONE));
+    window.step();
+    window.get_by_label("Menu").click();
+    window.run_steps(3);
+    window.get_by_label("Graphing");
+    assert_eq!(ti(&window).held(), KeyMask::empty());
+    window.event(Event::Text("8".into()));
+    // This closes the menu.
+    window.event(key_event(Key::Escape, true, false, Modifiers::NONE));
+    window.run_steps(3);
+    assert!(window.query_by_label("Graphing").is_none());
+    assert_eq!(ti(&window).held(), KeyMask::empty());
+
+    window.get_by_label("Menu").click();
+    window.run_steps(3);
+    window.get_by_label("Settings").click();
+    window.run_steps(3);
+    let clock = ti(&window).clock();
+    window.event(Event::Text("8".into()));
+    window.run_steps(20);
+    assert_eq!(ti(&window).clock(), clock);
+    window.event(key_event(Key::Escape, true, false, Modifiers::NONE));
+    window.event(key_event(Key::Escape, false, false, Modifiers::NONE));
+    window.run_steps(30);
+    window.get_by_label("ESC");
+    // Only the 7 and 2nd arrived.
+    assert!(still(ti(&window)) != before);
+    press(&mut window, Key::Backspace);
+    wait(&mut window, 0.5);
+}
+
+#[test]
+fn a_phone_never_shows_its_keyboard() {
+    let mut window = upright(pedrom());
+    let wants = |window: &Window| window.output().platform_output.ime.is_some();
+    for name in ["7", "2nd", "ENTRY"] {
+        assert!(!wants(&window));
+        let pos = place(&window, name);
+        window.event(touch(0, TouchPhase::Start, pos));
+        window.step();
+        assert!(!wants(&window));
+        window.event(touch(0, TouchPhase::End, pos));
+        wait(&mut window, 0.2);
+    }
+    // Also after a mode that asks for it, as it does without fingers.
+    let mut window = upright(pedrom());
+    for (key, is_wanted) in [(Key::Num1, true), (Key::Num6, false)] {
+        window.key_press_modifiers(Modifiers::ALT, key);
+        window.run_steps(5);
+        assert_eq!(wants(&window), is_wanted);
+    }
 }

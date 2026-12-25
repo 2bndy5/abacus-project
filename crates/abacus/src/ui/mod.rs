@@ -11,6 +11,8 @@ mod settings;
 mod shade;
 mod theme;
 mod ti;
+mod ti_input;
+mod ti_mode;
 mod units;
 mod words;
 
@@ -30,7 +32,7 @@ pub use panel::Panel;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
-use ti_emu_m68k::KeyMask;
+use ti_mode::TiMode;
 
 /// Where the state is saved.
 const STORAGE: &str = "abacus";
@@ -190,8 +192,7 @@ pub struct App {
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
-    ti: Option<Ti>,
-    ti_picture: ti::Picture,
+    ti: TiMode,
 }
 
 impl App {
@@ -241,8 +242,7 @@ impl App {
             view: View::default(),
             field: None,
             held: VecDeque::new(),
-            ti: None,
-            ti_picture: ti::Picture::default(),
+            ti: TiMode::default(),
         }
     }
 
@@ -256,13 +256,13 @@ impl App {
     /// Starts with a TI calculator that is not kept.
     #[must_use]
     pub fn with_ti(mut self, ti: Ti) -> Self {
-        self.ti = Some(ti);
+        self.ti = TiMode::with_ti(ti);
         self
     }
 
     /// The TI calculator.
     pub fn ti(&self) -> Option<&Ti> {
-        self.ti.as_ref()
+        self.ti.ti()
     }
 
     /// The state of the calculator.
@@ -491,10 +491,6 @@ impl App {
 
     /// Turns what was typed into actions, before the text field sees it.
     fn type_keys(&mut self, ctx: &Context) {
-        if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
-            self.type_in_ti(ctx);
-            return;
-        }
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
         let is_settings = self.view.is_settings;
@@ -569,22 +565,11 @@ impl App {
         self.catch_up(ctx, commands);
     }
 
-    /// Follows the shortcuts of Abacus. All else is for the calculator.
-    fn type_in_ti(&mut self, ctx: &Context) {
+    /// Hands the input to the calculator, and lets it run.
+    fn use_ti(&mut self, ctx: &Context, rect: Rect) {
         let line = display::line_id();
         ctx.memory_mut(|memory| memory.surrender_focus(line));
-        let commands = ctx.input(|input| {
-            let commands = input.events.iter().filter_map(|event| match event {
-                Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => shortcut(*key, *modifiers, Mode::TiCalculator),
-                _ => None,
-            });
-            commands.collect()
-        });
+        let commands = self.ti.update(ctx, rect);
         self.catch_up(ctx, commands);
     }
 
@@ -662,6 +647,22 @@ fn typed(text: &str, mode: Mode) -> Command {
     })
 }
 
+/// The shortcuts in this frame's input, if there is no line.
+fn shortcuts(ctx: &Context) -> Vec<Command> {
+    ctx.input(|input| {
+        let commands = input.events.iter().filter_map(|event| match event {
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => shortcut(*key, *modifiers, Mode::TiCalculator),
+            _ => None,
+        });
+        commands.collect()
+    })
+}
+
 /// What a key without a character does.
 fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
     let has_lists = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
@@ -724,11 +725,17 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let colors = theme::apply(&ctx, self.session.settings());
         self.receive(&ctx);
-        self.type_keys(&ctx);
-
         let window = ui.max_rect();
+        let inside = window.shrink(MARGIN);
+        if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
+            self.use_ti(&ctx, inside);
+        } else {
+            self.ti.pause();
+            self.type_keys(&ctx);
+        }
+
         ui.painter().rect_filled(window, 0.0, colors.background);
-        let commands = self.draw(ui, window.shrink(MARGIN), &colors);
+        let commands = self.draw(ui, inside, &colors);
         self.catch_up(&ctx, commands);
         self.hide_keyboard(&ctx);
         if let Some(job) = self.session.memory_job() {
@@ -796,10 +803,7 @@ impl App {
             self.view.is_open = false;
             let places = ti::places(rect);
             commands.extend(self.header(ui, places.header, colors));
-            if let Some(ti) = &self.ti {
-                ti::screen(ui, places.screen, ti, &mut self.ti_picture);
-                ti::keys(ui, &places, ti, KeyMask::empty(), colors);
-            }
+            self.ti.draw(ui, rect, colors);
             return commands;
         }
         if self.view.is_wide {
@@ -1025,7 +1029,7 @@ impl App {
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = units::quantity(ui, place, &self.session, colors).or(command);
-        } else if let Some(ti) = &self.ti
+        } else if let Some(ti) = self.ti.ti()
             && mode == Mode::TiCalculator
         {
             title(ui, rect, &ti.model().to_string(), colors);
