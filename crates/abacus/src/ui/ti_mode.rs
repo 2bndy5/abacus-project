@@ -87,6 +87,8 @@ pub struct TiMode {
     store: Option<Store>,
     /// A file that was opened before the kept calculator was there.
     early: Option<Contents>,
+    /// The file that Abacus was started with, until the kept calculator is there.
+    start: Option<Contents>,
     files: (Sender<File>, Receiver<File>),
     is_picking: bool,
     question: Option<Question>,
@@ -115,6 +117,7 @@ impl Default for TiMode {
             is_kept: false,
             store: None,
             early: None,
+            start: None,
             files: channel(),
             is_picking: false,
             question: None,
@@ -178,6 +181,11 @@ impl TiMode {
         }
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
+        if self.stage == Stage::Ready
+            && let Some(contents) = self.start.take()
+        {
+            self.go_on_with(contents);
+        }
         let escape = |input: &egui::InputState| input.key_pressed(Key::Escape);
         // It is a question, not a key of the calculator.
         let is_asked = self.question.is_some();
@@ -367,6 +375,21 @@ impl TiMode {
         match contents.and_then(|bytes| Ti::open(bytes.into())) {
             Ok(ti) => self.offer(ti),
             Err(why) => self.message = Some(format!("{why}.")),
+        }
+    }
+
+    /// Opens this file as soon as the kept calculator is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_with(&mut self, contents: Contents) {
+        self.start = Some(contents);
+    }
+
+    /// Opens a ROM, but goes on with the calculator if that has the same one.
+    fn go_on_with(&mut self, contents: Contents) {
+        let rom = self.ti.as_ref().map(|ti| &ti.rom()[..]);
+        let is_same = contents.as_ref().is_ok_and(|new| rom == Some(new));
+        if !is_same {
+            self.open(contents);
         }
     }
 

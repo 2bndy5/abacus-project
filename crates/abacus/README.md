@@ -72,6 +72,19 @@ line, but without the menus and the algebra of TI. Its [license](assets/pedrom/p
 `cargo install abacus-app` installs the program `abacus`, and `cargo binstall abacus-app` does so without building it.
 The programs are also at each [release](https://github.com/2bndy5/abacus-project/releases/latest).
 
+It starts in the mode from last time, or in the one you name:
+
+| On the web | On the command line |
+|---|---|
+| [`…/abacus-project/#graphing`](https://2bndy5.github.io/abacus-project/#graphing) | `abacus graphing` |
+
+The names are `standard`, `scientific`, `graphing`, `programmer`, `converter` and `ti-calc`. On the web, the address
+changes with the mode, so that it can be bookmarked.
+
+`abacus "path/to/my ti89.rom"` opens a ROM in the TI calculator, and so does dropping the file on the program's icon on
+Windows. If the calculator has the same ROM already, it goes on where it was. Otherwise Abacus asks before it replaces
+it. A file with the name of a mode needs its folder too, such as `./graphing`.
+
 From a copy of the repository:
 
 ```

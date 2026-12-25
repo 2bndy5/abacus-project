@@ -22,7 +22,7 @@ const ENDINGS: [&str; 6] = ["rom", "89u", "9xu", "v2u", "tib", "bin"];
 
 /// Reads a file, but not much more than a ROM can have.
 #[cfg(not(target_arch = "wasm32"))]
-fn read(path: &std::path::Path) -> Contents {
+pub fn read(path: &std::path::Path) -> Contents {
     use std::io::Read;
 
     let read = || {

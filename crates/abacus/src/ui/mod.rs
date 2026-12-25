@@ -22,6 +22,9 @@ use crate::session::{
     Action, Area, Base, Edit, Entry, GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode,
     Place, Session, Size, Worker,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::start::Start;
+use crate::start::{Address, Step};
 use crate::ti::Ti;
 use crate::ti::store::Store;
 use abacus_cas::AngleUnit;
@@ -211,6 +214,7 @@ pub struct App {
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
     ti: TiMode,
+    address: Address,
 }
 
 impl App {
@@ -264,6 +268,7 @@ impl App {
             field: None,
             held: VecDeque::new(),
             ti: TiMode::default(),
+            address: Address::default(),
         }
     }
 
@@ -272,6 +277,34 @@ impl App {
     pub fn for_touch(mut self) -> Self {
         self.view.is_touch = true;
         self
+    }
+
+    /// Begins with what the command line asks for.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn starting(mut self, start: Start) -> Self {
+        if let Some(mode) = start.mode {
+            self.session.act(Action::Mode(mode));
+        }
+        if let Some(rom) = start.rom {
+            self.ti.start_with(ti_files::read(&rom));
+        }
+        self
+    }
+
+    /// Changes the mode if the address of the page, from `#` on, was changed. If the mode was
+    /// changed instead, returns the new end of the address.
+    pub fn follow_address(&mut self, ctx: &Context, hash: &str) -> Option<String> {
+        let mode = self.view.full_mode.unwrap_or(self.session.mode());
+        match self.address.follow(hash, mode)? {
+            Step::Go(mode) => {
+                // They would hide it.
+                self.view.is_settings = false;
+                self.catch_up(ctx, vec![Command::Act(Action::Mode(mode))]);
+                None
+            }
+            Step::Write(hash) => Some(hash),
+        }
     }
 
     /// Starts with a TI calculator that is not kept.
@@ -797,6 +830,8 @@ impl eframe::App for App {
 
     /// Without a frame, this is all that happens.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(target_arch = "wasm32")]
+        self.use_address(ctx);
         if ctx.input(|input| input.viewport().visible()) == Some(false) {
             self.ti.pause();
         }
@@ -829,6 +864,24 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Keeps the address of the page and the mode the same. eframe draws a frame when the address
+    /// changes.
+    #[cfg(target_arch = "wasm32")]
+    fn use_address(&mut self, ctx: &Context) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let hash = window.location().hash().unwrap_or_default();
+        if let Some(hash) = self.follow_address(ctx, &hash)
+            && let Ok(history) = window.history()
+        {
+            // The button for going back leaves the page, not only the mode. The app also works if
+            // the browser refuses this.
+            let nothing = wasm_bindgen::JsValue::NULL;
+            let _ = history.replace_state_with_url(&nothing, "", Some(&hash));
+        }
+    }
+
     /// Draws everything. Returns what was pressed.
     fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let is_small = self.view.full_size.is_some();

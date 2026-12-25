@@ -3227,3 +3227,23 @@ fn pictures_of_low_windows() {
     click(&mut window, &["History"]);
     take(window, "history");
 }
+
+#[test]
+fn the_window_and_its_address_agree() {
+    let mut window = window_with((340.0, 580.0), Theme::Dark);
+    let follow = |window: &mut Window, hash: &str| {
+        let ctx = window.ctx.clone();
+        let written = window.state_mut().follow_address(&ctx, hash);
+        window.run_steps(3);
+        written
+    };
+    type_in(&mut window, "1+2");
+    click(&mut window, &["Menu", "Settings"]);
+    assert_eq!(follow(&mut window, "#graphing"), None);
+    assert_eq!(window.state().session().mode(), Mode::Graphing);
+    // The settings would hide it.
+    window.get_by_label("Graph");
+    act(&mut window, Action::Mode(Mode::Converter));
+    let written = follow(&mut window, "#graphing");
+    assert_eq!(written.as_deref(), Some("#converter"));
+}
