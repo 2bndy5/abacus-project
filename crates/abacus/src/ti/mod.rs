@@ -1,6 +1,8 @@
 //! A real TI calculator, without a window.
 
 pub mod keys;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod store;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
