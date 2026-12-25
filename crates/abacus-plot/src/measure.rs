@@ -348,17 +348,16 @@ impl Integral {
 
     fn divide(&mut self, from: f64, to: f64, mut breaks: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
         breaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        breaks.push((to, to));
         let mut parts = Vec::new();
         let mut start = from;
         for (end, next) in breaks {
-            // What is shorter than this has no weight.
             if end - start > 1e-13 * (to - from) {
                 parts.push((start, end));
+            } else if end > start {
+                self.add_short(start, end);
             }
             start = start.max(next);
-        }
-        if to - start > 1e-13 * (to - from) {
-            parts.push((start, to));
         }
         if parts.len() > MOST_PARTS {
             self.refused = Some(Refused::Unreliable);
@@ -540,6 +539,24 @@ impl Integral {
         let (one, other) = (self.by_exponents(part), self.by_halves(part));
         self.parts.push(one);
         self.apart += (one - other).abs() + self.noise(part, one);
+    }
+
+    /// Adds a part that is too short for the rules. At the top of a narrow peak, it still has some
+    /// weight.
+    fn add_short(&mut self, from: f64, to: f64) {
+        let [left, middle, right] = [from, f64::midpoint(from, to), to].map(|t| self.at(t));
+        if !middle.is_finite() {
+            return;
+        }
+        let spread = (left - middle).abs().max((right - middle).abs());
+        // Without a bound, the part can be about twice as large.
+        let spread = if spread.is_finite() {
+            spread
+        } else {
+            middle.abs()
+        };
+        self.parts.push(middle * (to - from));
+        self.apart += spread * (to - from);
     }
 
     /// What the errors of single values add up to. Both ways share these: near 0, for example,
