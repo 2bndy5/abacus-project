@@ -600,6 +600,7 @@ fn used() -> Keys {
         start_mode: None,
         digits: 20,
         history_limit: 50,
+        ti_speed: 1,
     }));
     session
 }
@@ -637,7 +638,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:4", "version:999", 1);
+    let newer = text.replacen("version:5", "version:999", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -924,8 +925,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:4", "version:999", [false, false]),
-        ("version:4", "version:\"four\"", [false, false]),
+        ("version:5", "version:999", [false, false]),
+        ("version:5", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -945,6 +946,7 @@ fn one_unreadable_part_does_not_cost_the_others() {
         (1, include_str!("saved-1.ron")),
         (2, include_str!("saved-2.ron")),
         (3, include_str!("saved-3.ron")),
+        (4, include_str!("saved-4.ron")),
     ] {
         assert!(Session::read(text).1, "{version}");
     }
@@ -971,4 +973,73 @@ fn memory_adds_up_in_order() {
     keys.act(Action::Edit(Clear));
     assert_eq!(memory(&keys), ["4"]);
     assert!(!keys.0.is_adding());
+}
+
+#[test]
+fn files_of_the_fourth_version_still_load() {
+    let session = Session::from_text(include_str!("saved-4.ron"));
+    assert_eq!(session.history().len(), 7);
+    assert_eq!(
+        (session.memory().len(), session.words().memory().len()),
+        (2, 1)
+    );
+    assert_eq!(session.pair().to.symbol(), "m");
+    assert_eq!(session.mode(), Mode::Programmer);
+    let expected = Settings {
+        theme: Theme::Light,
+        accent: [16, 124, 16],
+        start_mode: Some(Mode::Programmer),
+        digits: 24,
+        history_limit: 50,
+        ti_speed: 1,
+    };
+    assert_eq!(session.settings(), &expected);
+    let lines = session.graph().lines().iter();
+    let lines: Vec<_> = lines.map(|line| line.line().text()).collect();
+    assert_eq!(lines, ["r=sin(2θ)", "x^2-2"]);
+    assert_eq!(session.graph().lines()[0].range(), &["0", "π"]);
+    assert_eq!(session.graph().area().unwrap().edges()[1], "√(2)");
+}
+
+#[test]
+fn the_ti_calculator_leaves_the_others_alone() {
+    let mut keys = used();
+    keys.type_in("1+2");
+    let before = keys.0.to_text_in(Mode::Standard);
+    keys.0.act(Action::Mode(Mode::TiCalculator));
+    for action in [
+        Action::Edit(Insert("7".into())),
+        Action::Edit(Clear),
+        Action::Equals,
+        Action::Memory(MemoryKey::Store),
+        Action::Memory(MemoryKey::Clear),
+    ] {
+        assert!(keys.0.act(action).is_none());
+    }
+    assert_eq!(keys.0.copy(), None);
+    assert!(!keys.0.is_waiting() && !keys.0.is_working());
+    assert_eq!(keys.0.to_text_in(Mode::Standard), before);
+    keys.0.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.0.line().text(), "1+2");
+}
+
+#[test]
+fn the_speed_of_the_ti_calculator_is_kept() {
+    for (wanted, speed) in [(1, 1), (2, 2), (5, 5), (10, 10), (0, 1), (3, 1), (4_000, 1)] {
+        let mut session = Session::default();
+        session.act(Action::Mode(Mode::TiCalculator));
+        session.act(Action::Change(Settings {
+            ti_speed: wanted,
+            ..Settings::default()
+        }));
+        assert_eq!(session.settings().ti_speed, speed);
+        let session = Session::from_text(&session.to_text());
+        assert_eq!(
+            (session.mode(), session.settings().ti_speed),
+            (Mode::TiCalculator, speed)
+        );
+    }
+    let text = Session::default().to_text();
+    let text = text.replacen("ti_speed:1", "ti_speed:7", 1);
+    assert_eq!(Session::from_text(&text).settings().ti_speed, 1);
 }

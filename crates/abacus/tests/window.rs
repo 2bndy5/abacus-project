@@ -3049,3 +3049,39 @@ fn phone() -> Window {
     settle(&mut window);
     window
 }
+
+#[test]
+fn the_ti_calculator_is_a_mode() {
+    let mut window = window();
+    type_in(&mut window, "1/3");
+    click(&mut window, &["Menu", "TI calculator"]);
+    assert_eq!(window.state().session().mode(), Mode::TiCalculator);
+    assert!(window.query_by_label("Calculation").is_none());
+    type_in(&mut window, "7");
+    press(&mut window, Key::Escape);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::M);
+    window.event(Event::Paste("5".into()));
+    settle(&mut window);
+    assert!(window.state().session().memory().is_empty());
+    assert_eq!(copied(&mut window), None);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    settle(&mut window);
+    assert_eq!(line(&window), "1÷3");
+    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
+    settle(&mut window);
+    assert_eq!(window.state().session().mode(), Mode::TiCalculator);
+    let choice = "Start with the TI calculator";
+    click(&mut window, &["Menu", "Settings", choice]);
+    let settings = window.state().session().settings();
+    assert_eq!(settings.start_mode, Some(Mode::TiCalculator));
+}
+
+#[test]
+fn the_small_window_goes_back_to_the_ti_calculator() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::TiCalculator));
+    click(&mut window, &["Keep on top", "7"]);
+    assert_eq!(line(&window), "7");
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(window.state().session().mode(), Mode::TiCalculator);
+}

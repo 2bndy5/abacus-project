@@ -35,6 +35,9 @@ pub const DIGITS: RangeInclusive<usize> = 6..=50;
 /// How many entries the history can have.
 pub const HISTORY: RangeInclusive<usize> = 0..=1000;
 
+/// How many times as fast as the real one a TI calculator can be.
+pub const TI_SPEEDS: [u32; 4] = [1, 2, 5, 10];
+
 /// Which keys there are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -49,6 +52,8 @@ pub enum Mode {
     Converter,
     /// Curves in the plane.
     Graphing,
+    /// A real calculator, which has everything of its own.
+    TiCalculator,
 }
 
 /// Which colors the window has.
@@ -77,6 +82,8 @@ pub struct Settings {
     pub digits: usize,
     /// How many entries the history keeps, within [`HISTORY`].
     pub history_limit: usize,
+    /// How many times as fast as the real one the TI calculator is, one of [`TI_SPEEDS`].
+    pub ti_speed: u32,
 }
 
 impl Default for Settings {
@@ -87,6 +94,7 @@ impl Default for Settings {
             start_mode: None,
             digits: 16,
             history_limit: 200,
+            ti_speed: 1,
         }
     }
 }
@@ -96,6 +104,11 @@ impl Settings {
         Self {
             digits: self.digits.clamp(*DIGITS.start(), *DIGITS.end()),
             history_limit: self.history_limit.min(*HISTORY.end()),
+            ti_speed: if TI_SPEEDS.contains(&self.ti_speed) {
+                self.ti_speed
+            } else {
+                1
+            },
             ..self
         }
     }
@@ -362,6 +375,11 @@ impl Default for Session {
     }
 }
 
+/// Whether a mode has a line of its own, or none.
+fn is_apart(mode: Mode) -> bool {
+    matches!(mode, Mode::Programmer | Mode::Graphing | Mode::TiCalculator)
+}
+
 impl Session {
     /// The line of the mode that is on.
     pub fn line(&self) -> &Line {
@@ -407,7 +425,7 @@ impl Session {
 
     /// Whether the mode has a line of its own.
     fn is_apart(&self) -> bool {
-        self.is_programmer() || self.is_graphing()
+        is_apart(self.mode)
     }
 
     /// What stands below the line in standard and scientific mode.
@@ -516,7 +534,7 @@ impl Session {
             let answer = self.words.answer()?;
             return Some(answer.word.to_code(self.words.base));
         }
-        if self.is_graphing() {
+        if self.is_apart() {
             return None;
         }
         let answer = self.main_answer()?;
@@ -533,6 +551,11 @@ impl Session {
     /// outcome to [`Session::finish`].
     pub fn act(&mut self, action: Action) -> Option<Job> {
         match action {
+            Action::Edit(_) | Action::Equals | Action::Memory(_)
+                if self.mode == Mode::TiCalculator =>
+            {
+                None
+            }
             Action::Edit(edit) if self.is_programmer() => {
                 self.words.edit(&edit);
                 None
@@ -689,7 +712,6 @@ impl Session {
     }
 
     fn set_mode(&mut self, mode: Mode) {
-        let is_apart = |mode| matches!(mode, Mode::Programmer | Mode::Graphing);
         if mode != self.mode && (is_apart(mode) || is_apart(self.mode)) {
             // Undo must not bring back a line of the other mode.
             self.renames += 1;

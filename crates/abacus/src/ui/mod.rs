@@ -472,6 +472,10 @@ impl App {
 
     /// Turns what was typed into actions, before the text field sees it.
     fn type_keys(&mut self, ctx: &Context) {
+        if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
+            self.type_in_ti(ctx);
+            return;
+        }
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
         let is_settings = self.view.is_settings;
@@ -543,6 +547,25 @@ impl App {
             // The rest of it goes there too.
             ctx.memory_mut(|memory| memory.request_focus(line));
         }
+        self.catch_up(ctx, commands);
+    }
+
+    /// Follows the shortcuts of Abacus. All else is for the calculator.
+    fn type_in_ti(&mut self, ctx: &Context) {
+        let line = display::line_id();
+        ctx.memory_mut(|memory| memory.surrender_focus(line));
+        let commands = ctx.input(|input| {
+            let commands = input.events.iter().filter_map(|event| match event {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => shortcut(*key, *modifiers, Mode::TiCalculator),
+                _ => None,
+            });
+            commands.collect()
+        });
         self.catch_up(ctx, commands);
     }
 
@@ -622,7 +645,8 @@ fn typed(text: &str, mode: Mode) -> Command {
 
 /// What a key without a character does.
 fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
-    let action = if modifiers.command_only() && mode != Mode::Graphing {
+    let has_lists = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
+    let action = if modifiers.command_only() && has_lists {
         match key {
             Key::M => Action::Memory(MemoryKey::Store),
             Key::R => Action::Memory(MemoryKey::Recall(0)),
@@ -633,14 +657,18 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             _ => return None,
         }
     } else if modifiers.alt && !modifiers.ctrl && !modifiers.shift {
-        match key {
-            Key::Num1 => Action::Mode(Mode::Standard),
-            Key::Num2 => Action::Mode(Mode::Scientific),
-            Key::Num3 => Action::Mode(Mode::Graphing),
-            Key::Num4 => Action::Mode(Mode::Programmer),
-            Key::Num5 => Action::Mode(Mode::Converter),
-            _ => return None,
-        }
+        let digits = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ];
+        let index = digits.iter().position(|&digit| digit == key)?;
+        Action::Mode(MODES[index])
+    } else if mode == Mode::TiCalculator {
+        return None;
     } else if modifiers.is_none() {
         match key {
             Key::Enter => Action::Equals,
@@ -743,6 +771,12 @@ impl App {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.graphing(ui, below, colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::TiCalculator {
+            self.view.is_open = false;
+            let (header, _) = rect.split_top_bottom_at_y(rect.top() + 40.0);
+            commands.extend(self.header(ui, header, colors));
             return commands;
         }
         if self.view.is_wide {
@@ -957,7 +991,8 @@ impl App {
             }
             return command;
         }
-        if !self.view.is_wide && mode != Mode::Graphing && button(ui, icons::HISTORY, "History") {
+        let has_history = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
+        if !self.view.is_wide && has_history && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
         // A page in a browser cannot stay on top.
@@ -975,34 +1010,9 @@ impl App {
         let menu = menu.show(ui, square(rect.left_center()), colors);
         Popup::from_toggle_button_response(&menu).show(|ui| {
             let size = vec2(200.0, 36.0);
-            for (icon, name, item) in [
-                (
-                    "",
-                    mode_name(Mode::Standard),
-                    Command::Act(Action::Mode(Mode::Standard)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Scientific),
-                    Command::Act(Action::Mode(Mode::Scientific)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Graphing),
-                    Command::Act(Action::Mode(Mode::Graphing)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Programmer),
-                    Command::Act(Action::Mode(Mode::Programmer)),
-                ),
-                (
-                    "",
-                    mode_name(Mode::Converter),
-                    Command::Act(Action::Mode(Mode::Converter)),
-                ),
-                (icons::SETTINGS, "Settings", Command::Settings),
-            ] {
+            let modes = MODES.map(|mode| ("", mode_name(mode), Command::Act(Action::Mode(mode))));
+            let settings = (icons::SETTINGS, "Settings", Command::Settings);
+            for (icon, name, item) in modes.into_iter().chain([settings]) {
                 let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let button = Button::new(Label::Item(icon, name), name);
                 if button.show(ui, place, colors).clicked() {
@@ -1055,6 +1065,16 @@ impl App {
     }
 }
 
+/// The modes in the order of the menu, and of Alt with a digit.
+const MODES: [Mode; 6] = [
+    Mode::Standard,
+    Mode::Scientific,
+    Mode::Graphing,
+    Mode::Programmer,
+    Mode::Converter,
+    Mode::TiCalculator,
+];
+
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Standard => "Standard",
@@ -1062,6 +1082,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Programmer => "Programmer",
         Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
+        Mode::TiCalculator => "TI calculator",
     }
 }
 

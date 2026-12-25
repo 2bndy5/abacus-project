@@ -84,6 +84,11 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
             Some(Mode::Converter),
         ),
         ("Graphing", "Start in graphing mode", Some(Mode::Graphing)),
+        (
+            "TI calculator",
+            "Start with the TI calculator",
+            Some(Mode::TiCalculator),
+        ),
     ];
     choices(ui, &mut new.start_mode, &modes, 3, colors);
 
