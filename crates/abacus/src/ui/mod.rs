@@ -50,6 +50,8 @@ const SLOW: f64 = 0.15;
 const MARGIN: f32 = 4.0;
 /// From this width on, the lists are beside the keys.
 const WIDE: f32 = 600.0;
+/// From this width on, a window that is too low for everything has the keys beside the line.
+const BESIDE: f32 = 500.0;
 /// The smallest useful window.
 pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
 /// The window that stays on top, and how far it can shrink.
@@ -654,6 +656,16 @@ fn ends_typing(action: &Action) -> bool {
     }
 }
 
+/// Whether a window has no room for the keys below the line, but beside it.
+fn is_low(inside: Rect) -> bool {
+    inside.width() >= BESIDE && inside.height() + 2.0 * MARGIN < SMALLEST.y
+}
+
+/// Takes a row as high as those of the keys from the top of their place.
+fn above_keys(rect: Rect, rows: usize) -> (Rect, Rect) {
+    rect.split_top_bottom_at_y(rect.top() + (rect.height() / (rows + 1) as f32).round())
+}
+
 /// Gives the window its full size.
 fn resize(ctx: &Context, size: Vec2) {
     ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
@@ -844,6 +856,20 @@ impl App {
             commands.extend(self.ti.draw(ui, rect, colors));
             return commands;
         }
+        let mut side = None;
+        if !is_small && is_low(rect) {
+            // The lists have no room of their own here.
+            self.view.is_wide = false;
+            let width = (rect.width() * 0.42).max(230.0).round();
+            let (left, right) = rect.split_left_right_at_x(rect.left() + width);
+            rect = left;
+            let right = right.with_min_x(right.left() + 8.0);
+            if self.view.is_open {
+                // A list there does not run into the line.
+                ui.painter().rect_filled(right, 4.0, colors.panel);
+            }
+            side = Some(right);
+        }
         if self.view.is_wide {
             self.view.is_open = false;
             let width = (rect.width() * 0.4).clamp(240.0, 340.0);
@@ -874,22 +900,35 @@ impl App {
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.edit_line(ui, line, colors));
             let below = rect.with_min_y(line.bottom());
-            commands.extend(self.programmer(ui, below, colors));
+            commands.extend(self.programmer(ui, below, side, colors));
             return commands;
         }
         if !is_small && self.session.mode() == Mode::Converter {
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.edit_line(ui, line, colors));
             let below = rect.with_min_y(line.bottom());
-            commands.extend(self.converter(ui, below, colors));
+            commands.extend(self.converter(ui, below, side, colors));
             return commands;
         }
-        let height = (rect.height() * 0.24).clamp(84.0, 220.0);
+        let height = match side {
+            Some(_) => rect.bottom() - line.bottom() - 32.0,
+            None => (rect.height() * 0.24).clamp(84.0, 220.0),
+        };
         self.answer_area = take(height).shrink2(vec2(10.0, 2.0));
         let memory = (!is_small).then(|| take(32.0));
         let is_scientific = !is_small && self.session.mode() == Mode::Scientific;
-        let functions = is_scientific.then(|| take(32.0));
-        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+        let (functions, keys) = match side {
+            Some(side) if is_scientific => {
+                let (functions, keys) = above_keys(side, keypad::SCIENTIFIC.len());
+                (Some(functions), keys)
+            }
+            Some(side) => (None, side),
+            None => {
+                let functions = is_scientific.then(|| take(32.0));
+                let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+                (functions, keys)
+            }
+        };
 
         commands.extend(self.header(ui, header, colors));
         commands.extend(self.edit_line(ui, line, colors));
@@ -936,8 +975,14 @@ impl App {
         self.waiting_since.is_some_and(|since| now - since >= SLOW)
     }
 
-    /// Everything below the line in the converter.
-    fn converter(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+    /// Everything below the line in the converter. The keys may have a place beside it.
+    fn converter(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        side: Option<Rect>,
+        colors: &Colors,
+    ) -> Vec<Command> {
         let mut commands = Vec::new();
         let mut top = rect.top();
         let mut take = |height: f32| {
@@ -951,9 +996,11 @@ impl App {
         self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
         let to = take(30.0);
         let room = rect.height() - height - 60.0;
-        let rows = ((room - 180.0) / units::ROW).floor().clamp(3.0, 7.0);
+        let least = if side.is_some() { 0.0 } else { 180.0 };
+        let rows = ((room - least) / units::ROW).floor().clamp(3.0, 7.0);
         let list = take(rows * units::ROW);
-        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+        let below = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+        let keys = side.unwrap_or(below);
 
         let is_slow = self.is_slow(ui);
         let session = &self.session;
@@ -963,7 +1010,7 @@ impl App {
         display::converted(ui, self.answer_area, beside, session, is_slow, colors);
         commands.extend(self.copy_menu(ui, colors));
         if self.view.is_open {
-            let place = keys.with_min_y(list.top());
+            let place = side.unwrap_or(below.with_min_y(list.top()));
             commands.extend(panel::show(ui, place, self.view.panel, session, colors));
             return commands;
         }
@@ -973,8 +1020,14 @@ impl App {
         commands
     }
 
-    /// Everything below the line in programmer mode.
-    fn programmer(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+    /// Everything below the line in programmer mode. The keys may have a place beside it.
+    fn programmer(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        side: Option<Rect>,
+        colors: &Colors,
+    ) -> Vec<Command> {
         let mut commands = Vec::new();
         let mut top = rect.top();
         let mut take = |height: f32| {
@@ -983,11 +1036,22 @@ impl App {
             part
         };
         // Everything fits the smallest window. In taller ones, keys and answer grow.
-        let height = (0.15 * (rect.height() - 380.0) + 36.0).clamp(36.0, 140.0);
+        let height = match side {
+            Some(_) => rect.height() - 28.0 - words::BASES - 30.0,
+            None => 0.15 * (rect.height() - 380.0) + 36.0,
+        };
+        let height = height.clamp(36.0, 140.0);
         self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
         let notes = take(28.0).shrink2(vec2(10.0, 0.0));
-        let (bases, tools, menus) = (take(words::BASES), take(30.0), take(30.0));
-        let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+        let (bases, tools) = (take(words::BASES), take(30.0));
+        let (menus, keys) = match side {
+            Some(side) => above_keys(side, keypad::PROGRAMMER.len()),
+            None => {
+                let menus = take(30.0);
+                let keys = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
+                (menus, keys)
+            }
+        };
 
         words::answer(ui, self.answer_area, notes, &self.session, colors);
         commands.extend(self.copy_menu(ui, colors));

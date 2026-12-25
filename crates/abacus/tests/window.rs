@@ -3085,3 +3085,125 @@ fn the_small_window_goes_back_to_the_ti_calculator() {
     click(&mut window, &["Back to full view"]);
     assert_eq!(window.state().session().mode(), Mode::TiCalculator);
 }
+
+/// Phones on their side, with and without the bars of a browser, and a small one.
+const LOW: [(f32, f32); 3] = [(800.0, 360.0), (740.0, 290.0), (568.0, 280.0)];
+
+fn low(size: (f32, f32), mode: Mode) -> Window {
+    let mut window = window_with(size, Theme::Dark);
+    act(&mut window, Action::Mode(mode));
+    window
+}
+
+#[test]
+fn low_windows_have_the_keys_beside_the_line() {
+    let modes: [(Mode, Vec<&keypad::Key>, &[&str]); 4] = [
+        (
+            Mode::Standard,
+            keypad::STANDARD.iter().flatten().collect(),
+            &["Memory store", "History"],
+        ),
+        (
+            Mode::Scientific,
+            keypad::SCIENTIFIC.iter().flatten().collect(),
+            &["Memory store", "Angle unit: degrees", "Trigonometry"],
+        ),
+        (
+            Mode::Programmer,
+            keypad::PROGRAMMER.iter().flatten().collect(),
+            &["Memory store", "Bitwise"],
+        ),
+        (
+            Mode::Converter,
+            keypad::CONVERTER.iter().flatten().collect(),
+            &["Swap", "Yards: 1.27777"],
+        ),
+    ];
+    for size in LOW {
+        let whole = Rect::from_min_size(Default::default(), size.into());
+        for (mode, keys, others) in &modes {
+            let mut window = low(size, *mode);
+            type_in(&mut window, "12+34");
+            let line = window.get_by_label("Calculation").rect();
+            for key in keys {
+                let place = window.get_by_label(key.name).rect();
+                let name = format!("{mode:?} {size:?} {}: {place}", key.name);
+                assert!(whole.contains_rect(place), "{name}");
+                assert!(place.height() >= 28.0, "{name}");
+                assert!(place.left() >= line.right(), "{name}");
+            }
+            for name in *others {
+                let place = window.get_by_label_contains(name).rect();
+                assert!(whole.contains_rect(place), "{mode:?} {size:?} {name}");
+            }
+            let answer = window.state().answer_area();
+            assert!(answer.height() >= 36.0, "{mode:?} {size:?} {answer}");
+            for (text, place, visible) in painted(&window) {
+                let visible = visible.intersect(whole).expand(1.0);
+                assert!(
+                    visible.contains_rect(place) || !visible.intersects(place),
+                    "{mode:?} {size:?} {text} {place}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn low_windows_show_a_list_over_the_keys() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+    ] {
+        let mut window = low(LOW[1], mode);
+        type_in(&mut window, "1+2=");
+        let line = window.get_by_label("Calculation").rect();
+        click(&mut window, &["History"]);
+        assert!(window.query_by_label("Equals").is_none(), "{mode:?}");
+        assert_eq!(window.get_by_label("Calculation").rect(), line);
+        press(&mut window, Key::Escape);
+        window.get_by_label("Equals");
+    }
+}
+
+#[test]
+fn windows_that_are_not_low_have_the_keys_below_the_line() {
+    // The second one is wide, but too narrow for two columns.
+    for size in [(800.0, 460.0), (490.0, 440.0), (430.0, 440.0)] {
+        let window = low(size, Mode::Scientific);
+        let line = window.get_by_label("Calculation").rect();
+        let key = window.get_by_label("Pi").rect();
+        assert!(key.top() > line.bottom() && key.left() < line.right());
+    }
+}
+
+#[test]
+fn pictures_of_low_windows() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    let mut take = |mut window: Window, name: &str| {
+        window.snapshot(format!("low-{name}"));
+        all.extend_harness(&mut window);
+    };
+    for (mode, name) in [
+        (Mode::Standard, "standard"),
+        (Mode::Scientific, "scientific"),
+        (Mode::Programmer, "programmer"),
+        (Mode::Converter, "converter"),
+    ] {
+        let mut window = low(LOW[0], mode);
+        type_in(&mut window, "12+34");
+        take(window, name);
+    }
+    let mut window = low(LOW[2], Mode::Programmer);
+    type_in(&mut window, "12+34=");
+    take(window, "programmer-smallest");
+    let mut window = low(LOW[2], Mode::Scientific);
+    type_in(&mut window, "√(8)/6=");
+    take(window, "scientific-smallest");
+    let mut window = low(LOW[1], Mode::Scientific);
+    type_in(&mut window, "√(8)/6=1+2=");
+    click(&mut window, &["History"]);
+    take(window, "history");
+}
