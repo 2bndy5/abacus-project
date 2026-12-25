@@ -478,9 +478,9 @@ checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
 
 [[package]]
 name = "bitfield-struct"
-version = "0.12.1"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8769c4854c5ada2852ddf6fd09d15cf43d4c2aaeccb4de6432f5402f08a6003b"
+checksum = "3ca6739863c590881f038d033a146c51ddae239186a4327014839fd864f44ed5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1913,6 +1913,8 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "m68k-emu"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de07509c0b3b30bed23ee6da64f2b36a0a84e9def546ed527b86dacbda779440"
 dependencies = [
  "bitfield-struct",
 ]
@@ -3417,6 +3419,8 @@ dependencies = [
 [[package]]
 name = "ti-emu-m68k"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d868ce569860e7eae297c0f71061071ad491c223b1cfb0bf86def575e856fbae"
 dependencies = [
  "bitflags 2.13.2",
  "m68k-emu",

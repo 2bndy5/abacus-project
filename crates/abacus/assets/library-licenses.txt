@@ -204,7 +204,7 @@ Used by: Rust standard library, accesskit v0.25.2, accesskit_atspi_common v0.21.
    limitations under the License.
 
 --------------------------------------------------------------------------------
-Used by: bitfield-struct v0.12.1
+Used by: bitfield-struct v0.13.0
 
 MIT License
 

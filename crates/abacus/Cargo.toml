@@ -31,7 +31,7 @@ ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 web-time = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
-ti-emu-m68k = { version = "0.1.0", path = "../../../ti-emu-rs/ti-emu-m68k" }
+ti-emu-m68k = "0.1.0"
 
 [dependencies.eframe]
 version = "0.38"
