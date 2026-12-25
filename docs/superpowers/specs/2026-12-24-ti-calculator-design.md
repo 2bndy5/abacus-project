@@ -100,8 +100,10 @@ Measured on the owner's PC, for one frame of 60 in a second:
 - 2nd functions are gold, ◆ functions teal, letters purple. Each has a darker shade for the light theme.
 - **At rest,** a key shows its own label large, and the others small at the top.
 - **While a modifier is active,** the two labels swap places on each key that it changes: the new one is large, in its
-  color, and the key's own is small in its corner. Nothing else changes: no fill, no dimming, and keys without such a
-  label stay as they are (decided).
+  color, and the key's own is small in its corner. Keys without such a label stay as they are. Nothing is dimmed
+  (decided).
+- **The four modifier keys** are filled with their color while they are active, and have a border in it while they are not
+  (decided). ⇧ has no color of its own, so it takes that of the text. The fill is what Abacus does with 2nd already.
 - alpha shows small letters. ⇧ and the lock for capitals show capital letters, since that is what is typed.
 - Two keys can be held at the same time with two fingers, since games need that. A finger that slides off lets go.
 - Screen readers get the name of each key, with what it does now. The calculator's screen is only a picture to them.
