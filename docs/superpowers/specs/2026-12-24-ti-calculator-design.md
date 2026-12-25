@@ -118,7 +118,8 @@ Measured on the owner's PC, for one frame of 60 in a second:
 ### The computer's keyboard
 
 - Characters press the key with that label. If it is a second or alpha label, the modifier is pressed first, unless it is
-  active already. So `a`, `[` and `<` can simply be typed.
+  active already. So `a`, `[` and `<` can simply be typed. Another modifier that is active is ended first. TI's system
+  needs about a tenth of a second for each press, so what is typed faster waits.
 - Enter, Escape, Backspace and the arrows are themselves. Delete is CLEAR, Home is HOME, End is ON, F1 to F8 are F1 to F8.
   Page Up, Page Down, Shift and Insert are 2nd, ◆, ⇧ and alpha, and can be held. Shift that only makes a character, such
   as `(`, is not passed on.
@@ -164,14 +165,15 @@ Measured on the owner's PC, for one frame of 60 in a second:
   work can lose the last seconds, since browsers do not wait.
 - A state that cannot be read is kept under another name, as `app.ron` is, and the calculator starts from its ROM. A
   message says so.
+- If Abacus is open twice, the window that wrote last goes on, and the other says that it no longer saves.
 - If saving fails, for example in a private window, the mode still works and says that nothing will be kept.
 
 ## How it works
 
 - **`ti-emu-m68k`** gets one new function, which tells which modifier the status line shows. It belongs there, beside the
   tests with TI's systems, which only run on the owner's computer.
-- **`abacus`:** `session` gets the calculator without egui: loading, running for a time, keys, the labels of each key and
-  its state. New files in `ui` draw the screen and the keys, and turn fingers, mouse and keyboard into keys. A new file
+- **`abacus`:** a new module `ti`, beside `session`, holds the calculator without egui: loading, running for a time, keys,
+  the labels of each key and its state. New files in `ui` draw the screen and the keys, and turn fingers, mouse and keyboard into keys. A new file
   handles storage, once for files and once for browsers.
 - The calculator's keys are drawn by the same code as the others, extended by small labels.
 - **`abacus-icons`:** the arrows up, left and right as icons. The text fonts for signs get `⇧ ◆ ⇆ ▸ ∞ ∫ ∠ ≈ ␣ ⁻`.
