@@ -1,6 +1,6 @@
 [package]
 name = "abacus-app"
-version = "0.1.1"
+version = "0.1.2"
 description = "A calculator with exact answers"
 edition.workspace = true
 license.workspace = true
@@ -23,8 +23,8 @@ workspace = true
 
 [dependencies]
 abacus-cas = { version = "0.1.0", path = "../abacus-cas" }
-abacus-icons = { version = "0.1.0", path = "../abacus-icons" }
-abacus-plot = { version = "0.1.0", path = "../abacus-plot" }
+abacus-icons = { version = "0.1.1", path = "../abacus-icons" }
+abacus-plot = { version = "0.1.1", path = "../abacus-plot" }
 abacus-units = { version = "0.1.0", path = "../abacus-units" }
 abacus-words = { version = "0.1.0", path = "../abacus-words" }
 ron = "0.12"

@@ -1,6 +1,6 @@
 [package]
 name = "abacus-icons"
-version = "0.1.0"
+version = "0.1.1"
 description = "The Abacus icon font and the names of its icons"
 edition.workspace = true
 license = "GPL-3.0-or-later WITH Font-exception-2.0"
