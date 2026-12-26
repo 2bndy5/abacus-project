@@ -18,13 +18,17 @@ use std::time::{Duration, Instant};
 
 type Window = Harness<'static, App>;
 
+/// How many frames may pass until nothing moves. An answer from another thread wakes the window, and
+/// can come late on a busy computer.
+const MOST_STEPS: u64 = 100;
+
 fn window_with(size: (f32, f32), theme: Theme) -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(size.0, size.1))
         .with_os(eframe::egui::os::OperatingSystem::Windows)
         // As long as real frames, more or less.
         .with_step_dt(0.01)
-        .with_max_steps(100)
+        .with_max_steps(MOST_STEPS)
         .build_eframe(|cc| {
             let mut session = Session::default();
             let settings = Settings {
@@ -2794,6 +2798,7 @@ fn a_closed_bracket_shows_its_value_in_the_window() {
 fn restarted(storage: &Files) -> (Window, Files) {
     let mut window = Harness::builder()
         .with_size(vec2(340.0, 580.0))
+        .with_max_steps(MOST_STEPS)
         .build_eframe(|cc| App::with_storage(&cc.egui_ctx, Some(storage)));
     settle(&mut window);
     let mut after = Files(storage.0.clone());
@@ -3045,6 +3050,7 @@ fn a_finger_hides_the_keyboard_on_a_computer_too() {
 fn phone() -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(360.0, 640.0))
+        .with_max_steps(MOST_STEPS)
         .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
     settle(&mut window);
     window
