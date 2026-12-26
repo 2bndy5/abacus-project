@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.0...abacus-icons/v0.1.1) - 2026-12-26
+
+### 🚀 Added
+
+- Add a mode with a real TI-89 in [#37](https://github.com/2bndy5/abacus-project/pull/37)
+
 ## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-icons/v0.1.0) - 2026-12-24
 
 ### 🚀 Added

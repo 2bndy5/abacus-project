@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-plot/v0.1.0...abacus-plot/v0.1.1) - 2026-12-26
+
+### 🛠️ Fixed
+
+- Count everything at the top of narrow peaks in [#42](https://github.com/2bndy5/abacus-project/pull/42)
+
 ## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-plot/v0.1.0) - 2026-12-24
 
 ### 💥 Breaking changes
