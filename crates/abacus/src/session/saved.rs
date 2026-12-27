@@ -2,15 +2,18 @@
 
 use super::{
     Answer, Base, DecimalText, Entry, Exact, ExactEntry, Graph, Kind, Known, Mode, Pair, Plane,
-    Quantity, Session, Settings, Size, Value, WordEntry, answer::written,
+    Quantity, RatesFrom, Session, Settings, Size, Source, Value, WordEntry,
+    answer::written,
+    rates::{read_day, write_day},
 };
 use abacus_cas::{AngleUnit, Expr, Limits, parse};
 use ron::value::RawValue;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 /// Raised when an older Abacus could misread the file. The first version had no programmer mode, the
-/// second no converter, the third no graph, the fourth no TI calculator, and the fifth no dates.
-const VERSION: u32 = 6;
+/// second no converter, the third no graph, the fourth no TI calculator, the fifth no dates,
+/// and the sixth no currencies.
+const VERSION: u32 = 7;
 
 /// Taking factors out of a root is by far the slowest step. In a saved value, this was done.
 const ALREADY_TIDY: Limits = Limits {
@@ -144,7 +147,7 @@ struct SavedPair {
 
 #[derive(Serialize, Deserialize)]
 enum SavedLine {
-    Exact(SavedEntry),
+    Exact(Box<SavedEntry>),
     Word(SavedWordEntry),
 }
 
@@ -178,6 +181,9 @@ struct SavedEntry {
     /// Its units in the converter, and the answer in the second one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     converted: Option<(SavedPair, SavedAnswer)>,
+    /// The day of its exchange rates, and where they are from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rates: Option<(String, Source)>,
 }
 
 /// Exact values are saved the way the library writes them, with angles in radians.
@@ -375,7 +381,7 @@ impl SavedWordEntry {
 impl SavedLine {
     fn new(entry: &Entry) -> Self {
         match entry {
-            Entry::Exact(entry) => Self::Exact(SavedEntry::new(entry)),
+            Entry::Exact(entry) => Self::Exact(Box::new(SavedEntry::new(entry))),
             Entry::Word(entry) => Self::Word(SavedWordEntry::new(entry)),
         }
     }
@@ -448,6 +454,7 @@ impl SavedEntry {
             answer: SavedAnswer::new(&entry.answer),
             converted: (entry.converted.as_ref())
                 .map(|converted| (SavedPair::new(converted.0), SavedAnswer::new(&converted.1))),
+            rates: (entry.rates).map(|rates| (write_day(rates.day), rates.source)),
         }
     }
 
@@ -460,11 +467,19 @@ impl SavedEntry {
             Some((pair, answer)) => Some(Box::new((pair.read()?, answer.read()?))),
             None => None,
         };
+        let rates = match self.rates {
+            Some((day, source)) => Some(RatesFrom {
+                day: read_day(&day)?,
+                source,
+            }),
+            None => None,
+        };
         Some(ExactEntry {
             line: self.line,
             known: known.collect::<Option<_>>()?,
             answer: self.answer.read()?,
             converted,
+            rates,
         })
     }
 }

@@ -92,7 +92,7 @@ Tried on Windows: both sources answer, and a small program with it has 3 MB. All
 - It runs in a thread on computers, and with the browser's `fetch` on the web.
 - When rates arrive, a line that is not finished is converted again, and so is one that waited for them. A finished
   answer stays as it is, with its day (call).
-- An answer that comes after the source or the setting was changed is thrown away.
+- An answer that comes after another source was chosen, or after "Never", is thrown away.
 
 A table is only taken if
 
