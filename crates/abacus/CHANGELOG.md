@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.3](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.2...abacus-app/v0.1.3) - 2026-12-27
+
+### 🚀 Added
+
+- Show an abacus as the icon, also in browser tabs in [#51](https://github.com/2bndy5/abacus-project/pull/51)
+- Count open brackets, and ignore closing ones without a partner in [#50](https://github.com/2bndy5/abacus-project/pull/50)
+- Add a date calculator in [#53](https://github.com/2bndy5/abacus-project/pull/53)
+- Add currencies to the converter in [#55](https://github.com/2bndy5/abacus-project/pull/55)
+
+### 🛠️ Fixed
+
+- Keep a pasted closing bracket in [#54](https://github.com/2bndy5/abacus-project/pull/54)
+
 ## [0.1.2](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.1...abacus-app/v0.1.2) - 2026-12-26
 
 ### 🚀 Added
