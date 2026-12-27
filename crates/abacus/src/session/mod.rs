@@ -449,6 +449,21 @@ impl Session {
         self.is_waiting
     }
 
+    /// How many brackets the next key could close.
+    pub fn open_brackets(&self) -> usize {
+        let is_done = match self.mode {
+            Mode::Programmer => self.words.is_done,
+            Mode::Graphing => false,
+            _ => self.is_done,
+        };
+        // After an answer, the next key starts another line.
+        if is_done {
+            0
+        } else {
+            self.line().open_brackets()
+        }
+    }
+
     /// The part of the line whose value is shown in place of the answer, after a bracket was closed.
     pub fn closed(&self) -> Option<Range<usize>> {
         match self.mode {
@@ -919,7 +934,8 @@ impl Session {
     fn edit(&mut self, edit: &Edit) -> Option<Job> {
         let before = self.line.clone();
         if self.is_done {
-            if edit.is_space() {
+            // Neither can start a line.
+            if edit.is_space() || edit.is_closing() {
                 return None;
             }
             self.start_line(edit);

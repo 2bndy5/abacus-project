@@ -135,6 +135,77 @@ fn clicks_and_keys_do_the_same() {
     assert_eq!(line(&window), "");
 }
 
+/// What is typed before a key is tried. A closing bracket needs an open one.
+fn typed_before(key: &str, number: &str) -> String {
+    let open = if key == "Close bracket" { "(" } else { "" };
+    format!("{open}{number}")
+}
+
+/// The number on the key that opens a bracket.
+fn count_on_the_key(window: &Window) -> Option<String> {
+    let key = window.get_by_label("Open bracket").rect();
+    let on_key = painted(window).into_iter();
+    let mut on_key = on_key.filter(|(text, place, _)| key.contains_rect(*place) && text != "(");
+    on_key.next().map(|(text, ..)| text)
+}
+
+#[test]
+fn the_count_is_in_the_upper_corner_of_the_key() {
+    for size in [(300.0, 460.0), (340.0, 580.0), (800.0, 900.0)] {
+        for mode in [
+            Mode::Scientific,
+            Mode::Programmer,
+            Mode::Converter,
+            Mode::Graphing,
+        ] {
+            let mut window = window_with(size, Theme::Dark);
+            act(&mut window, Action::Mode(mode));
+            settle(&mut window);
+            if mode == Mode::Graphing {
+                click(&mut window, &["Keypad"]);
+            }
+            type_in(&mut window, &"(".repeat(12));
+            let key = window.get_by_label("Open bracket").rect();
+            let on_key = painted(&window).into_iter();
+            let on_key = on_key.filter(|(_, place, _)| key.contains_rect(*place));
+            let (brackets, counts): (Vec<_>, Vec<_>) = on_key.partition(|(text, ..)| text == "(");
+            let (bracket, count) = (brackets[0].1, counts[0].1);
+            assert_eq!(counts[0].0, "12");
+            assert!(!bracket.intersects(count), "{mode:?} {size:?}");
+            assert!(count.center().x > key.center().x, "{mode:?} {size:?}");
+            assert!(count.center().y < key.center().y - 2.0, "{mode:?} {size:?}");
+        }
+    }
+}
+
+#[test]
+fn the_key_counts_the_open_brackets() {
+    for mode in [
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+    ] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        settle(&mut window);
+        if mode == Mode::Graphing {
+            click(&mut window, &["Keypad"]);
+        }
+        assert_eq!(count_on_the_key(&window), None, "{mode:?}");
+        click(&mut window, &["Close bracket"]);
+        type_in(&mut window, ")");
+        assert_eq!(line(&window), "", "{mode:?}");
+        type_in(&mut window, "((1");
+        assert_eq!(count_on_the_key(&window).as_deref(), Some("2"), "{mode:?}");
+        click(&mut window, &["Close bracket"]);
+        assert_eq!(count_on_the_key(&window).as_deref(), Some("1"), "{mode:?}");
+        type_in(&mut window, "))");
+        assert_eq!(line(&window), "((1))", "{mode:?}");
+        assert_eq!(count_on_the_key(&window), None, "{mode:?}");
+    }
+}
+
 #[test]
 fn the_cursor_can_move() {
     let mut window = window();
@@ -441,7 +512,7 @@ fn every_key_works() {
             for key in [Some(key), second].into_iter().flatten() {
                 let mut window = window();
                 act(&mut window, Action::Mode(mode));
-                type_in(&mut window, "2");
+                type_in(&mut window, &typed_before(key.name, "2"));
                 if keypad::second(key).is_none()
                     && !rows.iter().flatten().any(|k| k.name == key.name)
                 {
@@ -860,7 +931,7 @@ fn every_programmer_key_works() {
         }
         let mut window = programmer();
         act(&mut window, Action::Base(Base::Hex));
-        type_in(&mut window, "1");
+        type_in(&mut window, &typed_before(key.name, "1"));
         let state = |window: &Window| {
             let session = window.state().session();
             (session.line().clone(), session.words().shown().clone())
@@ -1413,7 +1484,7 @@ fn units_are_chosen_from_menus() {
 fn every_key_of_the_converter_works() {
     for key in keypad::CONVERTER.iter().flatten() {
         let mut window = converter();
-        type_in(&mut window, "2");
+        type_in(&mut window, &typed_before(key.name, "2"));
         click(&mut window, &[key.name]);
         let expected = match key.name {
             "Backspace" | "Clear" => "",
@@ -1422,6 +1493,7 @@ fn every_key_of_the_converter_works() {
             "Divide" => "2÷",
             "Add" => "2+",
             "Subtract" => "2-",
+            "Close bracket" => "(2)",
             _ => match key.label {
                 keypad::Label::Text(text) => &format!("2{text}"),
                 label => panic!("{label:?}"),
@@ -2206,9 +2278,11 @@ fn every_key_of_the_graph_works() {
     assert!(smaller < height && smaller > 100.0);
     for key in keypad::GRAPHING.iter().flatten() {
         press(&mut window, Key::Escape);
+        type_in(&mut window, &typed_before(key.name, ""));
         click(&mut window, &[key.name]);
         let typed = line(&window);
         let shown = match key.label {
+            keypad::Label::Text(")") => "()",
             keypad::Label::Text(text) => text,
             _ => match key.name {
                 "Add" => "+",

@@ -1030,10 +1030,19 @@ impl App {
             commands.extend(self.functions(ui, functions, colors));
         }
         let is_second = self.view.is_second;
+        let open = self.session.open_brackets();
         commands.extend(if is_scientific {
-            keypad::grid(ui, keys, &keypad::SCIENTIFIC, is_second, |_| true, colors)
+            keypad::grid(
+                ui,
+                keys,
+                &keypad::SCIENTIFIC,
+                is_second,
+                |_| true,
+                open,
+                colors,
+            )
         } else {
-            keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, colors)
+            keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, open, colors)
         });
         commands
     }
@@ -1101,7 +1110,8 @@ impl App {
             return commands;
         }
         commands.extend(units::list(ui, list, session, is_slow, colors));
-        let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, colors);
+        let open = self.session.open_brackets();
+        let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
         commands.extend(keys);
         commands
     }
@@ -1162,7 +1172,8 @@ impl App {
         }
         let base = self.session.words().base();
         let is_on = |key: &keypad::Key| keypad::is_in_base(key, base);
-        let keys = keypad::grid(ui, keys, &keypad::PROGRAMMER, false, is_on, colors);
+        let open = self.session.open_brackets();
+        let keys = keypad::grid(ui, keys, &keypad::PROGRAMMER, false, is_on, open, colors);
         commands.extend(keys);
         commands
     }

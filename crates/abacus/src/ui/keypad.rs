@@ -504,13 +504,15 @@ pub fn cell(rect: Rect, columns: usize, rows: usize, column: usize, row: usize) 
     Rect::from_min_max(corner.round(), end.round())
 }
 
-/// Draws a grid of keys. Returns what was pressed. Keys that are not `on` are dimmed.
+/// Draws a grid of keys. Returns what was pressed. Keys that are not `on` are dimmed. The key that
+/// opens a bracket shows how many are `open`.
 pub fn grid<const N: usize>(
     ui: &mut Ui,
     rect: Rect,
     rows: &[[Key; N]],
     is_second: bool,
     is_on: impl Fn(&Key) -> bool,
+    open: usize,
     colors: &Colors,
 ) -> Option<Command> {
     let mut command = None;
@@ -528,9 +530,20 @@ pub fn grid<const N: usize>(
             if button.show(ui, place, colors).clicked() {
                 command = Some((key.action)());
             }
+            if key.name == OPEN.name && open > 0 {
+                count(ui, place, open, colors);
+            }
         }
     }
     command
+}
+
+/// Draws a small number in the upper right corner of a key.
+fn count(ui: &Ui, key: Rect, number: usize, colors: &Colors) {
+    let font = fonts::text((0.3 * key.height()).clamp(11.0, 15.0).round());
+    let corner = key.right_top() + vec2(-5.0, 2.0);
+    let painter = ui.painter();
+    painter.text(corner, Align2::RIGHT_TOP, number, font, colors.text);
 }
 
 /// Draws the memory keys. Returns what was pressed.

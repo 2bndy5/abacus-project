@@ -56,6 +56,48 @@ fn keys_edit_the_line() {
 }
 
 #[test]
+fn a_closing_bracket_needs_an_open_one_before_it() {
+    for (before, after) in [
+        ("|", "|"),
+        ("2|", "2|"),
+        ("(2+3)|", "(2+3)|"),
+        ("2)(3|", "2)(3)|"),
+        ("|(2", "|(2"),
+        ("(2|", "(2)|"),
+        ("sin((2)|", "sin((2))|"),
+        // The first one is in the wrong place, and is removed next.
+        ("(2+3|×4)", "(2+3)|×4)"),
+        ("([2+3]", "()|"),
+    ] {
+        assert_eq!(after_edit(before, &insert(")")), after, "{before}");
+    }
+    // Nothing happens to what is selected either.
+    let mut selected = line("[2+3]");
+    selected.edit(&insert(")"));
+    assert_eq!((selected.text(), selected.selection()), ("2+3", (0, 3)));
+    // Pasted text stays as it is, and `=` tells what is wrong with it.
+    assert_eq!(after_edit("|", &insert("2)")), "2)|");
+}
+
+#[test]
+fn a_closing_bracket_leaves_a_finished_line_alone() {
+    for mode in [Mode::Standard, Mode::Programmer] {
+        let mut keys = Keys::default();
+        keys.act(Action::Mode(mode));
+        keys.type_in("(1+2");
+        assert_eq!(keys.0.open_brackets(), 1);
+        keys.act(Action::Equals);
+        assert_eq!(keys.0.open_brackets(), 0, "the next key starts a line");
+        let answer = keys.0.copy();
+        keys.type_in(")");
+        assert_eq!(keys.0.line().text(), "(1+2", "{mode:?}");
+        assert_eq!(keys.0.copy(), answer, "{mode:?}");
+        keys.type_in("+1");
+        assert_eq!(keys.0.line().text(), "ans+1", "{mode:?}");
+    }
+}
+
+#[test]
 fn powers_act_on_the_item_before_the_cursor() {
     for (before, edit, after) in [
         ("2+3|", Square, "2+3^2|"),
@@ -378,7 +420,9 @@ fn unfinished_lines_are_only_mistakes_after_equals() {
         ("2é", "This character has no meaning here", 1..3),
         ("9^9^9^9", "The result is too large", 2..7),
     ] {
-        let mut session = keys(typed);
+        let mut session = Keys::default();
+        // Pasted, since a closing bracket without a partner cannot be typed.
+        session.act(Action::Edit(insert(typed)));
         assert_eq!(session.0.shown(), &Shown::Nothing, "{typed}");
         session.type_in("=");
         assert_eq!(session.mistake(), (message, Some(span)), "{typed}");

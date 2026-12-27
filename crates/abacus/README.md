@@ -11,7 +11,8 @@ You type a line of text, and the answer is drawn with real fractions and roots. 
 it. A `…` marks a decimal that is not exact.
 
 When you close a bracket, its value takes the place of the answer until you go on, and the rest of the line is dimmed
-meanwhile. The same goes for functions such as `sin(30)`.
+meanwhile. The same goes for functions such as `sin(30)`. The key `(` counts the brackets that
+are still open. While there are none, `)` does nothing.
 
 Programmer mode calculates with whole numbers of 8 to 64 bits, as a chip does. It shows the answer in four
 bases, and says so when a step did not fit. Bits can be seen and flipped. See

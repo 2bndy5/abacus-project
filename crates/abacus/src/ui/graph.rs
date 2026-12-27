@@ -168,7 +168,9 @@ impl App {
         if back.show(ui, place(5, 5), colors).clicked() {
             command = Some(Command::Act(Action::Edit(Edit::Backspace)));
         }
-        keypad::grid(ui, keys, &keypad::GRAPHING, false, |_| true, colors).or(command)
+        let field = self.field.as_ref().map(|(_, line)| line.open_brackets());
+        let open = field.unwrap_or_else(|| self.session.open_brackets());
+        keypad::grid(ui, keys, &keypad::GRAPHING, false, |_| true, open, colors).or(command)
     }
 
     /// The plane with its curves.
