@@ -13,7 +13,7 @@ pr_name = "chore: release{% if package and version %} {{ package }} v{{ version 
 [[package]]
 name = "abacus-app"
 # Who uses the app also wants to know what changed in its libraries.
-changelog_include = ["abacus-cas", "abacus-icons", "abacus-plot", "abacus-units", "abacus-words"]
+changelog_include = ["abacus-cas", "abacus-dates", "abacus-icons", "abacus-plot", "abacus-units", "abacus-words"]
 # The release workflow adds the programs, then publishes the draft.
 git_release_draft = true
 

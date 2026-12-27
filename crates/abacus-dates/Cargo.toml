@@ -1,0 +1,13 @@
+[package]
+name = "abacus-dates"
+version = "0.1.0"
+description = "Calculates with dates, and says when a day did not exist"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

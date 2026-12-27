@@ -48,6 +48,23 @@ Angles are always in radians here. Parametric and polar curves have a range, whi
 As everywhere, a `…` marks a number that is not exact. The digits before it are right, except that the last one is
 rounded.
 
+## Dates
+
+| The time between two dates | Some time before or after a date |
+|---|---|
+| ![Two months and two days](tests/snapshots/dates-difference-dark.png) | ![A month after 31 January](tests/snapshots/dates-add-dark.png) |
+
+The mode *Date* has two forms. Its title changes from one to the other.
+
+- Write a date as `2026-12-27`, `27 Dec 2026` or `Dec 27, 2026`, or choose it from the calendar beside the field. A date
+  such as `3/4/2026` is refused, since it means another day in some countries.
+- Years and months are added before days. If the month does not have the day, its last one is taken, and the answer says
+  so: a month after 31 January is 28 February, since "February has no day 31".
+- The second date is not counted, so from Monday to Tuesday is one day.
+- The years go from 1 to 9999. Before October 1582, people used another calendar, and the answer says that too.
+
+The dates are not kept when you close Abacus. It starts with today.
+
 ## A real TI-89
 
 | At rest | After 2nd |
@@ -79,8 +96,8 @@ It starts in the mode from last time, or in the one you name:
 |---|---|
 | [`…/abacus-project/#graphing`](https://2bndy5.github.io/abacus-project/#graphing) | `abacus graphing` |
 
-The names are `standard`, `scientific`, `graphing`, `programmer`, `converter` and `ti-calc`. On the web, the address
-changes with the mode, so that it can be bookmarked.
+The names are `standard`, `scientific`, `graphing`, `programmer`, `converter`, `ti-calc` and `date`. On the web, the
+address changes with the mode, so that it can be bookmarked.
 
 `abacus "path/to/my ti89.rom"` opens a ROM in the TI calculator, and so does dropping the file on the program's icon on
 Windows. If the calculator has the same ROM already, it goes on where it was. Otherwise Abacus asks before it replaces
@@ -121,9 +138,10 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
 | Ctrl+L | Clear the memory |
 | Ctrl+H | History |
-| Alt+1 to Alt+6 | Standard, scientific, graphing, programmer, converter, TI calculator |
+| Alt+1 to Alt+7 | Standard, scientific, graphing, programmer, converter, TI calculator, date |
 | Tab, then Space or Enter | Reach and press any key or menu |
 | Up, Down | Move in an open list of units |
+| Arrows | Go to another day or week in the calendar of a date |
 
 With the Tab key, the graph itself can be reached too. Then:
 

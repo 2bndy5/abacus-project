@@ -23,6 +23,7 @@ workspace = true
 
 [dependencies]
 abacus-cas = { version = "0.1.0", path = "../abacus-cas" }
+abacus-dates = { version = "0.1.0", path = "../abacus-dates" }
 abacus-icons = { version = "0.1.1", path = "../abacus-icons" }
 abacus-plot = { version = "0.1.1", path = "../abacus-plot" }
 abacus-units = { version = "0.1.0", path = "../abacus-units" }
@@ -32,6 +33,20 @@ serde = { version = "1", features = ["derive"] }
 web-time = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 ti-emu-m68k = "0.1.0"
+
+# Only for the date of today.
+[dependencies.jiff]
+version = "1.1"
+default-features = false
+features = [
+    "std",
+    "tz-system",
+    "tz-fat",
+    "tzdb-zoneinfo",
+    "tzdb-concatenated",
+    "tzdb-bundle-platform",
+    "js",
+]
 
 [dependencies.eframe]
 version = "0.38"

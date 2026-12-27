@@ -5,13 +5,14 @@ use abacus::session::Mode;
 use abacus::start::{Address, Start, Step, mode, name};
 use std::path::PathBuf;
 
-const NAMES: [(&str, Mode); 6] = [
+const NAMES: [(&str, Mode); 7] = [
     ("standard", Mode::Standard),
     ("scientific", Mode::Scientific),
     ("graphing", Mode::Graphing),
     ("programmer", Mode::Programmer),
     ("converter", Mode::Converter),
     ("ti-calc", Mode::TiCalculator),
+    ("date", Mode::Date),
 ];
 
 fn start(arguments: &[&str]) -> Start {

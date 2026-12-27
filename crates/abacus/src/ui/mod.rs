@@ -1,6 +1,7 @@
 //! The window.
 
 mod curves;
+mod dates;
 mod display;
 mod fonts;
 mod graph;
@@ -19,14 +20,15 @@ mod units;
 mod words;
 
 use crate::session::{
-    Action, Area, Base, Edit, Entry, GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode,
-    Place, Session, Size, Worker,
+    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Form, GraphAction, GraphJob,
+    Job, Line, MemoryJob, MemoryKey, Mode, Part, Place, Session, Size, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
 use crate::start::{Address, Step};
 use crate::ti::Ti;
 use crate::ti::store::Store;
+use crate::today::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
@@ -94,7 +96,7 @@ pub enum Command {
     Small,
     /// Shows the keys of graphing mode, or hides them.
     Keypad,
-    /// Starts typing in a field beside the lines of a graph.
+    /// Starts typing in a field.
     Field(Field),
     /// Ends that, or else clears the line.
     Leave,
@@ -106,9 +108,11 @@ pub enum Command {
     CopyText(String),
     /// Something for the TI calculator.
     Ti(TiCommand),
+    /// Writes the date of today in a field.
+    Today(DateField),
 }
 
-/// A field beside the lines of a graph.
+/// A field beside the lines of a graph, or in a form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     /// The start of the range of a curve.
@@ -119,6 +123,10 @@ pub enum Field {
     First,
     /// The second one.
     Second,
+    /// A date.
+    Date(DateField),
+    /// A part of the time that is added to a date.
+    Amount(Part),
 }
 
 /// What must be there before a command can be followed.
@@ -209,12 +217,16 @@ pub struct App {
     renames: u64,
     answer_area: Rect,
     view: View,
-    /// What is typed in a field of the graph, instead of its line.
+    /// What is typed in a field, instead of the line.
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
     ti: TiMode,
     address: Address,
+    /// Tests always have the same day.
+    today: Option<Date>,
+    /// The day where the calendar of a date is.
+    calendar: Date,
 }
 
 impl App {
@@ -248,7 +260,8 @@ impl App {
     }
 
     /// Prepares the window for a session.
-    pub fn with_session(ctx: &Context, session: Session) -> Self {
+    pub fn with_session(ctx: &Context, mut session: Session) -> Self {
+        session.act(Action::Dates(DatesAction::Today(today())));
         fonts::install(ctx);
         let wake = || {
             let ctx = ctx.clone();
@@ -269,7 +282,17 @@ impl App {
             held: VecDeque::new(),
             ti: TiMode::default(),
             address: Address::default(),
+            today: None,
+            calendar: Date::MIN,
         }
+    }
+
+    /// Takes another day for today.
+    #[must_use]
+    pub fn with_today(mut self, date: Date) -> Self {
+        self.today = Some(date);
+        self.session.act(Action::Dates(DatesAction::Today(date)));
+        self
     }
 
     /// Prepares for a device that is used with fingers, before the first touch tells.
@@ -430,6 +453,41 @@ impl App {
                 self.act(ctx, action);
             }
             Command::Keypad => view.is_keypad ^= true,
+            Command::Field(field @ (Field::Date(_) | Field::Amount(_))) => {
+                let dates = self.session.dates();
+                let text = match field {
+                    Field::Date(field) => dates.text(field),
+                    Field::Amount(part) => dates.amount(part).into(),
+                    _ => return,
+                };
+                // Typing replaces what is there.
+                let mut line = Line::new(&text);
+                line.edit(&Edit::Select {
+                    anchor: 0,
+                    cursor: text.len(),
+                });
+                self.set_field(ctx, Some((field, line)));
+                // There are no keys of ours for it. A phone opens its keyboard only if the field is
+                // there before the touch is over, not a frame later.
+                self.view.is_typing = true;
+                ctx.request_discard("a field was opened");
+            }
+            Command::Today(field) => {
+                let date = self.today.unwrap_or_else(today);
+                // It may be another day than at the start. The other date on the screen stays.
+                let dates = self.session.dates();
+                if date != dates.today() && dates.form() == Form::Difference {
+                    let others = [DateField::From, DateField::To].into_iter();
+                    let others = others.filter(|other| *other != field);
+                    let kept = others.filter_map(|other| Some((other, dates.date(other)?)));
+                    for (other, date) in kept.collect::<Vec<_>>() {
+                        self.act(ctx, Action::Dates(DatesAction::Set(other, date)));
+                    }
+                }
+                for action in [DatesAction::Today(date), DatesAction::Set(field, date)] {
+                    self.act(ctx, Action::Dates(action));
+                }
+            }
             Command::Field(field) => {
                 let graph = self.session.graph();
                 let range = graph.lines()[graph.chosen()].range();
@@ -438,7 +496,7 @@ impl App {
                     Field::From => &range[0],
                     Field::To => &range[1],
                     Field::First => edges[0],
-                    Field::Second => edges[1],
+                    _ => edges[1],
                 };
                 let line = Line::new(text);
                 self.set_field(ctx, Some((field, line)));
@@ -511,7 +569,19 @@ impl App {
         }
         self.field = field;
         display::forget_undo(ctx);
-        ctx.memory_mut(|memory| memory.request_focus(display::line_id()));
+        let line = display::line_id();
+        ctx.memory_mut(|memory| {
+            if self.has_line() {
+                memory.request_focus(line);
+            } else {
+                memory.surrender_focus(line);
+            }
+        });
+    }
+
+    /// Whether there is something to type in. A form has nothing until a field is chosen.
+    fn has_line(&self) -> bool {
+        self.session.mode() != Mode::Date || self.field.is_some()
     }
 
     fn edit_field(&mut self, ctx: &Context, edit: &Edit) {
@@ -520,6 +590,15 @@ impl App {
         };
         line.edit(edit);
         let (field, text) = (*field, line.text().to_string());
+        let form = match field {
+            Field::Date(field) => Some(DatesAction::Write(field, text.clone())),
+            Field::Amount(part) => Some(DatesAction::Amount(part, text.clone())),
+            _ => None,
+        };
+        if let Some(action) = form {
+            self.act(ctx, Action::Dates(action));
+            return;
+        }
         let graph = self.session.graph();
         let chosen = graph.chosen();
         let [from, to] = graph.lines()[chosen].range().clone();
@@ -530,7 +609,7 @@ impl App {
                 Field::From => GraphAction::Range(chosen, [text, to]),
                 Field::To => GraphAction::Range(chosen, [from, text]),
                 Field::First => GraphAction::Edge(0, text),
-                Field::Second => GraphAction::Edge(1, text),
+                _ => GraphAction::Edge(1, text),
             }),
         );
     }
@@ -561,7 +640,9 @@ impl App {
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
         let is_settings = self.view.is_settings;
-        if focused.is_none() && !is_settings {
+        if !self.has_line() {
+            ctx.memory_mut(|memory| memory.surrender_focus(line));
+        } else if focused.is_none() && !is_settings {
             ctx.memory_mut(|memory| memory.request_focus(line));
         }
         let is_on_key = focused.is_some_and(|id| id != line);
@@ -588,6 +669,11 @@ impl App {
                         pressed: true,
                         ..
                     } if mode == Mode::Graphing => Some(Command::Leave),
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } if mode == Mode::Date => Some(Command::Act(Action::Equals)),
                     _ if is_settings => None,
                     Event::Text(text) if is_on_graph && matches!(&**text, "+" | "-" | "−") => {
                         Some(graph::zoom(view, text == "+"))
@@ -687,7 +773,7 @@ impl App {
     }
 }
 
-/// Whether something ends typing in a field of the graph.
+/// Whether something ends typing in a field.
 fn ends_typing(action: &Action) -> bool {
     use GraphAction::{Add, Area, Choose, Derivative, Edge, Other, Remove};
     match action {
@@ -717,6 +803,9 @@ fn resize(ctx: &Context, size: Vec2) {
 
 /// What a typed character does.
 fn typed(text: &str, mode: Mode) -> Command {
+    if mode == Mode::Date {
+        return Command::Act(Action::Edit(Edit::Insert(text.into())));
+    }
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Root("√")),
@@ -741,9 +830,14 @@ fn shortcuts(ctx: &Context) -> Vec<Command> {
     })
 }
 
+/// Whether the mode has a memory and a history.
+fn has_lists(mode: Mode) -> bool {
+    !matches!(mode, Mode::Graphing | Mode::TiCalculator | Mode::Date)
+}
+
 /// What a key without a character does.
 fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
-    let has_lists = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
+    let has_lists = has_lists(mode);
     let action = if modifiers.command_only() && has_lists {
         match key {
             Key::M => Action::Memory(MemoryKey::Store),
@@ -762,6 +856,7 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Num4,
             Key::Num5,
             Key::Num6,
+            Key::Num7,
         ];
         let index = digits.iter().position(|&digit| digit == key)?;
         Action::Mode(MODES[index])
@@ -773,6 +868,7 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Escape => Action::Edit(Edit::Clear),
             Key::Backspace => Action::Edit(Edit::Backspace),
             Key::Delete => Action::Edit(Edit::Delete),
+            _ if mode == Mode::Date => return None,
             Key::F9 => Action::Edit(Edit::Negate),
             _ if mode == Mode::Programmer => match key {
                 Key::F5 => Action::Base(Base::Hex),
@@ -814,8 +910,8 @@ impl eframe::App for App {
 
         ui.painter().rect_filled(window, 0.0, colors.background);
         let commands = self.draw(ui, inside, &colors);
-        self.catch_up(&ctx, commands);
         self.hide_keyboard(&ctx);
+        self.catch_up(&ctx, commands);
         if let Some(job) = self.session.memory_job() {
             self.memory_worker.send(job);
         }
@@ -919,6 +1015,13 @@ impl App {
             };
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.ti.draw(ui, rect, colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::Date {
+            self.view.is_open = false;
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.dates(ui, below, is_low(rect), colors));
             return commands;
         }
         let mut side = None;
@@ -1045,6 +1148,25 @@ impl App {
         } else {
             keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, open, colors)
         });
+        commands
+    }
+
+    /// Everything below the title of the date calculator.
+    fn dates(&mut self, ui: &mut Ui, rect: Rect, is_low: bool, colors: &Colors) -> Vec<Command> {
+        let mut forms = dates::Forms {
+            session: &self.session,
+            active: self.field.as_ref(),
+            at: &mut self.calendar,
+            colors,
+        };
+        let (mut commands, answer) = forms.show(ui, rect, is_low);
+        self.answer_area = answer;
+        commands.extend(self.copy_menu(ui, colors));
+        let has_focus = ui.memory(|memory| memory.has_focus(display::line_id()));
+        if self.field.is_some() && !has_focus {
+            // Something else was pressed. A new field comes after this.
+            commands.insert(0, Command::Act(Action::Equals));
+        }
         commands
     }
 
@@ -1229,8 +1351,7 @@ impl App {
             }
             return command;
         }
-        let has_history = !matches!(mode, Mode::Graphing | Mode::TiCalculator);
-        if !self.view.is_wide && has_history && button(ui, icons::HISTORY, "History") {
+        if !self.view.is_wide && has_lists(mode) && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
         // A page in a browser cannot stay on top.
@@ -1243,6 +1364,9 @@ impl App {
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = units::quantity(ui, place, &self.session, colors).or(command);
+        } else if mode == Mode::Date {
+            let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+            command = dates::form(ui, place, &self.session, colors).or(command);
         } else if let Some(ti) = self.ti.ti()
             && mode == Mode::TiCalculator
         {
@@ -1318,13 +1442,14 @@ impl App {
 }
 
 /// The modes in the order of the menu, and of Alt with a digit.
-const MODES: [Mode; 6] = [
+const MODES: [Mode; 7] = [
     Mode::Standard,
     Mode::Scientific,
     Mode::Graphing,
     Mode::Programmer,
     Mode::Converter,
     Mode::TiCalculator,
+    Mode::Date,
 ];
 
 fn mode_name(mode: Mode) -> &'static str {
@@ -1335,6 +1460,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
         Mode::TiCalculator => "TI calculator",
+        Mode::Date => "Date",
     }
 }
 

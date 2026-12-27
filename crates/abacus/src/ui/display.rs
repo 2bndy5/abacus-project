@@ -39,6 +39,7 @@ pub fn line(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> Opti
         size: 20.0,
         mistake: mistake.and_then(|mistake| mistake.span.clone()),
         closed: session.closed(),
+        is_math: true,
     };
     edit(ui, rect, session.line(), look, colors)
 }
@@ -55,6 +56,8 @@ pub struct Look<'a> {
     pub mistake: Option<Range<usize>>,
     /// What the value below belongs to, if that is not the whole line.
     pub closed: Option<Range<usize>>,
+    /// Whether it is written with the signs of math, such as `÷`.
+    pub is_math: bool,
 }
 
 /// Shows any line for editing, in the one text field that the window has. Returns what was changed.
@@ -70,7 +73,14 @@ pub fn edit(
     let closed = look.closed.map(|span| visible(&text, &span));
 
     // A long line gets smaller before it starts to scroll.
-    let measure = |size| width(ui.ctx(), &shown_as(&text), fonts::text(size));
+    let shown = |text: &str| {
+        if look.is_math {
+            shown_as(text)
+        } else {
+            text.to_string()
+        }
+    };
+    let measure = |size| width(ui.ctx(), &shown(&text), fonts::text(size));
     let largest = look.size;
     let fits = largest * rect.width() / measure(largest).max(1.0);
     let size = fits.clamp((0.7 * largest).max(12.0), largest);
@@ -88,7 +98,7 @@ pub fn edit(
     TextEdit::store_state(ui.ctx(), line_id(), state);
 
     let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, _: f32| {
-        let text = shown_as(buffer.as_str());
+        let text = shown(buffer.as_str());
         let mut job = LayoutJob {
             break_on_newline: false,
             keep_trailing_whitespace: true,

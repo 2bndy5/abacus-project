@@ -42,8 +42,8 @@ change, say so and do not renew them.
 - **The app's package is `abacus-app`**, since `abacus` is taken on crates.io. Its folder, library and program are named
   `abacus`.
 - **No C in the build.** Check what a new dependency brings along, and whether it is needed at all.
-- **The libraries have no standard library** and depend on nothing of the app. `abacus-cas`, `abacus-plot`,
-  `abacus-units` and `abacus-words` must build for a Raspberry Pi Pico.
+- **The libraries have no standard library** and depend on nothing of the app. `abacus-cas`, `abacus-dates`,
+  `abacus-plot`, `abacus-units` and `abacus-words` must build for a Raspberry Pi Pico.
 - **Saved files stay readable.** After a change of the format, `tests/saved-*.ron` must still load. When an older
   version could misread the new format, raise `VERSION` in `session/saved.rs` and add a file for it.
 - **Nothing of TI in the repository:** no ROM, and no picture or text of its system. Pictures and tests use PedroM. The

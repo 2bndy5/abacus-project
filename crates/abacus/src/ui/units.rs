@@ -57,7 +57,7 @@ pub fn to(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> (Optio
 }
 
 /// Shows a choice that opens all others. Returns a new choice, and where the button is.
-fn menu<T: Copy + PartialEq>(
+pub(super) fn menu<T: Copy + PartialEq>(
     ui: &mut Ui,
     rect: Rect,
     (id, name): (&str, &str),

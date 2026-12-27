@@ -1,6 +1,7 @@
 //! Everything the calculator remembers, and how keys change it.
 
 mod answer;
+mod dates;
 mod graph;
 mod graph_work;
 mod line;
@@ -10,10 +11,12 @@ mod units;
 mod words;
 mod worker;
 
+pub use abacus_dates::Date;
 pub use abacus_plot::{Found, Look, Measured, Number, Plane, Refused, Slope, Special, TooMany};
 pub use abacus_units::{Quantity, Unit};
 pub use abacus_words::{Answer as WordAnswer, Base, Exact, Kind, Note, Size, Word};
 pub use answer::{Job, Known, Outcome, Value, calculate};
+pub use dates::{DateField, Dates, DatesAction, DatesAnswer, Form, Part};
 pub use graph::{Area, Asked, CURVES, Graph, GraphAction, GraphLine, Place, read_number};
 pub use graph_work::{GraphJob, GraphOutcome};
 pub use line::{Edit, Line};
@@ -54,6 +57,8 @@ pub enum Mode {
     Graphing,
     /// A real calculator, which has everything of its own.
     TiCalculator,
+    /// The time between dates, in a form.
+    Date,
 }
 
 /// Which colors the window has.
@@ -170,6 +175,8 @@ pub enum Action {
     ClearHistory,
     /// Changes the graph.
     Graph(GraphAction),
+    /// Changes the forms of the date calculator.
+    Dates(DatesAction),
 }
 
 /// An answer in its exact and decimal forms.
@@ -319,6 +326,7 @@ pub struct Session {
     words: Words,
     units: Units,
     graph: Graph,
+    dates: Dates,
     /// Whether the line is finished, but typing changes it: it came from the history, or its
     /// cursor was moved.
     is_recalled: bool,
@@ -361,6 +369,7 @@ impl Default for Session {
             words: Words::default(),
             units: Units::default(),
             graph: Graph::default(),
+            dates: Dates::default(),
             is_recalled: false,
             job_pair: None,
             left_pair: None,
@@ -377,7 +386,10 @@ impl Default for Session {
 
 /// Whether a mode has a line of its own, or none.
 fn is_apart(mode: Mode) -> bool {
-    matches!(mode, Mode::Programmer | Mode::Graphing | Mode::TiCalculator)
+    matches!(
+        mode,
+        Mode::Programmer | Mode::Graphing | Mode::TiCalculator | Mode::Date
+    )
 }
 
 impl Session {
@@ -386,6 +398,7 @@ impl Session {
         match self.mode {
             Mode::Programmer => &self.words.line,
             Mode::Graphing => self.graph.line(),
+            Mode::Date => &self.dates.line,
             _ => &self.line,
         }
     }
@@ -413,6 +426,11 @@ impl Session {
     /// The state of programmer mode.
     pub fn words(&self) -> &Words {
         &self.words
+    }
+
+    /// The forms of the date calculator.
+    pub fn dates(&self) -> &Dates {
+        &self.dates
     }
 
     fn is_programmer(&self) -> bool {
@@ -549,6 +567,9 @@ impl Session {
             let answer = self.words.answer()?;
             return Some(answer.word.to_code(self.words.base));
         }
+        if self.mode == Mode::Date {
+            return self.dates.answer().ok().map(|answer| answer.main);
+        }
         if self.is_apart() {
             return None;
         }
@@ -567,7 +588,7 @@ impl Session {
     pub fn act(&mut self, action: Action) -> Option<Job> {
         match action {
             Action::Edit(_) | Action::Equals | Action::Memory(_)
-                if self.mode == Mode::TiCalculator =>
+                if matches!(self.mode, Mode::TiCalculator | Mode::Date) =>
             {
                 None
             }
@@ -594,6 +615,10 @@ impl Session {
                 None
             }
             Action::Memory(_) if self.is_graphing() => None,
+            Action::Dates(action) => {
+                self.dates.act(action);
+                None
+            }
             Action::Graph(action) => {
                 let before = self.graph.chosen_id();
                 self.graph.act(action);
