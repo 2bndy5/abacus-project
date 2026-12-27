@@ -183,6 +183,8 @@ fn dates_are_read_in_forms_that_mean_one_day() {
         " 27  Dec  2026 ",
         // As `long` writes it.
         "Sunday, 27 December 2026",
+        "Sunday, 2026-12-27",
+        "sunday Dec 27, 2026",
     ] {
         assert_eq!(Date::read(text), Some(day), "{text}");
     }
@@ -205,6 +207,10 @@ fn dates_are_read_in_forms_that_mean_one_day() {
         "10000-01-01",
         "2026-012-27",
         "Monday, 27 December 2026",
+        "Monday, 2026-12-27",
+        "Sunday",
+        "Sunday, Sunday, 2026-12-27",
+        "Sunday, 27 Dec",
         "🙂🙂 27 Dec 2026",
     ] {
         assert_eq!(Date::read(text), None, "{text}");

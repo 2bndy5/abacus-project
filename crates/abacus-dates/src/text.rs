@@ -25,7 +25,7 @@ impl Date {
                 };
                 Self::new(read_year(year)?, month, read_small(day)?)
             }
-            [weekday, ref rest @ ..] if rest.len() == 3 => {
+            [weekday, ref rest @ ..] if matches!(rest.len(), 1 | 3) => {
                 let date = Self::read(&rest.join(" "))?;
                 let is_right = weekday.eq_ignore_ascii_case(date.weekday().name());
                 is_right.then_some(date)
