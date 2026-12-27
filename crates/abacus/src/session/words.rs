@@ -41,7 +41,7 @@ pub struct Words {
     /// The bracket that was just closed. Its value is shown until something else happens.
     pub(super) closed: Option<Range<usize>>,
     /// Whether the line is finished, so that typing starts the next one.
-    is_done: bool,
+    pub(super) is_done: bool,
     /// Whether the line was begun right after an answer. A typed `and` can go on from that.
     is_after_answer: bool,
     pub(super) base: Base,
@@ -263,7 +263,8 @@ impl Words {
     pub(super) fn edit(&mut self, edit: &Edit) {
         let before = self.line.clone();
         if self.is_done {
-            if edit.is_space() {
+            // Neither can start a line.
+            if edit.is_space() || edit.is_closing() {
                 return;
             }
             self.start_line(edit);

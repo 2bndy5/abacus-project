@@ -65,6 +65,11 @@ impl Edit {
     pub(super) fn is_space(&self) -> bool {
         matches!(self, Self::Insert(text) if text.trim().is_empty())
     }
+
+    /// Whether this types a closing bracket, and nothing else.
+    pub(super) fn is_closing(&self) -> bool {
+        matches!(self, Self::Insert(text) if text == ")")
+    }
 }
 
 impl Line {
@@ -87,9 +92,14 @@ impl Line {
         (self.anchor, self.cursor)
     }
 
+    /// How many brackets are open at the cursor.
+    pub fn open_brackets(&self) -> usize {
+        open_brackets(&self.text[..self.selected().start])
+    }
+
     /// The bracket that was just closed with this edit, with the function it belongs to.
     pub(super) fn closed_by(&self, edit: &Edit) -> Option<Range<usize>> {
-        if !matches!(edit, Edit::Insert(text) if text == ")") {
+        if !edit.is_closing() {
             return None;
         }
         let items = Items::before(self);
@@ -126,6 +136,8 @@ impl Line {
     pub fn edit(&mut self, edit: &Edit) {
         let selected = self.selected();
         match edit {
+            // It would have no partner. Pasted text stays as it is.
+            _ if edit.is_closing() && self.open_brackets() == 0 => {}
             Edit::Insert(text) => self.replace(selected, &text.replace(['\r', '\n', '\t'], " ")),
             Edit::Name(name) => {
                 let before = self.text[..selected.start].chars().next_back();
