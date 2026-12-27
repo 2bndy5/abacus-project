@@ -55,7 +55,7 @@ jobs:
           bindgen="$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
           cargo binstall --no-confirm "wasm-bindgen-cli@$bindgen"
           wasm-bindgen --target web --no-typescript --out-dir target/web target/wasm32-unknown-unknown/release/abacus.wasm
-          cp LICENSE crates/abacus/web/index.html target/web/
+          cp LICENSE crates/abacus/web/* target/web/
       - name: Keep the page for the deployment
         if: github.event_name == 'push'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

@@ -97,7 +97,7 @@ For a web page, install [`wasm-bindgen`](https://github.com/wasm-bindgen/wasm-bi
 ```
 cargo build --release -p abacus-app --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir target/web target/wasm32-unknown-unknown/release/abacus.wasm
-cp crates/abacus/web/index.html target/web/
+cp crates/abacus/web/* target/web/
 ```
 
 Serve `target/web` with any web server. In a browser, a slow calculation stops the page until it is done.

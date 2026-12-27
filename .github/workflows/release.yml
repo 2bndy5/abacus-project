@@ -124,7 +124,7 @@ jobs:
               bindgen="$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')"
               cargo binstall --no-confirm "wasm-bindgen-cli@$bindgen"
               wasm-bindgen --target web --no-typescript --out-dir "dist/$name" "$built/abacus.wasm"
-              cp crates/abacus/web/index.html "dist/$name/"
+              cp crates/abacus/web/* "dist/$name/"
               (cd dist && zip -qr "$name.zip" "$name")
               ;;
             *-windows-*)

@@ -24,7 +24,8 @@ Some changes need more:
 | the speed of `abacus-plot` | `cargo test --release -p abacus-plot --test speed -- --ignored` |
 | how the window looks | `UPDATE_SNAPSHOTS=1 cargo test -p abacus-app --test window pictures`, then look at each changed picture |
 | dependencies | `UPDATE_LICENSES=1 cargo test -p abacus-app --test licenses` |
-| an icon | `cargo run -p icon-builder`. Never edit the `.ttf` files or `icons.rs` by hand |
+| the icon of the app | `UPDATE_ICON=1 cargo test -p abacus-app --test logo` |
+| an icon of a key | `cargo run -p icon-builder`. Never edit the `.ttf` files or `icons.rs` by hand |
 | a workflow | `uvx zizmor --persona pedantic .` |
 
 Pictures differ a little between graphics drivers, so the CI skips them (`-- --skip pictures`). If they fail before your
