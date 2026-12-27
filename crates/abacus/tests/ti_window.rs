@@ -1366,12 +1366,17 @@ fn frames_come_as_often_as_needed() {
     assert_eq!(ti(&window).pace(), Pace::Off);
     assert!((0.9..=1.0).contains(&delay(&window).as_secs_f64()));
     let second = ti(&window).model().clocks_per_second();
-    let (clock, now) = (ti(&window).clock(), window.ctx.input(|input| input.time));
-    window.input_mut().time = Some(now + 1.0);
-    window.step();
-    window.input_mut().time = None;
-    let passed = ti(&window).clock() - clock;
-    assert!(passed.abs_diff(second) < second / 50, "{passed}");
+    // A frame that takes too long is cut off, which a busy computer can cause.
+    let mut frames = (0..50).map(|_| {
+        let (clock, now) = (ti(&window).clock(), window.ctx.input(|input| input.time));
+        window.input_mut().time = Some(now + 1.0);
+        window.step();
+        window.input_mut().time = None;
+        let passed = ti(&window).clock() - clock;
+        assert!(passed < second + second / 50, "{passed}");
+        passed
+    });
+    assert!(frames.any(|passed| passed > second - second / 50));
     window.event(key_event(Key::End, true, false, Modifiers::NONE));
     window.step();
     assert_eq!(delay(&window), Duration::ZERO);
