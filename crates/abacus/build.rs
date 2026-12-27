@@ -35,7 +35,7 @@ fn resources() -> Result<Vec<u8>, Box<dyn Error>> {
         .map(u16::to_le_bytes)
         .concat();
     for (id, size) in (1..).zip(SIZES) {
-        let image = bitmap(size);
+        let image = logo::bitmap(size);
         add(&mut file, ICON, id, &image)?;
         // A side of 256 is written as 0.
         let side = u8::try_from(size).unwrap_or(0);
@@ -67,21 +67,4 @@ fn add(file: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) -> Result<(), Box<dy
     file.extend(data);
     file.resize(file.len().next_multiple_of(4), 0);
     Ok(())
-}
-
-/// Writes one icon as a bitmap: a header, the pixels from the bottom up, and an unused mask.
-fn bitmap(size: i32) -> Vec<u8> {
-    let mut image = Vec::new();
-    // The height counts the mask too.
-    for number in [40, size, 2 * size, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
-        image.extend(number.to_le_bytes());
-    }
-    let rgba = logo::draw(size);
-    for row in rgba.chunks(4 * size as usize).rev() {
-        image.extend(row.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
-    }
-    // One bit for each pixel, in rows of whole groups of 32.
-    let row = (size as usize).div_ceil(32) * 4;
-    image.resize(image.len() + row * size as usize, 0);
-    image
 }
