@@ -178,6 +178,38 @@ fn the_count_is_in_the_upper_corner_of_the_key() {
     }
 }
 
+/// Only a key can be wrong by itself. What is pasted is not changed unseen.
+#[test]
+fn a_pasted_closing_bracket_stays() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+    ] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        settle(&mut window);
+        let paste = |window: &mut Window| {
+            window.event(Event::Paste(")".into()));
+            settle(window);
+        };
+        paste(&mut window);
+        assert_eq!(line(&window), ")", "{mode:?}");
+        press(&mut window, Key::Backspace);
+        type_in(&mut window, "2");
+        paste(&mut window);
+        assert_eq!(line(&window), "2)", "{mode:?}");
+        if mode != Mode::Graphing {
+            press(&mut window, Key::Backspace);
+            press(&mut window, Key::Enter);
+            paste(&mut window);
+            assert_eq!(line(&window), ")", "{mode:?}: after an answer");
+        }
+    }
+}
+
 #[test]
 fn the_key_counts_the_open_brackets() {
     for mode in [

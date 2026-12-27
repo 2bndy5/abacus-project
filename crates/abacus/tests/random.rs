@@ -23,7 +23,7 @@ fn edit() -> impl Strategy<Value = Edit> {
             .prop_map(|(text, anchor, cursor)| Write { text, anchor, cursor }),
         1 => proptest::sample::select(vec![Call("sin"), Root("√"), CallWith("mod")]),
         4 => proptest::sample::select(vec![
-            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent,
+            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Close,
         ]),
         1 => Just(Clear),
     ]

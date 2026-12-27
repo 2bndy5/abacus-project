@@ -935,7 +935,7 @@ impl Session {
         let before = self.line.clone();
         if self.is_done {
             // Neither can start a line.
-            if edit.is_space() || edit.is_closing() {
+            if edit.is_space() || *edit == Edit::Close {
                 return None;
             }
             self.start_line(edit);
@@ -980,7 +980,7 @@ impl Session {
             | Edit::Reciprocal
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
-            Edit::Name(_) | Edit::Call(_) | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Name(_) | Edit::Close | Edit::Call(_) | Edit::ClearEntry | Edit::Clear => "",
             Edit::Exponent
             | Edit::Backspace
             | Edit::Delete

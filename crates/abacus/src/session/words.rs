@@ -264,7 +264,7 @@ impl Words {
         let before = self.line.clone();
         if self.is_done {
             // Neither can start a line.
-            if edit.is_space() || edit.is_closing() {
+            if edit.is_space() || *edit == Edit::Close {
                 return;
             }
             self.start_line(edit);
@@ -290,7 +290,7 @@ impl Words {
             Edit::ClearEntry => clear_entry(&mut self.line),
             Edit::Backspace => backspace(&mut self.line),
             Edit::Name(name) => self.insert_name(name),
-            Edit::Delete | Edit::Clear | Edit::Select { .. } | Edit::Write { .. } => {
+            Edit::Close | Edit::Delete | Edit::Clear | Edit::Select { .. } | Edit::Write { .. } => {
                 self.line.edit(edit)
             }
             // They belong to the other modes.

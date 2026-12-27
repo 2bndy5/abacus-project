@@ -18,6 +18,8 @@ pub enum Edit {
     Insert(String),
     /// Types a name, with `×` in between if it would join a name or number before it.
     Name(String),
+    /// Types a closing bracket, if one is open. Pasted text is inserted instead, and stays as it is.
+    Close,
     /// Types a function's name and an opening bracket, or puts them around the selection.
     Call(&'static str),
     /// The same for a function of two values. It takes the item before the cursor as the first.
@@ -66,9 +68,9 @@ impl Edit {
         matches!(self, Self::Insert(text) if text.trim().is_empty())
     }
 
-    /// Whether this types a closing bracket, and nothing else.
-    pub(super) fn is_closing(&self) -> bool {
-        matches!(self, Self::Insert(text) if text == ")")
+    /// Whether this adds a closing bracket, and nothing else.
+    fn is_closing(&self) -> bool {
+        matches!(self, Self::Close) || matches!(self, Self::Insert(text) if text == ")")
     }
 }
 
@@ -136,8 +138,9 @@ impl Line {
     pub fn edit(&mut self, edit: &Edit) {
         let selected = self.selected();
         match edit {
-            // It would have no partner. Pasted text stays as it is.
-            _ if edit.is_closing() && self.open_brackets() == 0 => {}
+            // It would have no partner.
+            Edit::Close if self.open_brackets() == 0 => {}
+            Edit::Close => self.replace(selected, ")"),
             Edit::Insert(text) => self.replace(selected, &text.replace(['\r', '\n', '\t'], " ")),
             Edit::Name(name) => {
                 let before = self.text[..selected.start].chars().next_back();
