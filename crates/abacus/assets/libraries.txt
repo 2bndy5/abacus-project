@@ -120,6 +120,11 @@ hex v0.4.3 MIT OR Apache-2.0
 image v0.25.10 MIT OR Apache-2.0
 indexmap v2.15.0 Apache-2.0 OR MIT
 itertools v0.15.0 MIT OR Apache-2.0
+jiff v1.1.1 Unlicense OR MIT
+jiff-core v1.1.1 Unlicense OR MIT
+jiff-static v1.1.1 Unlicense OR MIT
+jiff-tzdb v1.0.0 Unlicense OR MIT
+jiff-tzdb-platform v1.0.0 Unlicense OR MIT
 jni v0.22.5 MIT OR Apache-2.0
 jni-macros v0.22.5 MIT OR Apache-2.0
 jni-sys v0.3.1 MIT OR Apache-2.0
@@ -188,6 +193,8 @@ png v0.18.1 MIT OR Apache-2.0
 polling v3.12.0 Apache-2.0 OR MIT
 pollster v1.0.3 MIT OR Apache-2.0
 polycool v0.4.0 MIT OR Apache-2.0
+portable-atomic v1.15.0 Apache-2.0 OR MIT
+portable-atomic-util v0.2.8 Apache-2.0 OR MIT
 proc-macro-crate v3.5.0 MIT OR Apache-2.0
 proc-macro2 v1.0.107 MIT OR Apache-2.0
 profiling v1.0.18 MIT OR Apache-2.0

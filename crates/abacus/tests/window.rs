@@ -2,8 +2,8 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::session::{
-    Action, Base, GraphAction, Kind, Look, Mode, Quantity, Session, Settings, Shown, Size, Theme,
-    WordShown,
+    Action, Base, Date, DateField, DatesAction, Form, GraphAction, Kind, Look, Mode, Quantity,
+    Session, Settings, Shown, Size, Theme, WordShown,
 };
 use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
@@ -3252,4 +3252,462 @@ fn the_window_and_its_address_agree() {
     act(&mut window, Action::Mode(Mode::Converter));
     let written = follow(&mut window, "#graphing");
     assert_eq!(written.as_deref(), Some("#converter"));
+}
+
+/// The date calculator on 27 December 2026.
+fn dates_with(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = Harness::builder()
+        .with_size(vec2(size.0, size.1))
+        .with_os(eframe::egui::os::OperatingSystem::Windows)
+        .with_step_dt(0.01)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| {
+            let mut session = Session::default();
+            let settings = Settings {
+                theme,
+                ..Settings::default()
+            };
+            session.act(Action::Change(settings));
+            session.act(Action::Mode(Mode::Date));
+            App::with_session(&cc.egui_ctx, session).with_today(day(2026, 12, 27))
+        });
+    settle(&mut window);
+    window
+}
+
+fn dates() -> Window {
+    dates_with((340.0, 580.0), Theme::Dark)
+}
+
+fn day(year: u16, month: u8, day: u8) -> Date {
+    Date::new(year, month, day).unwrap()
+}
+
+/// Presses a key together with others.
+fn chord(window: &mut Window, modifiers: Modifiers, key: Key) {
+    window.key_press_modifiers(modifiers, key);
+    settle(window);
+}
+
+/// Types in a field, as after a click on it.
+fn fill(window: &mut Window, field: &str, text: &str) {
+    // Nothing happens if no field is open.
+    press(window, Key::Escape);
+    let name = format!("{field}: ");
+    window.get_by_label_contains(&name).click();
+    settle(window);
+    window.event(Event::Paste(text.into()));
+    settle(window);
+}
+
+fn is_focused(window: &Window, name: &str) -> bool {
+    let node = window.query_by_label(name);
+    node.is_some_and(|node| node.accesskit_node().is_focused())
+}
+
+#[test]
+fn dates_are_a_mode() {
+    let mut window = window();
+    type_in(&mut window, "1+2");
+    let modes = [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Graphing,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::TiCalculator,
+        Mode::Date,
+    ];
+    let keys = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+    ];
+    for (mode, key) in modes.into_iter().zip(keys) {
+        chord(&mut window, Modifiers::ALT, key);
+        assert_eq!(window.state().session().mode(), mode);
+    }
+    window.get_by_label("Answer: Same date");
+    click(&mut window, &["Menu", "Standard"]);
+    assert_eq!(line(&window), "1+2");
+    click(
+        &mut window,
+        &["Menu", "Date", "Form: Difference", "Add or subtract"],
+    );
+    window.get_by_label("Form: Add or subtract");
+    window.get_by_label("Months: 0");
+    click(&mut window, &["Form: Add or subtract", "Difference"]);
+    window.get_by_label("Answer: Same date");
+    let choice = "Start with the date calculator";
+    click(&mut window, &["Menu", "Settings", choice]);
+    let settings = window.state().session().settings();
+    assert_eq!(settings.start_mode, Some(Mode::Date));
+}
+
+#[test]
+fn dates_are_typed_in_fields() {
+    let mut window = dates();
+    // It has no line, so this goes nowhere.
+    type_in(&mut window, "5");
+    click(&mut window, &["From: 27 Dec 2026"]);
+    type_in(&mut window, "2026-12-");
+    // The answer to the date before is gone.
+    window.get_by_label("Write a date as 2026-12-27 or 27 Dec 2026");
+    assert!(window.query_by_label_contains("Answer").is_none());
+    type_in(&mut window, "277");
+    press(&mut window, Key::Backspace);
+    press(&mut window, Key::Tab);
+    window.get_by_label("From: 27 Dec 2026");
+    assert!(is_focused(&window, "To"));
+    type_in(&mut window, "1 Mar 2027");
+    window.get_by_label("Answer: 2 months, 2 days");
+    window.get_by_label("64 days");
+    chord(&mut window, Modifiers::SHIFT, Key::Tab);
+    assert!(is_focused(&window, "From"));
+    window.get_by_label("To: 1 Mar 2027");
+    // Enter and Escape end typing too.
+    type_in(&mut window, "Mar 2, 2027");
+    press(&mut window, Key::Enter);
+    window.get_by_label("From: 2 Mar 2027");
+    window.get_by_label("Answer: 1 day");
+    click(&mut window, &["To: 1 Mar 2027"]);
+    type_in(&mut window, "3 march 2027");
+    press(&mut window, Key::Escape);
+    window.get_by_label("To: 3 Mar 2027");
+}
+
+#[test]
+fn a_click_elsewhere_ends_typing_a_date() {
+    let mut window = dates();
+    click(&mut window, &["To: 27 Dec 2026"]);
+    type_in(&mut window, "2026-12-28");
+    click(&mut window, &["Answer: 1 day"]);
+    window.get_by_label("To: 28 Dec 2026");
+    type_in(&mut window, "9");
+    window.get_by_label("Answer: 1 day");
+}
+
+#[test]
+fn what_is_no_date_stays_as_it_was_typed() {
+    let mut window = dates();
+    click(&mut window, &["To: 27 Dec 2026"]);
+    type_in(&mut window, "3/4/2027=");
+    press(&mut window, Key::Enter);
+    window.get_by_label("To: 3/4/2027=");
+    window.get_by_label("Write a date as 2026-12-27 or 27 Dec 2026");
+    assert_eq!(copied(&mut window), None);
+}
+
+#[test]
+fn a_day_is_chosen_from_a_month() {
+    let mut window = dates();
+    click(
+        &mut window,
+        &["Calendar for To", "Monday, 28 December 2026"],
+    );
+    window.get_by_label("Answer: 1 day");
+    assert!(window.query_by_label("Month after").is_none(), "it closes");
+    click(&mut window, &["Calendar for To", "Month after"]);
+    window.get_by_label("Thursday, 28 January 2027");
+    click(
+        &mut window,
+        &["Year after", "Month before", "Month before", "Year before"],
+    );
+    click(&mut window, &["Monday, 30 November 2026"]);
+    window.get_by_label("To: 30 Nov 2026");
+    click(&mut window, &["Calendar for To", "Today"]);
+    window.get_by_label("Answer: Same date");
+
+    for (text, before, after) in [("0001-01-31", true, false), ("9999-12-01", false, true)] {
+        fill(&mut window, "From", text);
+        click(&mut window, &["Calendar for From"]);
+        for (name, is_off) in [
+            ("Month before", before),
+            ("Year before", before),
+            ("Month after", after),
+            ("Year after", after),
+        ] {
+            assert_eq!(is_disabled(&window, name), is_off, "{text} {name}");
+        }
+        press(&mut window, Key::Escape);
+        assert!(window.query_by_label("Month after").is_none());
+    }
+    // From what is no date, it begins with today.
+    fill(&mut window, "From", "soon");
+    click(&mut window, &["Calendar for From"]);
+    window.get_by_label("Sunday, 27 December 2026");
+}
+
+#[test]
+fn time_is_added_and_subtracted() {
+    let mut window = dates();
+    click(&mut window, &["Form: Difference", "Add or subtract"]);
+    window.get_by_label("Answer: Sunday, 27 December 2026");
+    fill(&mut window, "From", "31 Jan 2027");
+    fill(&mut window, "Months", "1");
+    window.get_by_label("Answer: Sunday, 28 February 2027");
+    window.get_by_label("February has no day 31");
+    fill(&mut window, "From", "30 Apr 2027");
+    fill(&mut window, "Months", "2");
+    click(&mut window, &["Subtract"]);
+    window.get_by_label("Answer: Sunday, 28 February 2027");
+    window.get_by_label("February has no day 30");
+    click(&mut window, &["Add"]);
+    window.get_by_label("Answer: Wednesday, 30 June 2027");
+    fill(&mut window, "Days", "-1a2");
+    window.get_by_label("Days");
+    press(&mut window, Key::Enter);
+    window.get_by_label("Days: 12");
+    // An eighth digit is refused, and does not push out another.
+    fill(&mut window, "Days", "9999999");
+    press(&mut window, Key::Home);
+    type_in(&mut window, "8");
+    press(&mut window, Key::Enter);
+    window.get_by_label("Days: 9999999");
+    window.get_by_label("The years go from 1 to 9999");
+}
+
+#[test]
+fn dates_work_without_a_mouse() {
+    let mut window = dates();
+    tab_to(&mut window, "Form: Difference");
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::Enter);
+    tab_to(&mut window, "From");
+    type_in(&mut window, "31 Jan 2027");
+    tab_to(&mut window, "Add");
+    tab_to(&mut window, "Months");
+    type_in(&mut window, "1");
+    window.get_by_label("Answer: Sunday, 28 February 2027");
+    tab_to(&mut window, "Subtract");
+    press(&mut window, Key::Space);
+    window.get_by_label("Answer: Thursday, 31 December 2026");
+    tab_to(&mut window, "Calendar for From");
+    press(&mut window, Key::Enter);
+    assert!(is_focused(&window, "Sunday, 31 January 2027"));
+    press(&mut window, Key::ArrowRight);
+    assert!(is_focused(&window, "Monday, 1 February 2027"));
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::ArrowLeft);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::ArrowUp);
+    assert!(is_focused(&window, "Sunday, 24 January 2027"));
+    press(&mut window, Key::Enter);
+    window.get_by_label("From: 24 Jan 2027");
+    for name in ["Month before", "Year after", "Today"] {
+        tab_to(&mut window, "Calendar for From");
+        press(&mut window, Key::Space);
+        tab_to(&mut window, name);
+        press(&mut window, Key::Escape);
+    }
+}
+
+#[test]
+fn arrows_stop_at_the_ends_of_the_calendar() {
+    let mut window = dates();
+    for (text, key, name) in [
+        ("0001-01-01", Key::ArrowUp, "Monday, 1 January 0001"),
+        ("9999-12-31", Key::ArrowRight, "Friday, 31 December 9999"),
+    ] {
+        fill(&mut window, "To", text);
+        tab_to(&mut window, "Calendar for To");
+        press(&mut window, Key::Enter);
+        press(&mut window, key);
+        assert!(is_focused(&window, name), "{name}");
+        press(&mut window, Key::Enter);
+    }
+}
+
+#[test]
+fn typing_a_date_does_not_reach_other_lines() {
+    let mut window = dates();
+    for by_form in [false, true] {
+        fill(&mut window, "From", "27 D");
+        if by_form {
+            click(&mut window, &["Form: Difference", "Add or subtract"]);
+            type_in(&mut window, "7");
+            window.get_by_label("Answer: Sunday, 27 December 2026");
+        } else {
+            window.key_press_modifiers(Modifiers::ALT, Key::Num1);
+            window.event(Event::Text("6".into()));
+            settle(&mut window);
+            assert_eq!(line(&window), "6");
+            type_in(&mut window, "7");
+            assert_eq!(line(&window), "67");
+            press(&mut window, Key::Escape);
+            chord(&mut window, Modifiers::ALT, Key::Num7);
+        }
+    }
+    chord(&mut window, Modifiers::ALT, Key::Num1);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn dates_have_no_memory_and_no_history() {
+    let mut window = dates();
+    let before = window.state().session().to_text();
+    for is_typing in [false, true] {
+        if is_typing {
+            click(&mut window, &["From: 27 Dec 2026"]);
+        }
+        for key in [Key::M, Key::R, Key::P, Key::Q, Key::L, Key::H] {
+            chord(&mut window, Modifiers::COMMAND, key);
+        }
+        for key in [Key::F3, Key::F4, Key::F5, Key::F9] {
+            press(&mut window, key);
+        }
+        window.get_by_label("Answer: Same date");
+        assert_eq!(window.state().session().to_text(), before);
+    }
+    assert!(window.query_by_label("History").is_none());
+}
+
+#[test]
+fn the_answer_with_dates_is_copied() {
+    let mut window = dates();
+    fill(&mut window, "To", "1 Mar 2027");
+    assert_eq!(copied(&mut window).as_deref(), Some("2 months, 2 days"));
+    right_click(&mut window, "Answer: 2 months, 2 days");
+    let answer = copied_by(&mut window, "Copy");
+    assert_eq!(answer.as_deref(), Some("2 months, 2 days"));
+    // What is selected in a field comes first.
+    click(&mut window, &["To: 1 Mar 2027"]);
+    assert_eq!(copied(&mut window).as_deref(), Some("1 Mar 2027"));
+}
+
+#[test]
+fn only_a_finger_on_a_field_opens_the_keyboard() {
+    let mut window = dates();
+    assert!(!tap(&mut window, "Calendar for To"));
+    assert!(!tap(&mut window, "Monday, 28 December 2026"));
+    assert!(!tap(&mut window, "Answer: 1 day"));
+    assert!(tap(&mut window, "To: 28 Dec 2026"));
+    assert!(wants_keyboard(&window));
+    type_in(&mut window, "2026-12-29");
+    assert!(!tap(&mut window, "Answer: 2 days"));
+    assert!(!wants_keyboard(&window));
+    tap(&mut window, "Form: Difference");
+    tap(&mut window, "Add or subtract");
+    assert!(!wants_keyboard(&window));
+    assert!(tap(&mut window, "Days: 0"));
+}
+
+#[test]
+fn dates_fit_small_and_low_windows() {
+    for size in [(300.0, 460.0), (800.0, 360.0), (568.0, 240.0)] {
+        let whole = Rect::from_min_size(Default::default(), size.into());
+        let check = |window: &Window, what: &str| {
+            let painted = painted(window);
+            for (text, place, visible) in &painted {
+                let visible = visible.intersect(whole).expand(1.0);
+                assert!(
+                    visible.contains_rect(*place),
+                    "{size:?} {what}: {text} {place}"
+                );
+            }
+            for (index, (text, place, _)) in painted.iter().enumerate() {
+                for (other, at, _) in &painted[index + 1..] {
+                    let shared = place.shrink(1.0).intersect(at.shrink(1.0));
+                    let is_apart = what == "calendar" || !shared.is_positive();
+                    assert!(is_apart, "{size:?} {what}: {text} and {other}");
+                }
+            }
+        };
+        let mut window = dates_with(size, Theme::Dark);
+        fill(&mut window, "From", "0001-01-01");
+        fill(&mut window, "To", "9999-12-31");
+        window.get_by_label("Answer: 9998 years, 11 months, 30 days");
+        check(&window, "longest");
+        fill(&mut window, "From", "1500-01-31");
+        fill(&mut window, "To", "1500-02-28");
+        window.get_by_label("February has no day 31");
+        window.get_by_label("Counted with today's calendar, which began in 1582");
+        check(&window, "both notes");
+        fill(&mut window, "To", "soon");
+        check(&window, "mistake");
+        click(&mut window, &["Form: Difference", "Add or subtract"]);
+        fill(&mut window, "From", "1500-08-31");
+        fill(&mut window, "Months", "1");
+        window.get_by_label("Answer: Sunday, 30 September 1500");
+        check(&window, "adding");
+        click(&mut window, &["Calendar for From"]);
+        check(&window, "calendar");
+        for name in [
+            "Month before",
+            "Year after",
+            "Friday, 31 August 1500",
+            "Today",
+        ] {
+            let place = window.get_by_label(name).rect();
+            assert!(whole.contains_rect(place), "{size:?} {name} {place}");
+        }
+    }
+}
+
+#[test]
+fn the_small_window_goes_back_to_the_dates() {
+    let mut window = dates_with((420.0, 640.0), Theme::Dark);
+    fill(&mut window, "To", "28 Dec 2026");
+    click(&mut window, &["Keep on top", "7"]);
+    assert_eq!(line(&window), "7");
+    click(&mut window, &["Back to full view"]);
+    window.get_by_label("Answer: 1 day");
+}
+
+#[test]
+fn dates_are_idle_too() {
+    let mut window = dates();
+    click(
+        &mut window,
+        &["Calendar for To", "Monday, 28 December 2026"],
+    );
+    window.run_steps(5);
+    for _ in 0..60 {
+        window.step();
+        let delay = window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX, "it asked for another frame");
+    }
+}
+
+#[test]
+fn pictures_of_the_dates() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = dates_with((340.0, 580.0), theme);
+        fill(&mut window, "To", "1 Mar 2027");
+        press(&mut window, Key::Enter);
+        window.snapshot(format!("dates-difference-{name}"));
+        click(&mut window, &["Calendar for To"]);
+        window.snapshot(format!("dates-calendar-{name}"));
+        press(&mut window, Key::Escape);
+        fill(&mut window, "To", "1/3/2027");
+        press(&mut window, Key::Enter);
+        window.snapshot(format!("dates-mistake-{name}"));
+        click(&mut window, &["Form: Difference", "Add or subtract"]);
+        fill(&mut window, "From", "31 Jan 2027");
+        fill(&mut window, "Months", "1");
+        window.snapshot(format!("dates-add-{name}"));
+        all.extend_harness(&mut window);
+    }
+    for (size, name) in [
+        ((300.0, 460.0), "smallest"),
+        ((800.0, 360.0), "low"),
+        ((568.0, 240.0), "low-smallest"),
+        ((900.0, 600.0), "wide"),
+    ] {
+        let mut window = dates_with(size, Theme::Dark);
+        for (field, date) in [(DateField::From, day(1, 1, 31)), (DateField::To, Date::MAX)] {
+            act(&mut window, Action::Dates(DatesAction::Set(field, date)));
+        }
+        window.snapshot(format!("dates-{name}"));
+        act(&mut window, Action::Dates(DatesAction::Form(Form::Add)));
+        click(&mut window, &["Calendar for From"]);
+        window.snapshot(format!("dates-{name}-calendar"));
+        all.extend_harness(&mut window);
+    }
 }

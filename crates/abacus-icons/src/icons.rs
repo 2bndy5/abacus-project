@@ -134,6 +134,9 @@ pub const CHEVRON_LEFT: &str = "\u{e02a}";
 /// The `chevron-right` icon.
 pub const CHEVRON_RIGHT: &str = "\u{e02b}";
 
+/// The `calendar` icon.
+pub const CALENDAR: &str = "\u{e02c}";
+
 /// Every icon: its name, and the text that shows it.
 #[rustfmt::skip]
 pub const ALL: &[(&str, &str)] = &[
@@ -181,4 +184,5 @@ pub const ALL: &[(&str, &str)] = &[
     ("chevron-up", CHEVRON_UP),
     ("chevron-left", CHEVRON_LEFT),
     ("chevron-right", CHEVRON_RIGHT),
+    ("calendar", CALENDAR),
 ];

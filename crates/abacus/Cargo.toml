@@ -34,6 +34,20 @@ web-time = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 ti-emu-m68k = "0.1.0"
 
+# Only for the date of today.
+[dependencies.jiff]
+version = "1.1"
+default-features = false
+features = [
+    "std",
+    "tz-system",
+    "tz-fat",
+    "tzdb-zoneinfo",
+    "tzdb-concatenated",
+    "tzdb-bundle-platform",
+    "js",
+]
+
 [dependencies.eframe]
 version = "0.38"
 default-features = false
