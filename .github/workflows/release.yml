@@ -45,7 +45,11 @@ jobs:
         shell: bash
         env:
           GIT_TOKEN: ${{ github.token }}
+          # Optional. A new package needs it, since crates.io trusts a workflow only for packages that exist.
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
+          # An empty one is an error. Without one, the workflow proves who it is by itself.
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then unset CARGO_REGISTRY_TOKEN; fi
           release-plz release --config .config/release-plz.toml -o json | tee releases.json
           version="$(jq -r '.releases[]? | select(.package_name == "abacus-app") | .version' releases.json)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
