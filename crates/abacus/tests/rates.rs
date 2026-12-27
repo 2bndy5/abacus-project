@@ -882,6 +882,37 @@ fn rates_can_come_before_an_answer_without_them() {
     assert_eq!(keys.shown(), "93.50…");
 }
 
+/// Its answer comes with the old rates, while the other mode is shown.
+#[test]
+fn a_calculation_under_way_in_another_mode_gets_new_rates() {
+    let newer = ECB
+        .replace("2026-12-24", "2026-12-28")
+        .replace("'1.0695'", "'1.25'");
+    for (line, is_pending) in [("100", true), ("100=", true), ("100=", false)] {
+        let mut keys = Keys::with_rates();
+        keys.type_in(line.get(..2).unwrap());
+        // The last key is still being worked on.
+        let mut last = keys.0.act(Action::Edit(Insert("0".into())));
+        if line.ends_with('=') {
+            keys.run(last.take());
+            last = keys.0.act(Action::Equals);
+        }
+        if !is_pending {
+            keys.run(last.take());
+        }
+        let source = keys.0.rates_to_get(at(1, 0)).unwrap();
+        keys.act(Action::Mode(Mode::Programmer));
+        let new = keys.0.finish_rates(source, Some(&newer), at(1, 0));
+        keys.run(last);
+        keys.run(new);
+        keys.act(Action::Mode(Mode::Converter));
+        let wanted = if is_pending { "80" } else { "93.50…" };
+        assert_eq!(keys.shown(), wanted, "{line} {is_pending}");
+        let count = usize::from(line.ends_with('='));
+        assert_eq!(keys.entries().len(), count, "{line} {is_pending}");
+    }
+}
+
 /// Frankfurter also lists the euro, which is always 1.
 #[test]
 fn a_wrong_rate_of_the_euro_spoils_the_table() {

@@ -507,9 +507,12 @@ impl Session {
     pub(super) fn use_rates(&mut self) -> Option<Job> {
         self.convert_zero();
         let pair = self.wanted_pair().or(self.left_pair);
-        // A mode with a line of its own is shown. The other line gets them when it is back.
-        self.has_missed_rates = self.is_apart();
-        if !pair.is_some_and(is_money) || self.is_apart() || self.is_empty() {
+        if self.is_apart() {
+            // A mode with a line of its own is shown. The other line gets them when it is back.
+            self.has_missed_rates = true;
+            return self.restart_apart();
+        }
+        if !pair.is_some_and(is_money) || self.is_empty() {
             return None;
         }
         // What is still being calculated has no rates, or old ones.
@@ -526,6 +529,23 @@ impl Session {
             return None;
         }
         self.preview()
+    }
+
+    /// Calculates the line of another mode again if that is still under way, since its answer would
+    /// have old rates and count as finished.
+    fn restart_apart(&mut self) -> Option<Job> {
+        let pair = self.job_pair.or(self.left_pair);
+        if !self.is_waiting || !pair.is_some_and(is_money) {
+            return None;
+        }
+        let is_final = self.is_working || self.is_done || self.is_recalled;
+        if self.job_pair.is_none() {
+            return Some(self.job(is_final));
+        }
+        let shown = std::mem::replace(&mut self.mode, Mode::Converter);
+        let job = self.job(is_final);
+        self.mode = shown;
+        Some(job)
     }
 
     /// The rates as text, to keep them between runs.
