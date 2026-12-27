@@ -33,7 +33,7 @@ their back. Issue [#45](https://github.com/2bndy5/abacus-project/issues/45).
 
 | Where the rates come from | Good | Bad |
 |---|---|---|
-| **The central bank itself on computers, Frankfurter on the web (proposed)** | On a computer, nobody is in between | Two forms to read |
+| **The central bank itself on computers, Frankfurter on the web (picked by the owner)** | On a computer, nobody is in between | Two forms to read |
 | Frankfurter everywhere | One form | One more party sees the address of every user |
 | A copy beside the web page, made by our CI | Nobody else is asked | A job every day, and GitHub sees the address instead |
 
@@ -82,7 +82,7 @@ Tried on Windows: both sources answer, and a small program with it has 3 MB. All
 
 ## Fetching
 
-- By itself only if all of this is true: the setting is "Daily", currencies are shown, it did not succeed today, and it
+- By itself only if all of this is true: the setting is "Daily", currencies are shown, this source did not succeed today, and it
   did not fail in the last hour (call). Today is the local date. A clock that was set back does not stop it for long: a
   time in the future counts as none.
 - The central bank renews its rates on working days at about 16:00 in Frankfurt. So rates of Friday are normal on
@@ -96,7 +96,7 @@ Tried on Windows: both sources answer, and a small program with it has 3 MB. All
 
 A table is only taken if
 
-- it has a day that is not before that of the saved one, and not more than a day in the future,
+- it has a day that is not before that of the saved one from the same source, and not more than a day in the future,
 - each rate is a positive decimal number of at most 20 characters, and
 - it has the US dollar and at least 20 currencies (call).
 
@@ -111,16 +111,25 @@ A part "Currency", with
 
 - **Get exchange rates:** "Daily", "Only when I press" and "Never". Before the question was answered, none is chosen.
   Choosing "Daily" answers it.
-- **Source:** on computers "European Central Bank" and "Frankfurter", each with its address below. On the web there is
-  only Frankfurter, so it is shown as text. Another source does not remove the saved rates.
+- **Source:** on computers "European Central Bank" and "Frankfurter", each with its address below. Frankfurter has to be
+  chosen there (owner), and says: "Passes on the rates of the European Central Bank. The web version always uses it. Its
+  traffic goes through Cloudflare, which sees your IP address." On the web there is only Frankfurter, so it is shown as
+  text with the same note.
+
+Both should have the same rates, but one can be late or have a mistake. Then a computer and the web version give different
+answers. So the line with the day always names the source: "ECB, 24 Dec 2026" or "ECB via Frankfurter, 24 Dec 2026".
+Choosing Frankfurter on a computer makes both the same.
+
+After another source was chosen, the saved rates stay until those of the new one are there. With "Daily", they are fetched
+at once if currencies are shown, even if the other source was asked today. They are taken even if their day is earlier.
 
 ## Numbers
 
 - Rates are kept as the decimals they were sent as, never as an `f64`. Both sources tell what one euro is in each
   currency. Between two others, it goes through the euro.
-- `ans` and memory get the value of the line, not the converted one, as for other units.
+- `ans` gets the value of the line. Memory gets the converted one, with its exact value. Both are as for other units.
 - An answer is rounded to 2 decimals, or 0 for the yen, the won and the króna. If it is below 1, it has 4 digits that
-  count instead, since 1 rupiah would be 0.00 euros (call). What was cut off shows as `…`, as everywhere.
+  count instead, since 1 rupiah would be 0.00 euros (call). Whole amounts that are exact have no decimals: "100". What was cut off shows as `…`, as everywhere.
 - Copying copies the shown digits, without the `…`, as everywhere.
 - Rates are only for information, as the central bank says itself. The settings say so below the source.
 
