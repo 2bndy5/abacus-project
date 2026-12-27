@@ -32,7 +32,10 @@ cargo test --release -p abacus-cas --test budget -- --ignored
 cargo test --release -p abacus-plot --test speed -- --ignored
 ```
 
-The last two commands check time limits, which need a release build. No C compiler is needed.
+The last two commands check time limits, which need a release build.
+
+The app for computers needs a C compiler, for the encryption that it gets exchange rates with. The web version and the
+libraries need none.
 
 ## Contributing
 

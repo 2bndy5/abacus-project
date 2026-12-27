@@ -1,5 +1,6 @@
 //! The Abacus calculator.
 
+pub mod fetch;
 pub mod files;
 pub mod logo;
 pub mod math;

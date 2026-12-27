@@ -87,7 +87,7 @@ line, but without the menus and the algebra of TI. Its [license](assets/pedrom/p
 
 ## Run it
 
-`cargo install abacus-app` installs the program `abacus`, and `cargo binstall abacus-app` does so without building it.
+`cargo install abacus-app` installs the program `abacus` and needs a C compiler, and `cargo binstall abacus-app` does so without building it.
 The programs are also at each [release](https://github.com/2bndy5/abacus-project/releases/latest).
 
 It starts in the mode from last time, or in the one you name:
