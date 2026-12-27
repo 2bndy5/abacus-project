@@ -499,7 +499,10 @@ proptest! {
             };
             let is_converter = keys.0.mode() == Mode::Converter;
             let is_empty = keys.line().trim().is_empty();
-            prop_assert_eq!(keys.0.converted().is_some(), is_converter && (is_empty || answer.is_some()));
+            // There are no rates.
+            let is_money = pair.from.quantity() == Quantity::Currency;
+            let is_converted = is_converter && !is_money && (is_empty || answer.is_some());
+            prop_assert_eq!(keys.0.converted().is_some(), is_converted);
             let (Some(converted), Some(answer)) = (keys.0.converted(), answer) else { continue };
             prop_assert_eq!(converted.pair, pair);
             let anew = pair.from.convert(&answer.expr, pair.to, &Limits::DEFAULT).unwrap();

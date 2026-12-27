@@ -1497,7 +1497,7 @@ fn units_are_chosen_from_menus() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num5);
     settle(&mut window);
     click(&mut window, &["Quantity: Length"]);
-    for quantity in Quantity::ALL {
+    for quantity in chosen_from() {
         window.get_by_label(quantity.name());
     }
     click(&mut window, &["Data", "From: Gigabytes"]);
@@ -1683,7 +1683,7 @@ fn every_unit_fits_the_smallest_window() {
         press(&mut window, Key::Escape);
         window.event(Event::Paste(text.into()));
         settle(&mut window);
-        for quantity in Quantity::ALL {
+        for quantity in chosen_from() {
             let mut by_length: Vec<_> = quantity.units().iter().collect();
             by_length.sort_by_key(|unit| unit.name().len());
             let [.., to, from] = by_length[..] else {
@@ -1712,6 +1712,12 @@ fn every_unit_fits_the_smallest_window() {
             );
         }
     }
+}
+
+/// What the menu has. Currencies are not in it yet.
+fn chosen_from() -> impl Iterator<Item = Quantity> {
+    let all = Quantity::ALL.into_iter();
+    all.filter(|quantity| *quantity != Quantity::Currency)
 }
 
 #[test]

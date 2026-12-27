@@ -193,6 +193,7 @@ pub(super) fn convert(
 fn say(problem: Problem) -> Mistake {
     let message = match problem {
         Problem::BelowAbsoluteZero => "Nothing is colder than −273.15 °C".into(),
+        Problem::NoRate => "There is no rate for this currency".into(),
         Problem::OtherQuantity => "These units measure different things".into(),
         Problem::Math(error) => explain(error.kind()),
     };

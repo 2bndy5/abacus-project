@@ -18,7 +18,10 @@ pub fn quantity(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> 
     let chosen = session.pair().from.quantity();
     let name = format!("Quantity: {}", chosen.name());
     let font = fonts::semibold(19.0);
-    let all = Quantity::ALL.map(|quantity| (quantity.name(), quantity));
+    // Currencies cannot be chosen before there is a way to get rates.
+    let all = Quantity::ALL.into_iter();
+    let all = all.filter(|quantity| *quantity != Quantity::Currency);
+    let all: Vec<_> = all.map(|quantity| (quantity.name(), quantity)).collect();
     let (choice, _) = menu(ui, rect, ("quantity", &name), font, &all, chosen, colors);
     choice.map(|quantity| Command::Act(Action::Quantity(quantity)))
 }
