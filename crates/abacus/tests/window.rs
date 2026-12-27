@@ -3883,7 +3883,7 @@ struct Traffic {
 }
 
 impl Fetch for Network {
-    fn start(&mut self, source: Source, _: Box<dyn Fn() + Send>) {
+    fn start(&mut self, source: Source, _: Box<dyn Fn() + Send + Sync>) {
         self.0.borrow_mut().requests.push(source);
     }
 

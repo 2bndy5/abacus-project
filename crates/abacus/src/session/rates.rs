@@ -154,13 +154,24 @@ impl RateTable {
         let is_ours = |code: &str| Quantity::Currency.unit(code).is_some();
         let texts = texts.iter().filter(|(code, _)| is_ours(code));
         let texts: Vec<_> = texts.copied().collect();
-        // Counting them finds bad rates and currencies that are there twice.
-        let euros = texts.iter().filter(|(code, _)| *code == "EUR").count();
+        // Counting them finds bad rates and currencies that are there twice. `Rates` skips the euro,
+        // which some tables have, too. It must be 1, or the others are not for one euro.
+        let euros = texts.iter().filter(|(code, _)| *code == "EUR");
+        let mut euros = euros.map(|(_, rate)| rate.parse::<f64>());
+        let has_euro = match euros.next() {
+            Some(Ok(1.0)) => true,
+            Some(_) => return None,
+            None => false,
+        };
+        if euros.next().is_some() {
+            return None;
+        }
         let rates = Rates::new(texts.iter().copied());
         let has_dollar = Quantity::Currency
             .unit(DOLLAR)
             .is_some_and(|d| rates.has(d));
-        if rates.len() + euros != texts.len() || rates.len() < FEWEST || !has_dollar {
+        if rates.len() + usize::from(has_euro) != texts.len() || rates.len() < FEWEST || !has_dollar
+        {
             return None;
         }
         let texts = texts.into_iter();
@@ -493,13 +504,17 @@ impl Session {
     }
 
     /// Converts what is not finished with new rates.
-    fn use_rates(&mut self) -> Option<Job> {
+    pub(super) fn use_rates(&mut self) -> Option<Job> {
         self.convert_zero();
         let pair = self.wanted_pair().or(self.left_pair);
+        // A mode with a line of its own is shown. The other line gets them when it is back.
+        self.has_missed_rates = self.is_apart();
         if !pair.is_some_and(is_money) || self.is_apart() || self.is_empty() {
             return None;
         }
-        if self.is_working {
+        // What is still being calculated has no rates, or old ones.
+        let is_final = self.is_working || self.is_done || self.is_recalled;
+        if self.is_waiting && is_final {
             return Some(self.job(true));
         }
         if matches!(self.shown, Shown::Mistake(_)) {

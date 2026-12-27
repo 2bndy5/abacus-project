@@ -352,6 +352,8 @@ pub struct Session {
     job_pair: Option<Pair>,
     /// The units of a line that is being finished after the converter was left.
     left_pair: Option<Pair>,
+    /// Whether rates came while another line was shown.
+    has_missed_rates: bool,
     /// The latest answer in other units.
     converted: Option<Converted>,
     /// The same for 0, which an empty line stands for.
@@ -392,6 +394,7 @@ impl Default for Session {
             is_recalled: false,
             job_pair: None,
             left_pair: None,
+            has_missed_rates: false,
             converted: None,
             zero: None,
             exchange: Exchange::default(),
@@ -809,6 +812,9 @@ impl Session {
             }
             self.left_pair = self.job_pair;
         } else if wanted == self.job_pair && self.left_pair.is_none() {
+            if self.has_missed_rates {
+                return self.use_rates();
+            }
             return None;
         } else {
             self.left_pair = None;
@@ -1080,6 +1086,7 @@ impl Session {
         let line = closed.map_or(line, |closed| &line[closed]).to_string();
         self.newest += 1;
         self.is_waiting = true;
+        self.has_missed_rates = false;
         self.job_pair = self.wanted_pair();
         Job {
             id: self.newest,

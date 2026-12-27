@@ -15,8 +15,9 @@ pub type Answer = (Source, Option<String>);
 
 /// Gets exchange rates.
 pub trait Fetch {
-    /// Starts to get a table. `wake` is called when there is something to take.
-    fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send>);
+    /// Starts to get a table. `wake` is called when there is something to take. Answers to earlier
+    /// requests are thrown away.
+    fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send + Sync>);
 
     /// Takes the next answer, if there is one.
     fn take(&mut self) -> Option<Answer>;
@@ -27,7 +28,7 @@ pub trait Fetch {
 pub struct Offline;
 
 impl Fetch for Offline {
-    fn start(&mut self, _: Source, _: Box<dyn Fn() + Send>) {}
+    fn start(&mut self, _: Source, _: Box<dyn Fn() + Send + Sync>) {}
 
     fn take(&mut self) -> Option<Answer> {
         None
@@ -38,6 +39,7 @@ impl Fetch for Offline {
 mod threaded {
     use super::{Answer, Fetch, PATIENCE};
     use crate::session::{LONGEST_TABLE, Source};
+    use std::panic::UnwindSafe;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::{thread, time::Duration};
@@ -47,14 +49,20 @@ mod threaded {
     /// The internet. Each request has a thread of its own, which the window never waits for.
     #[derive(Debug)]
     pub struct Online {
-        sender: Sender<Answer>,
-        answers: Receiver<Answer>,
+        sender: Sender<(u64, Answer)>,
+        answers: Receiver<(u64, Answer)>,
+        /// The number of the last request.
+        last: u64,
     }
 
     impl Default for Online {
         fn default() -> Self {
             let (sender, answers) = channel();
-            Self { sender, answers }
+            Self {
+                sender,
+                answers,
+                last: 0,
+            }
         }
     }
 
@@ -63,28 +71,47 @@ mod threaded {
         pub fn new() -> Self {
             Self::default()
         }
-    }
 
-    impl Fetch for Online {
-        fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send>) {
-            let sender = self.sender.clone();
+        /// Runs `get` in a thread.
+        pub(super) fn start_with(
+            &mut self,
+            source: Source,
+            wake: Box<dyn Fn() + Send + Sync>,
+            get: impl FnOnce() -> Option<String> + Send + UnwindSafe + 'static,
+        ) {
+            self.last += 1;
+            let (number, sender) = (self.last, self.sender.clone());
+            let wake: Arc<dyn Fn() + Send + Sync> = wake.into();
+            let wake_later = wake.clone();
             let thread = thread::Builder::new().name("exchange rates".into());
             let started = thread.spawn(move || {
-                let patience = Duration::from_secs(PATIENCE.into());
                 // A fault must not leave the window waiting.
-                let text = std::panic::catch_unwind(|| get(source.url(), true, patience));
-                if sender.send((source, text.unwrap_or_default())).is_ok() {
-                    wake();
+                let text = std::panic::catch_unwind(get);
+                if sender
+                    .send((number, (source, text.unwrap_or_default())))
+                    .is_ok()
+                {
+                    wake_later();
                 }
             });
             if started.is_err() {
                 // The other end lives in `self`.
-                let _ = self.sender.send((source, None));
+                let _ = self.sender.send((number, (source, None)));
+                wake();
             }
+        }
+    }
+
+    impl Fetch for Online {
+        fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send + Sync>) {
+            let patience = Duration::from_secs(PATIENCE.into());
+            self.start_with(source, wake, move || get(source.url(), true, patience));
         }
 
         fn take(&mut self) -> Option<Answer> {
-            self.answers.try_recv().ok()
+            let mut answers = self.answers.try_iter();
+            let answer = answers.find(|(number, _)| *number == self.last);
+            answer.map(|(_, answer)| answer)
         }
     }
 
@@ -117,18 +144,20 @@ mod web {
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::rc::Rc;
-    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen::{JsCast, closure::Closure};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
-    use web_sys::js_sys::{JsString, Reflect, global};
+    use web_sys::js_sys::JsString;
     use web_sys::{
-        AbortSignal, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit,
+        AbortController, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit,
         RequestRedirect, Response,
     };
 
     /// The internet, through the browser.
     #[derive(Debug, Default)]
     pub struct Online {
-        answers: Rc<RefCell<VecDeque<Answer>>>,
+        answers: Rc<RefCell<VecDeque<(u64, Answer)>>>,
+        /// The number of the last request.
+        last: u64,
     }
 
     impl Online {
@@ -139,39 +168,44 @@ mod web {
     }
 
     impl Fetch for Online {
-        fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send>) {
-            let answers = self.answers.clone();
+        fn start(&mut self, source: Source, wake: Box<dyn Fn() + Send + Sync>) {
+            self.last += 1;
+            let (number, answers) = (self.last, self.answers.clone());
             spawn_local(async move {
                 let text = get(source.url()).await;
-                answers.borrow_mut().push_back((source, text));
+                answers.borrow_mut().push_back((number, (source, text)));
                 wake();
             });
         }
 
         fn take(&mut self) -> Option<Answer> {
-            self.answers.borrow_mut().pop_front()
+            let mut answers = self.answers.borrow_mut();
+            let answer = answers.drain(..).find(|(number, _)| *number == self.last);
+            answer.map(|(_, answer)| answer)
         }
     }
 
-    /// Whether the browser can give up by itself. Those before 2022 cannot.
-    fn has_timeout() -> bool {
-        let signal = Reflect::get(&global(), &JsValue::from_str("AbortSignal"));
-        let timeout =
-            signal.and_then(|signal| Reflect::get(&signal, &JsValue::from_str("timeout")));
-        timeout.is_ok_and(|timeout| timeout.is_function())
-    }
-
     async fn get(url: &str) -> Option<String> {
+        let window = web_sys::window()?;
         let options = RequestInit::new();
         options.set_credentials(RequestCredentials::Omit);
         options.set_referrer_policy(ReferrerPolicy::NoReferrer);
         options.set_redirect(RequestRedirect::Error);
         // Whoever asks again wants to know what is there now.
         options.set_cache(RequestCache::NoStore);
-        if has_timeout() {
-            options.set_signal(Some(&AbortSignal::timeout_with_u32(PATIENCE * 1000)));
-        }
-        let request = web_sys::window()?.fetch_with_str_and_init(url, &options);
+        // `AbortSignal.timeout` would be shorter, but browsers before 2022 do not have it.
+        let controller = AbortController::new().ok()?;
+        options.set_signal(Some(&controller.signal()));
+        // Once the text is there, giving up does nothing.
+        let give_up = Closure::once_into_js(move || controller.abort());
+        let patience = i32::try_from(PATIENCE * 1000).unwrap_or(i32::MAX);
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                give_up.unchecked_ref(),
+                patience,
+            )
+            .ok()?;
+        let request = window.fetch_with_str_and_init(url, &options);
         let answer = JsFuture::from(request).await.ok()?;
         let answer: Response = answer.dyn_into().ok()?;
         if answer.status() != 200 {
@@ -281,6 +315,38 @@ mod tests {
         let mut offline = Offline;
         offline.start(Source::CentralBank, Box::new(|| {}));
         assert_eq!(offline.take(), None);
+    }
+
+    /// The settings can go from one source to another and back while the first is still slow.
+    #[test]
+    fn an_answer_to_an_earlier_request_is_thrown_away() {
+        let bank = Source::CentralBank;
+        let (sender, woken) = channel();
+        let wake = || {
+            let sender = sender.clone();
+            Box::new(move || sender.send(()).unwrap())
+        };
+        let mut online = Online::new();
+        let (finish, wait) = channel::<()>();
+        let wait = std::panic::AssertUnwindSafe(wait);
+        online.start_with(bank, wake(), move || {
+            let wait = wait;
+            wait.recv().unwrap();
+            None
+        });
+        online.start_with(bank, wake(), || Some("new".into()));
+        woken.recv_timeout(LONG).unwrap();
+        assert_eq!(online.take(), Some((bank, Some("new".into()))));
+        finish.send(()).unwrap();
+        woken.recv_timeout(LONG).unwrap();
+        assert_eq!(online.take(), None);
+        // The same if both are there already.
+        online.start_with(bank, wake(), || None);
+        woken.recv_timeout(LONG).unwrap();
+        online.start_with(bank, wake(), || Some("newer".into()));
+        woken.recv_timeout(LONG).unwrap();
+        assert_eq!(online.take(), Some((bank, Some("newer".into()))));
+        assert_eq!(online.take(), None);
     }
 
     /// Goes online, so it only runs by hand.

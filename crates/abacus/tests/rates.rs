@@ -846,3 +846,73 @@ fn a_job_can_be_worked_on_elsewhere() {
     keys.type_in("1");
     check(&keys.0.act(Action::Equals).unwrap());
 }
+
+/// The line of the converter must not go on saying that there are none.
+#[test]
+fn rates_that_come_in_another_mode_are_used_later() {
+    for mode in [Mode::Programmer, Mode::Graphing, Mode::Date, Mode::Standard] {
+        for line in ["100", "100="] {
+            let mut keys = Keys::with(Fetching::Daily);
+            keys.type_in(line);
+            let source = keys.0.rates_to_get(now()).unwrap();
+            keys.act(Action::Mode(mode));
+            let job = keys.0.finish_rates(source, Some(ECB), now());
+            keys.run(job);
+            keys.act(Action::Mode(Mode::Converter));
+            assert_eq!(keys.shown(), "93.50…", "{mode:?} {line}");
+            let is_final = matches!(keys.0.shown(), Shown::Final(_));
+            // Standard mode shows the line without units, so `=` no longer waits.
+            let was_waiting = line.ends_with('=') && mode != Mode::Standard;
+            assert_eq!(is_final, was_waiting, "{mode:?} {line}");
+        }
+    }
+}
+
+/// What was calculated without them comes too late.
+#[test]
+fn rates_can_come_before_an_answer_without_them() {
+    let mut keys = Keys::with(Fetching::Daily);
+    keys.act(Action::Quantity(Quantity::Length));
+    keys.type_in("100=");
+    let old = keys.0.act(Action::Quantity(Quantity::Currency));
+    let source = keys.0.rates_to_get(now()).unwrap();
+    let new = keys.0.finish_rates(source, Some(ECB), now());
+    keys.run(old);
+    keys.run(new);
+    assert_eq!(keys.shown(), "93.50…");
+}
+
+/// Frankfurter also lists the euro, which is always 1.
+#[test]
+fn a_wrong_rate_of_the_euro_spoils_the_table() {
+    let euro =
+        |rate: &str| format!(r#"{{"date":"2026-12-24","base":"EUR","quote":"EUR","rate":{rate}}}"#);
+    assert_eq!(FRANKFURTER.matches(&euro("1.0")).count(), 1);
+    // Another row takes its place, so that the commas stay right.
+    let other = euro("1").replace(r#""quote":"EUR""#, r#""quote":"XXX""#);
+    let with = |euros: &[&str]| {
+        let rows = euros.iter().map(|rate| euro(rate)).chain([other.clone()]);
+        let rows: Vec<_> = rows.collect();
+        FRANKFURTER.replace(&euro("1.0"), &rows.join(","))
+    };
+    for (euros, is_good) in [
+        (&[][..], true),
+        (&["1"], true),
+        (&["1.0"], true),
+        (&["null"], false),
+        (&["0"], false),
+        (&["-1"], false),
+        (&["1.07"], false),
+        (&["1", "1"], false),
+    ] {
+        let mut keys = Keys::with(Fetching::Daily);
+        keys.from(Source::Frankfurter);
+        let source = keys.0.rates_to_get(now()).unwrap();
+        let text = with(euros);
+        assert_eq!(
+            keys.answer_with(source, Some(&text), now()),
+            is_good,
+            "{euros:?}"
+        );
+    }
+}
