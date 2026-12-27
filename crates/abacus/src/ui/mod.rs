@@ -469,8 +469,10 @@ impl App {
                     cursor: text.len(),
                 });
                 self.set_field(ctx, Some((field, line)));
-                // There are no keys of ours for it.
+                // There are no keys of ours for it. A phone opens its keyboard only if the field is
+                // there before the touch is over, not a frame later.
                 self.view.is_typing = true;
+                ctx.request_discard("a field was opened");
             }
             Command::Today(field) => {
                 let date = self.today.unwrap_or_else(today);

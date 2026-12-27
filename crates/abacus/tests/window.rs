@@ -3711,3 +3711,32 @@ fn pictures_of_the_dates() {
         all.extend_harness(&mut window);
     }
 }
+
+/// Phones only open their keyboard while they tell of the finger, so the next frame is too late.
+#[test]
+fn a_tap_on_a_field_opens_the_keyboard_at_once() {
+    let mut window = dates();
+    let pos = window.get_by_label("From: 27 Dec 2026").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let start = Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase: TouchPhase::Start,
+        pos,
+        force: None,
+    };
+    // Browsers tell of the press twice.
+    for events in [vec![button(true)], vec![button(true), start]] {
+        window.input_mut().events.extend(events);
+        window.step();
+        assert!(!wants_keyboard(&window));
+    }
+    window.input_mut().events.push(button(false));
+    window.step();
+    assert!(wants_keyboard(&window));
+}
