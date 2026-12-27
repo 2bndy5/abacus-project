@@ -95,7 +95,11 @@ fn entry(
             .as_ref()
             .map_or_else(String::new, |converted| {
                 let pair = converted.0;
-                format!("{} → {}", pair.from.symbol(), pair.to.symbol())
+                let units = format!("{} → {}", pair.from.symbol(), pair.to.symbol());
+                match entry.rates {
+                    Some(rates) => format!("{units}, {}", rates.day.short()),
+                    None => units,
+                }
             }),
         Entry::Word(entry) => {
             let tag = words::tag(entry.base, entry.kind);

@@ -49,6 +49,14 @@ fn libraries() -> Vec<String> {
     lines
 }
 
+/// Whether a file has more than one license, so that all of it is needed.
+fn is_mixed(license: &str, text: &str) -> bool {
+    license.contains(" AND ")
+        && ["ISC", "MIT", "BSD"]
+            .iter()
+            .any(|other| text.contains(other))
+}
+
 /// Whether the Apache license alone is enough. All these libraries then share one copy of it.
 fn allows_apache(license: &str) -> bool {
     !license.contains(" AND ") && license.split([' ', '/']).any(|word| word == "Apache-2.0")
@@ -77,7 +85,11 @@ fn the_licenses_are_complete() {
     assert!(read(LIBRARIES).lines().eq(&lines), "{hint}");
 
     let texts = read(TEXTS);
-    assert_eq!(texts.matches("Version 2.0, January 2004").count(), 1);
+    // Only files with several licenses have a copy of their own.
+    let line = "-".repeat(80);
+    let copies = texts.split(line.as_str());
+    let copies = copies.filter(|text| is_apache(text) && !text.contains("Used by: aws-lc"));
+    assert_eq!(copies.count(), 1);
     let users: BTreeSet<_> = (texts.lines())
         .filter_map(|line| line.strip_prefix("Used by: "))
         .flat_map(|names| names.split(", "))
@@ -107,14 +119,15 @@ fn texts(lines: &[String]) -> String {
         let library = format!("{name} {version}");
         let folder = source(name, version.trim_start_matches('v'));
         let mut found = files(&folder);
-        if let Some(at) = found.iter().position(|(_, text)| is_apache(text)) {
+        let is_plain = |text: &str| is_apache(text) && !is_mixed(license, text);
+        if let Some(at) = found.iter().position(|(_, text)| is_plain(text)) {
             let text = found.remove(at).1;
             // Some copies leave out the part that says how to use it.
             if text.len() > apache.0.len() && text.contains("APPENDIX") && text.len() < 11_500 {
                 apache.0 = text;
             }
             apache.1.push(library.clone());
-            found.retain(|(_, text)| !is_apache(text));
+            found.retain(|(_, text)| !is_plain(text));
         } else if allows_apache(license) {
             apache.1.push(library.clone());
         }

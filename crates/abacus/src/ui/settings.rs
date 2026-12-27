@@ -2,7 +2,7 @@
 
 use super::keypad::{Button, Label, cell};
 use super::{Command, display, fonts, theme::Colors};
-use crate::session::{Action, DIGITS, Mode, Settings, Theme};
+use crate::session::{Action, DIGITS, Fetching, Mode, Settings, Source, Theme};
 use eframe::egui::{
     CollapsingHeader, Margin, Rect, RichText, ScrollArea, Sense, Slider, Ui, UiBuilder, vec2,
 };
@@ -115,12 +115,49 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
     ];
     choices(ui, &mut new.history_limit, &limits, limits.len(), colors);
 
-    title(ui, "About");
     let text = |text: &str| {
         RichText::new(text)
             .font(fonts::text(13.0))
             .color(colors.dim)
     };
+    title(ui, "Get exchange rates");
+    let times = [
+        ("Daily", "Get exchange rates daily", Fetching::Daily),
+        (
+            "Only when I press",
+            "Get exchange rates only when I press",
+            Fetching::ByHand,
+        ),
+        ("Never", "Never get exchange rates", Fetching::Never),
+    ];
+    choices(ui, &mut new.fetching, &times, times.len(), colors);
+    // With only one source, there is nothing to choose.
+    if Source::AVAILABLE.len() > 1 {
+        title(ui, "Source of exchange rates");
+        let sources = Source::AVAILABLE.iter().map(|source| match source {
+            Source::CentralBank => ("European Central Bank", "European Central Bank", *source),
+            Source::Frankfurter => ("Frankfurter", "Frankfurter", *source),
+        });
+        let sources: Vec<_> = sources.collect();
+        choices(ui, &mut new.source, &sources, sources.len(), colors);
+    }
+    ui.add_space(4.0);
+    for source in Source::AVAILABLE {
+        ui.label(text(match source {
+            Source::CentralBank => {
+                "European Central Bank: www.ecb.europa.eu, which sees your IP address."
+            }
+            Source::Frankfurter => {
+                "Frankfurter: api.frankfurter.dev. Passes on the rates of the European Central Bank. The web version \
+                 always uses it. Its traffic goes through Cloudflare, which sees your IP address."
+            }
+        }));
+    }
+    ui.label(text(
+        "Rates are only for information, as the bank says itself.",
+    ));
+
+    title(ui, "About");
     let version = env!("CARGO_PKG_VERSION");
     let license = env!("CARGO_PKG_LICENSE");
     ui.label(text(&format!(

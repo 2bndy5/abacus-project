@@ -43,3 +43,4 @@ E029 chevron-up
 E02A chevron-left
 E02B chevron-right
 E02C calendar
+E02D renew

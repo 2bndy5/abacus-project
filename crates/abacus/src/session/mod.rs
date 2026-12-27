@@ -6,6 +6,7 @@ mod graph;
 mod graph_work;
 mod line;
 mod memory;
+mod rates;
 mod saved;
 mod units;
 mod words;
@@ -21,12 +22,14 @@ pub use graph::{Area, Asked, CURVES, Graph, GraphAction, GraphLine, Place, read_
 pub use graph_work::{GraphJob, GraphOutcome};
 pub use line::{Edit, Line};
 pub use memory::{MemoryJob, MemoryOutcome};
+pub use rates::{Fetching, LONGEST_TABLE, Moment, RateTable, RatesFrom, RatesNote, Source};
 pub use units::{Converted, Pair};
 pub use words::{WordEntry, WordShown, Words};
 pub use worker::{Work, Worker};
 
 use abacus_cas::{AngleUnit, Expr, Limits, Typed};
 use memory::Addition;
+use rates::{Exchange, is_money};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ops::{Range, RangeInclusive};
@@ -89,6 +92,10 @@ pub struct Settings {
     pub history_limit: usize,
     /// How many times as fast as the real one the TI calculator is, one of [`TI_SPEEDS`].
     pub ti_speed: u32,
+    /// When to get exchange rates.
+    pub fetching: Fetching,
+    /// Where to get them.
+    pub source: Source,
 }
 
 impl Default for Settings {
@@ -100,6 +107,8 @@ impl Default for Settings {
             digits: 16,
             history_limit: 200,
             ti_speed: 1,
+            fetching: Fetching::Unasked,
+            source: Source::default(),
         }
     }
 }
@@ -113,6 +122,12 @@ impl Settings {
                 self.ti_speed
             } else {
                 1
+            },
+            // A file can come from another system.
+            source: if Source::AVAILABLE.contains(&self.source) {
+                self.source
+            } else {
+                Source::default()
             },
             ..self
         }
@@ -235,6 +250,7 @@ impl Entry {
                     && a.known == b.known
                     && a.answer.angle == b.answer.angle
                     && from(a) == from(b)
+                    && a.rates == b.rates
             }
             (Self::Word(a), Self::Word(b)) => a == b,
             _ => false,
@@ -253,6 +269,8 @@ pub struct ExactEntry {
     pub answer: Answer,
     /// The units of the converter, and the answer in the second one.
     pub converted: Option<Box<(Pair, Answer)>>,
+    /// The rates that were used, if these are currencies.
+    pub rates: Option<RatesFrom>,
 }
 
 /// A decimal number as text.
@@ -334,10 +352,13 @@ pub struct Session {
     job_pair: Option<Pair>,
     /// The units of a line that is being finished after the converter was left.
     left_pair: Option<Pair>,
+    /// Whether rates came while another line was shown.
+    has_missed_rates: bool,
     /// The latest answer in other units.
     converted: Option<Converted>,
     /// The same for 0, which an empty line stands for.
     zero: Option<Converted>,
+    exchange: Exchange,
     settings: Settings,
     /// The oldest is first.
     history: Vec<Entry>,
@@ -373,8 +394,10 @@ impl Default for Session {
             is_recalled: false,
             job_pair: None,
             left_pair: None,
+            has_missed_rates: false,
             converted: None,
             zero: None,
+            exchange: Exchange::default(),
             settings: Settings::default(),
             history: Vec::new(),
             memory: Vec::new(),
@@ -685,6 +708,7 @@ impl Session {
             Action::Change(settings) => {
                 let digits = self.settings.digits;
                 self.settings = settings.in_range();
+                self.check_asked();
                 self.trim_history();
                 if self.settings.digits == digits {
                     return None;
@@ -733,9 +757,17 @@ impl Session {
                         pair,
                         answer,
                         others: Vec::new(),
+                        rates: entry.rates,
                     }
                 });
                 self.job_pair = None;
+                let pair = self.wanted_pair().filter(|pair| is_money(*pair));
+                if pair.is_some_and(|pair| !self.has_rates(pair)) {
+                    // It stays as it was.
+                    self.job_pair = pair;
+                    self.convert_zero();
+                    return None;
+                }
                 self.convert()
             }
             Action::Forget(index) => {
@@ -780,6 +812,9 @@ impl Session {
             }
             self.left_pair = self.job_pair;
         } else if wanted == self.job_pair && self.left_pair.is_none() {
+            if self.has_missed_rates {
+                return self.use_rates();
+            }
             return None;
         } else {
             self.left_pair = None;
@@ -798,8 +833,15 @@ impl Session {
     fn convert_zero(&mut self) {
         self.zero = self.wanted_pair().and_then(|pair| {
             let (zero, digits) = (Expr::integer(0), self.settings.digits);
-            units::convert(&zero, pair, self.angle, digits, &Limits::DEFAULT).ok()
+            let table = self.exchange.table.as_deref();
+            units::convert(&zero, pair, table, self.angle, digits, &Limits::DEFAULT).ok()
         });
+    }
+
+    /// Whether a pair of currencies can be converted.
+    fn has_rates(&self, pair: Pair) -> bool {
+        let table = self.exchange.table.as_ref();
+        table.is_some_and(|table| table.rates.has(pair.from) && table.rates.has(pair.to))
     }
 
     fn use_memory(&mut self, key: MemoryKey) -> Option<Job> {
@@ -950,6 +992,7 @@ impl Session {
             answer,
             converted: converted
                 .map(|converted| Box::new((converted.pair, converted.answer.clone()))),
+            rates: converted.and_then(|converted| converted.rates),
         });
         if is_new || self.history.last().is_some_and(|last| last.is_same(&entry)) {
             self.push(entry);
@@ -1043,6 +1086,7 @@ impl Session {
         let line = closed.map_or(line, |closed| &line[closed]).to_string();
         self.newest += 1;
         self.is_waiting = true;
+        self.has_missed_rates = false;
         self.job_pair = self.wanted_pair();
         Job {
             id: self.newest,
@@ -1053,6 +1097,7 @@ impl Session {
             answer: None,
             pair: self.job_pair.or(self.left_pair),
             must_convert: self.job_pair.is_some(),
+            table: self.exchange.table.clone(),
             is_final,
         }
     }

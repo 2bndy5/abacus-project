@@ -312,7 +312,9 @@ pub fn converted(
     }
     let decimal = converted.answer.decimal.as_ref();
     let is_rounded = decimal.is_some_and(|decimal| decimal.rounded);
-    if let Some(form) = other.filter(|_| is_rounded) {
+    // Nobody thinks of money as a fraction.
+    let is_money = converted.rates.is_some();
+    if let Some(form) = other.filter(|_| is_rounded && !is_money) {
         let (width, height) = form.fit(ui.ctx(), beside, 16.0, 11.0, fonts::text).size;
         if width <= beside.width() && height <= beside.height() {
             let name = format!("Also: {}", name(&converted.answer, &form));

@@ -2,12 +2,12 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus_cas::{Expr, Limits, Settings, parse};
-use abacus_units::Problem;
 use abacus_units::Quantity::{self, *};
+use abacus_units::{Problem, Rates};
 use std::collections::HashSet;
 
-/// Every kind with its units, smallest first, and its first pair.
-const PLANNED: [(Quantity, &str, &str); 12] = [
+/// Every kind with its units, smallest first or currencies by name, and its first pair.
+const PLANNED: [(Quantity, &str, &str); 13] = [
     (
         Length,
         "Nanometers, Micrometers, Millimeters, Centimeters, Inches, Feet, Yards, Meters, Kilometers, Miles, Nautical miles",
@@ -64,6 +64,11 @@ const PLANNED: [(Quantity, &str, &str); 12] = [
         "Arcseconds, Arcminutes, Gradians, Degrees, Radians, Turns",
         "° rad",
     ),
+    (
+        Currency,
+        "Australian dollar, Brazilian real, British pound, Canadian dollar, Chinese yuan, Czech koruna, Danish krone, Euro, Hong Kong dollar, Hungarian forint, Icelandic krona, Indian rupee, Indonesian rupiah, Israeli shekel, Japanese yen, Malaysian ringgit, Mexican peso, New Zealand dollar, Norwegian krone, Philippine peso, Polish zloty, Romanian leu, Singapore dollar, South African rand, South Korean won, Swedish krona, Swiss franc, Thai baht, Turkish lira, US dollar",
+        "USD EUR",
+    ),
 ];
 
 #[test]
@@ -81,7 +86,7 @@ fn the_units_are_the_planned_ones() {
 #[test]
 fn nothing_is_named_twice() {
     let names: HashSet<_> = Quantity::ALL.map(Quantity::name).into();
-    assert_eq!(names.len(), 12);
+    assert_eq!(names.len(), 13);
     for quantity in Quantity::ALL {
         let units = quantity.units();
         let names: HashSet<_> = units
@@ -168,6 +173,88 @@ fn different_quantities_do_not_mix() {
     let (foot, kilogram) = (Length.unit("ft").unwrap(), Weight.unit("kg").unwrap());
     let result = foot.convert(&exact("1"), kilogram, &Limits::DEFAULT);
     assert!(matches!(result, Err(Problem::OtherQuantity)));
+}
+
+#[test]
+fn currencies_have_their_codes() {
+    let codes: Vec<_> = Currency.units().iter().map(|unit| unit.symbol()).collect();
+    let planned = "AUD BRL GBP CAD CNY CZK DKK EUR HKD HUF ISK INR IDR ILS JPY MYR MXN NZD NOK PHP PLN RON SGD ZAR KRW SEK CHF THB TRY USD";
+    assert_eq!(codes.join(" "), planned);
+}
+
+fn money(value: &str, from: &str, to: &str, rates: &Rates) -> Result<Expr, Problem> {
+    let (from, to) = (Currency.unit(from).unwrap(), Currency.unit(to).unwrap());
+    from.convert_with(&exact(value), to, rates, &Limits::DEFAULT)
+}
+
+#[test]
+fn money_is_converted_through_the_euro() {
+    let rates = Rates::new([("USD", "1.0695"), ("GBP", "0.83718"), ("XXX", "2")]);
+    assert_eq!(rates.len(), 2);
+    for (value, from, to, expected) in [
+        ("100", "EUR", "USD", "2139/20"),
+        ("100", "USD", "EUR", "200000/2139"),
+        ("100", "USD", "GBP", "55812/713"),
+        ("7", "USD", "USD", "7"),
+        ("-3", "EUR", "USD", "-6417/2000"),
+    ] {
+        let converted = money(value, from, to, &rates).unwrap();
+        assert_eq!(converted, exact(expected), "{value} {from} in {to}");
+    }
+}
+
+#[test]
+fn money_without_a_rate_is_not_converted() {
+    let rates = Rates::new([("USD", "1.0695")]);
+    for (from, to) in [("JPY", "USD"), ("USD", "JPY"), ("EUR", "JPY")] {
+        let result = money("1", from, to, &rates);
+        assert!(matches!(result, Err(Problem::NoRate)), "{from} {to}");
+    }
+    let [dollar, euro] = ["USD", "EUR"].map(|code| Currency.unit(code).unwrap());
+    let result = dollar.convert(&exact("1"), euro, &Limits::DEFAULT);
+    assert!(matches!(result, Err(Problem::NoRate)));
+    let same = dollar.convert(&exact("1"), dollar, &Limits::DEFAULT);
+    assert_eq!(same.unwrap(), exact("1"));
+    assert!(rates.has(dollar) && rates.has(euro));
+    assert!(!rates.has(Currency.unit("JPY").unwrap()));
+    assert!(!rates.has(Length.unit("m").unwrap()));
+}
+
+#[test]
+fn only_positive_decimals_are_rates() {
+    for text in [
+        "",
+        ".",
+        "0",
+        "0.0",
+        "-1",
+        "+1",
+        "1e3",
+        "1,5",
+        "1.2.3",
+        "NaN",
+        "inf",
+        "1/2",
+        "sin(1)",
+        " 1",
+        "123456789012345678901",
+    ] {
+        assert!(Rates::new([("USD", text)]).is_empty(), "{text}");
+    }
+    // One euro is always one euro.
+    assert!(Rates::new([("EUR", "2")]).is_empty());
+    // The last one counts.
+    let rates = Rates::new([("USD", "2"), ("USD", "4")]);
+    assert_eq!(rates.len(), 1);
+    assert_eq!(money("1", "EUR", "USD", &rates).unwrap(), exact("4"));
+}
+
+#[test]
+fn rates_change_nothing_else() {
+    let (foot, inch) = (Length.unit("ft").unwrap(), Length.unit("in").unwrap());
+    let rates = Rates::new([("USD", "2")]);
+    let converted = foot.convert_with(&exact("1"), inch, &rates, &Limits::DEFAULT);
+    assert_eq!(converted.unwrap(), exact("12"));
 }
 
 /// A quantity, the unit its sizes are in, and the sizes.

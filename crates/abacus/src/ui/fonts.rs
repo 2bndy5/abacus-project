@@ -41,7 +41,8 @@ pub fn install(ctx: &Context) {
         let first = first.iter().map(|name| name.to_string());
         first.chain(others.iter().cloned()).collect::<Vec<_>>()
     };
-    let regular = family(&["regular", "regular signs"]);
+    // A text can name a key by its icon.
+    let regular = family(&["regular", "regular signs", "icons"]);
     let semibold = family(&["semibold", "semibold signs"]);
     let icons = family(&["icons"]);
     fonts.families.insert(FontFamily::Proportional, regular);

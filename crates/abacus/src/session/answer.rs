@@ -1,7 +1,10 @@
 //! Calculating a line.
 
-use super::{Answer, Converted, DecimalText, Mistake, Pair, line, units, worker::is_unwanted};
+use super::{
+    Answer, Converted, DecimalText, Mistake, Pair, RateTable, line, units, worker::is_unwanted,
+};
 use abacus_cas::{AngleUnit, Error, ErrorKind, Expr, Limits, Settings, Undefined, parse};
+use std::sync::Arc;
 
 /// Exact forms longer than this are left out when there is a decimal to show instead.
 const LONGEST_EXACT: usize = 200;
@@ -25,6 +28,8 @@ pub struct Job {
     pub pair: Option<Pair>,
     /// Whether a value that cannot be converted is a mistake.
     pub must_convert: bool,
+    /// The exchange rates, if there are any. Only currencies need them.
+    pub table: Option<Arc<RateTable>>,
     /// Whether `=` was pressed. A preview has stricter limits, so that it stays quick.
     pub is_final: bool,
 }
@@ -99,7 +104,14 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
 
     let convert = |expr: &Expr| {
         let converted = job.pair.map(|pair| {
-            let result = units::convert(expr, pair, job.angle, job.digits, limits);
+            let result = units::convert(
+                expr,
+                pair,
+                job.table.as_deref(),
+                job.angle,
+                job.digits,
+                limits,
+            );
             result.map_err(|mistake| Mistake {
                 span: mistake.span.or(Some(0..job.line.len())),
                 ..mistake
@@ -149,7 +161,18 @@ pub(super) fn both_forms(
     digits: usize,
     limits: &Limits,
 ) -> Result<Answer, Error> {
-    let decimal = match decimal_form(&value.expr, digits, limits) {
+    let decimal = decimal_form(&value.expr, digits, limits);
+    with_decimal(value, angle, decimal, limits)
+}
+
+/// Adds both forms to a value, if its decimal form is more than out of reach.
+pub(super) fn with_decimal(
+    value: Value,
+    angle: AngleUnit,
+    decimal: Result<DecimalText, Error>,
+    limits: &Limits,
+) -> Result<Answer, Error> {
+    let decimal = match decimal {
         Ok(decimal) => Some(decimal),
         Err(error) if matches!(error.kind(), ErrorKind::Undefined(_)) => return Err(error),
         // It has unknowns, or no decimal within the limits.

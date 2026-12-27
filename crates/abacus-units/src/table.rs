@@ -29,7 +29,12 @@ pub enum Quantity {
     Data,
     /// Parts of a turn.
     Angle,
+    /// Money. It needs [`Rates`](crate::Rates).
+    Currency,
 }
+
+/// The code of the currency that the rates are for.
+const EURO: &str = "EUR";
 
 /// A unit from the table. Two are equal if they have the same quantity and symbol.
 #[derive(Debug)]
@@ -37,7 +42,7 @@ pub struct Unit {
     quantity: Quantity,
     name: &'static str,
     symbol: &'static str,
-    /// Its size in the base unit of its quantity, written as it is defined.
+    /// Its size in the base unit of its quantity, written as it is defined. Currencies have none.
     pub(crate) size: &'static str,
     /// The base unit at 0 of this one. Only temperatures have one.
     pub(crate) offset: &'static str,
@@ -62,15 +67,19 @@ impl Unit {
         self.name
     }
 
-    /// Its symbol, such as `ft` or `US gal`. It is unique within its quantity.
+    /// Its symbol, such as `ft`, `US gal` or `USD`. It is unique within its quantity.
     pub fn symbol(&self) -> &'static str {
         self.symbol
+    }
+
+    pub(crate) fn is_euro(&self) -> bool {
+        self.quantity == Currency && self.symbol == EURO
     }
 }
 
 impl Quantity {
     /// All of them, in the order of the menu.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Length,
         Area,
         Volume,
@@ -83,6 +92,7 @@ impl Quantity {
         Pressure,
         Data,
         Angle,
+        Currency,
     ];
 
     /// Its name, such as `Length`.
@@ -100,10 +110,12 @@ impl Quantity {
             Pressure => "Pressure",
             Data => "Data",
             Angle => "Angle",
+            Currency => "Currency",
         }
     }
 
-    /// Its units, smallest first. Those of temperature are in their usual order.
+    /// Its units, smallest first. Those of temperature are in their usual order, and
+    /// currencies in that of their names.
     pub fn units(self) -> &'static [Unit] {
         match self {
             Length => LENGTH,
@@ -118,6 +130,7 @@ impl Quantity {
             Pressure => PRESSURE,
             Data => DATA,
             Angle => ANGLE,
+            Currency => CURRENCY,
         }
     }
 
@@ -136,6 +149,7 @@ impl Quantity {
             Pressure => (&PRESSURE[4], &PRESSURE[5]),
             Data => (&DATA[9], &DATA[10]),
             Angle => (&ANGLE[3], &ANGLE[4]),
+            Currency => (&CURRENCY[29], &CURRENCY[7]),
         }
     }
 
@@ -158,6 +172,10 @@ const fn unit(
         size,
         offset: "0",
     }
+}
+
+const fn currency(name: &'static str, code: &'static str) -> Unit {
+    unit(Currency, name, code, "")
 }
 
 /// In meters.
@@ -342,4 +360,38 @@ static ANGLE: &[Unit] = &[
     unit(Angle, "Degrees", "°", "pi/180"),
     unit(Angle, "Radians", "rad", "1"),
     unit(Angle, "Turns", "turn", "2pi"),
+];
+
+/// Those with rates of the European Central Bank, and the euro.
+static CURRENCY: &[Unit] = &[
+    currency("Australian dollar", "AUD"),
+    currency("Brazilian real", "BRL"),
+    currency("British pound", "GBP"),
+    currency("Canadian dollar", "CAD"),
+    currency("Chinese yuan", "CNY"),
+    currency("Czech koruna", "CZK"),
+    currency("Danish krone", "DKK"),
+    currency("Euro", "EUR"),
+    currency("Hong Kong dollar", "HKD"),
+    currency("Hungarian forint", "HUF"),
+    currency("Icelandic krona", "ISK"),
+    currency("Indian rupee", "INR"),
+    currency("Indonesian rupiah", "IDR"),
+    currency("Israeli shekel", "ILS"),
+    currency("Japanese yen", "JPY"),
+    currency("Malaysian ringgit", "MYR"),
+    currency("Mexican peso", "MXN"),
+    currency("New Zealand dollar", "NZD"),
+    currency("Norwegian krone", "NOK"),
+    currency("Philippine peso", "PHP"),
+    currency("Polish zloty", "PLN"),
+    currency("Romanian leu", "RON"),
+    currency("Singapore dollar", "SGD"),
+    currency("South African rand", "ZAR"),
+    currency("South Korean won", "KRW"),
+    currency("Swedish krona", "SEK"),
+    currency("Swiss franc", "CHF"),
+    currency("Thai baht", "THB"),
+    currency("Turkish lira", "TRY"),
+    currency("US dollar", "USD"),
 ];

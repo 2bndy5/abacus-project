@@ -41,7 +41,8 @@ change, say so and do not renew them.
   work into small steps, as graphs do. One slow calculation still stops the page there.
 - **The app's package is `abacus-app`**, since `abacus` is taken on crates.io. Its folder, library and program are named
   `abacus`.
-- **No C in the build.** Check what a new dependency brings along, and whether it is needed at all.
+- **No C in the build but `aws-lc`**, which the app gets exchange rates with. The web version and the libraries have none.
+  Check what a new dependency brings along, and whether it is needed at all.
 - **The libraries have no standard library** and depend on nothing of the app. `abacus-cas`, `abacus-dates`,
   `abacus-plot`, `abacus-units` and `abacus-words` must build for a Raspberry Pi Pico.
 - **Saved files stay readable.** After a change of the format, `tests/saved-*.ron` must still load. When an older

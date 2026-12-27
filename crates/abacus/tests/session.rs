@@ -3,8 +3,8 @@
 
 use abacus::session::Edit::{self, *};
 use abacus::session::{
-    Action, DecimalText, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown, Theme,
-    Work, Worker, calculate,
+    Action, DecimalText, Fetching, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown,
+    Source, Theme, Work, Worker, calculate,
 };
 use abacus_cas::AngleUnit;
 use std::ops::Range;
@@ -675,6 +675,8 @@ fn used() -> Keys {
         digits: 20,
         history_limit: 50,
         ti_speed: 1,
+        fetching: Fetching::ByHand,
+        source: Source::Frankfurter,
     }));
     session
 }
@@ -712,7 +714,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:6", "version:999", 1);
+    let newer = text.replacen("version:7", "version:999", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -999,8 +1001,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:6", "version:999", [false, false]),
-        ("version:6", "version:\"four\"", [false, false]),
+        ("version:7", "version:999", [false, false]),
+        ("version:7", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -1022,6 +1024,7 @@ fn one_unreadable_part_does_not_cost_the_others() {
         (3, include_str!("saved-3.ron")),
         (4, include_str!("saved-4.ron")),
         (5, include_str!("saved-5.ron")),
+        (6, include_str!("saved-6.ron")),
     ] {
         assert!(Session::read(text).1, "{version}");
     }
@@ -1067,6 +1070,7 @@ fn files_of_the_fourth_version_still_load() {
         digits: 24,
         history_limit: 50,
         ti_speed: 1,
+        ..Settings::default()
     };
     assert_eq!(session.settings(), &expected);
     let lines = session.graph().lines().iter();
@@ -1087,6 +1091,17 @@ fn files_of_the_fifth_version_still_load() {
     assert_eq!(session.words().memory(), older.words().memory());
     assert_eq!(session.pair(), older.pair());
     assert_eq!(session.graph().lines().len(), 2);
+}
+
+#[test]
+fn files_of_the_sixth_version_still_load() {
+    let session = Session::from_text(include_str!("saved-6.ron"));
+    assert_eq!(session.mode(), Mode::Date);
+    let older = Session::from_text(include_str!("saved-5.ron"));
+    assert_eq!(session.history(), older.history());
+    assert_eq!(session.memory(), older.memory());
+    assert_eq!(session.settings(), older.settings());
+    assert_eq!(session.pair(), older.pair());
 }
 
 #[test]
