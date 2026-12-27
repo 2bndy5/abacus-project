@@ -23,6 +23,7 @@ workspace = true
 
 [dependencies]
 abacus-cas = { version = "0.1.0", path = "../abacus-cas" }
+abacus-dates = { version = "0.1.0", path = "../abacus-dates" }
 abacus-icons = { version = "0.1.1", path = "../abacus-icons" }
 abacus-plot = { version = "0.1.1", path = "../abacus-plot" }
 abacus-units = { version = "0.1.0", path = "../abacus-units" }

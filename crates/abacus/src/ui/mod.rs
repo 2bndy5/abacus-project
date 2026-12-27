@@ -1323,6 +1323,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
         Mode::TiCalculator => "TI calculator",
+        Mode::Date => "Date",
     }
 }
 

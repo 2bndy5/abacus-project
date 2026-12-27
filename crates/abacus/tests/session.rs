@@ -666,7 +666,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:5", "version:999", 1);
+    let newer = text.replacen("version:6", "version:999", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -953,8 +953,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:5", "version:999", [false, false]),
-        ("version:5", "version:\"four\"", [false, false]),
+        ("version:6", "version:999", [false, false]),
+        ("version:6", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -975,6 +975,7 @@ fn one_unreadable_part_does_not_cost_the_others() {
         (2, include_str!("saved-2.ron")),
         (3, include_str!("saved-3.ron")),
         (4, include_str!("saved-4.ron")),
+        (5, include_str!("saved-5.ron")),
     ] {
         assert!(Session::read(text).1, "{version}");
     }
@@ -1027,6 +1028,19 @@ fn files_of_the_fourth_version_still_load() {
     assert_eq!(lines, ["r=sin(2θ)", "x^2-2"]);
     assert_eq!(session.graph().lines()[0].range(), &["0", "π"]);
     assert_eq!(session.graph().area().unwrap().edges()[1], "√(2)");
+}
+
+#[test]
+fn files_of_the_fifth_version_still_load() {
+    let session = Session::from_text(include_str!("saved-5.ron"));
+    assert_eq!(session.mode(), Mode::TiCalculator);
+    assert_eq!(session.settings().ti_speed, 5);
+    let older = Session::from_text(include_str!("saved-4.ron"));
+    assert_eq!(session.history(), older.history());
+    assert_eq!(session.memory(), older.memory());
+    assert_eq!(session.words().memory(), older.words().memory());
+    assert_eq!(session.pair(), older.pair());
+    assert_eq!(session.graph().lines().len(), 2);
 }
 
 #[test]
