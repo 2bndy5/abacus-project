@@ -1,12 +1,5 @@
 # Changelog
 
-## [0.1.2](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.1...abacus-icons/v0.1.2) - 2026-12-27
-
-### 🚀 Added
-
-- Add a date calculator in [#53](https://github.com/2bndy5/abacus-project/pull/53)
-- Add currencies to the converter in [#55](https://github.com/2bndy5/abacus-project/pull/55)
-
 ## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.0...abacus-icons/v0.1.1) - 2026-12-26
 
 ### 🚀 Added

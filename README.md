@@ -46,6 +46,9 @@ After each merge, [release-plz](https://release-plz.dev) opens or renews a pull 
 changelogs. Merging that one publishes the crates on [crates.io](https://crates.io) and makes the releases, with tags such
 as `abacus-cas/v0.2.0`. The release of the app, `abacus-app`, has the programs for Windows, Linux, macOS and the web.
 
+crates.io lets the workflow publish without a token, but only crates that exist. To publish a new one, add a token as
+the secret `CARGO_REGISTRY_TOKEN`. While it is there, it is used for all crates.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE). Documents may embed the icon font without becoming GPL; see its
