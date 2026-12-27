@@ -3,12 +3,13 @@
 use super::Line;
 use abacus_dates::{Date, Difference, Moved, Span, month_name};
 
-/// How many characters of something that is no date are kept.
+/// How many characters of something that is no date or amount are kept.
 const LONGEST: usize = 40;
 /// How many digits an amount can have.
 const DIGITS: usize = 7;
 
 const NO_DATE: &str = "Write a date as 2026-12-27 or 27 Dec 2026";
+const NO_AMOUNT: &str = "Write a whole number of up to 7 digits";
 const NO_YEAR: &str = "The years go from 1 to 9999";
 const EARLY: &str = "Counted with today's calendar, which began in 1582";
 
@@ -55,7 +56,7 @@ pub enum DatesAction {
     Write(DateField, String),
     /// Sets a field.
     Set(DateField, Date),
-    /// Writes an amount. Only its digits are kept.
+    /// Writes an amount.
     Amount(Part, String),
     /// Whether the time is subtracted.
     Subtract(bool),
@@ -138,9 +139,20 @@ impl Dates {
         }
     }
 
-    /// An amount as it was written. An empty one counts as 0.
+    /// An amount as it was written, without the spaces around it.
     pub fn amount(&self, part: Part) -> &str {
         &self.amounts[part as usize]
+    }
+
+    /// The number of an amount. An empty one is 0.
+    pub fn number(&self, part: Part) -> Option<u32> {
+        let text = self.amount(part);
+        // Rust would also read a sign.
+        let is_number = text.len() <= DIGITS && text.bytes().all(|byte| byte.is_ascii_digit());
+        match text {
+            "" => Some(0),
+            text => text.parse().ok().filter(|_| is_number),
+        }
     }
 
     /// Whether the time is subtracted.
@@ -160,8 +172,8 @@ impl Dates {
             }
             DatesAction::Set(field, date) => self.fields[field as usize] = Written::Date(date),
             DatesAction::Amount(part, text) => {
-                let digits = text.chars().filter(char::is_ascii_digit);
-                self.amounts[part as usize] = digits.take(DIGITS).collect();
+                // More than fits is no number, so cutting it does not make one.
+                self.amounts[part as usize] = text.trim().chars().take(LONGEST).collect();
             }
             DatesAction::Subtract(is_subtracting) => self.is_subtracting = is_subtracting,
         }
@@ -186,12 +198,11 @@ impl Dates {
             }
             Form::Add => {
                 let start = date(DateField::Start)?;
-                // Seven digits always fit.
-                let amount = |part| self.amount(part).parse().unwrap_or(0);
+                let amount = |part| self.number(part).ok_or(NO_AMOUNT);
                 let span = Span {
-                    years: amount(Part::Years),
-                    months: amount(Part::Months),
-                    days: amount(Part::Days),
+                    years: amount(Part::Years)?,
+                    months: amount(Part::Months)?,
+                    days: amount(Part::Days)?,
                 };
                 let moved = if self.is_subtracting {
                     start.before(span)

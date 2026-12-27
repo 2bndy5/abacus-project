@@ -95,8 +95,8 @@ It starts in the mode from last time, or in the one you name:
 |---|---|
 | [`…/abacus-project/#graphing`](https://2bndy5.github.io/abacus-project/#graphing) | `abacus graphing` |
 
-The names are `standard`, `scientific`, `graphing`, `programmer`, `converter`, `ti-calc` and `date`. On the web, the address
-changes with the mode, so that it can be bookmarked.
+The names are `standard`, `scientific`, `graphing`, `programmer`, `converter`, `ti-calc` and `date`. On the web, the
+address changes with the mode, so that it can be bookmarked.
 
 `abacus "path/to/my ti89.rom"` opens a ROM in the TI calculator, and so does dropping the file on the program's icon on
 Windows. If the calculator has the same ROM already, it goes on where it was. Otherwise Abacus asks before it replaces

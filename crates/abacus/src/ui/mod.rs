@@ -20,8 +20,8 @@ mod units;
 mod words;
 
 use crate::session::{
-    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, GraphAction, GraphJob, Job,
-    Line, MemoryJob, MemoryKey, Mode, Part, Place, Session, Size, Worker,
+    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Form, GraphAction, GraphJob,
+    Job, Line, MemoryJob, MemoryKey, Mode, Part, Place, Session, Size, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -65,8 +65,6 @@ const TOOLS: f32 = 30.0;
 /// The least height of the answer in programmer mode, and in the converter.
 const LEAST_ANSWER: f32 = 36.0;
 const LEAST_CONVERTED: f32 = 34.0;
-/// How many digits a part of the time that is added to a date can have.
-const AMOUNT: usize = 7;
 /// The smallest useful window.
 pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
 /// The window that stays on top, and how far it can shrink.
@@ -476,6 +474,16 @@ impl App {
             }
             Command::Today(field) => {
                 let date = self.today.unwrap_or_else(today);
+                // It may be another day than at the start. The other date on the screen stays.
+                let dates = self.session.dates();
+                if date != dates.today() && dates.form() == Form::Difference {
+                    let others = [DateField::From, DateField::To].into_iter();
+                    let others = others.filter(|other| *other != field);
+                    let kept = others.filter_map(|other| Some((other, dates.date(other)?)));
+                    for (other, date) in kept.collect::<Vec<_>>() {
+                        self.act(ctx, Action::Dates(DatesAction::Set(other, date)));
+                    }
+                }
                 for action in [DatesAction::Today(date), DatesAction::Set(field, date)] {
                     self.act(ctx, Action::Dates(action));
                 }
@@ -580,17 +588,7 @@ impl App {
         let Some((field, line)) = &mut self.field else {
             return;
         };
-        let before = line.clone();
         line.edit(edit);
-        if let Field::Amount(_) = field {
-            let digits = line.text().chars().filter(char::is_ascii_digit);
-            let digits: String = digits.collect();
-            if digits.len() > AMOUNT {
-                *line = before;
-            } else if digits != line.text() {
-                *line = Line::new(&digits);
-            }
-        }
         let (field, text) = (*field, line.text().to_string());
         let form = match field {
             Field::Date(field) => Some(DatesAction::Write(field, text.clone())),

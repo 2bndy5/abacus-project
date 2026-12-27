@@ -176,17 +176,41 @@ fn fields_keep_what_was_typed() {
         (dates.text(DateField::To), dates.date(DateField::To)),
         ("2026-12-".into(), None)
     );
-    for (typed, kept) in [
-        ("12a", "12"),
-        ("−3", "3"),
-        ("123456789", "1234567"),
-        ("🙂", ""),
-    ] {
-        keys.act(DatesAction::Amount(Part::Days, typed.into()));
-        assert_eq!(keys.0.dates().amount(Part::Days), kept);
-    }
     keys.write(DateField::To, &"9".repeat(10_000));
     assert!(keys.0.dates().text(DateField::To).len() < 100);
+}
+
+#[test]
+fn what_is_no_amount_is_explained() {
+    // Another number would give the answer to another question.
+    let wrong = [
+        "1.5", "-5", "−5", "1e3", "12a", "1 2", "12345678", "🙂", "+5",
+    ];
+    for text in wrong {
+        let keys = moved("27 Dec 2026", false, ["", "", text]);
+        let explained = Err("Write a whole number of up to 7 digits");
+        assert_eq!(keys.answer(), explained, "{text}");
+        let dates = keys.0.dates();
+        let kept = (dates.amount(Part::Days), dates.number(Part::Days));
+        assert_eq!(kept, (text, None));
+        assert_eq!(keys.0.copy(), None);
+    }
+    for (text, number) in [
+        ("", 0),
+        (" ", 0),
+        (" 5 ", 5),
+        ("0000012", 12),
+        ("9999999", 9_999_999),
+    ] {
+        let keys = moved("27 Dec 2026", false, ["", "", text]);
+        assert_eq!(keys.0.dates().number(Part::Days), Some(number), "{text}");
+    }
+    // What is cut off does not make a number of it.
+    let long = format!("{}5", " ".repeat(100));
+    let keys = moved("27 Dec 2026", false, ["", "", &long]);
+    assert_eq!(keys.0.dates().number(Part::Days), Some(5));
+    let keys = moved("27 Dec 2026", false, ["", "", &"1".repeat(10_000)]);
+    assert!(keys.answer().is_err() && keys.0.dates().amount(Part::Days).len() < 100);
 }
 
 #[test]

@@ -3458,16 +3458,17 @@ fn time_is_added_and_subtracted() {
     window.get_by_label("February has no day 30");
     click(&mut window, &["Add"]);
     window.get_by_label("Answer: Wednesday, 30 June 2027");
-    fill(&mut window, "Days", "-1a2");
-    window.get_by_label("Days");
-    press(&mut window, Key::Enter);
-    window.get_by_label("Days: 12");
-    // An eighth digit is refused, and does not push out another.
+    // It is not taken for 15.
+    for text in ["1.5", "-5", "12345678"] {
+        fill(&mut window, "Days", "");
+        press(&mut window, Key::Delete);
+        type_in(&mut window, text);
+        window.get_by_label("Write a whole number of up to 7 digits");
+        press(&mut window, Key::Enter);
+        window.get_by_label(&format!("Days: {text}"));
+        assert!(window.query_by_label_contains("Answer").is_none());
+    }
     fill(&mut window, "Days", "9999999");
-    press(&mut window, Key::Home);
-    type_in(&mut window, "8");
-    press(&mut window, Key::Enter);
-    window.get_by_label("Days: 9999999");
     window.get_by_label("The years go from 1 to 9999");
 }
 
@@ -3710,6 +3711,21 @@ fn pictures_of_the_dates() {
         window.snapshot(format!("dates-{name}-calendar"));
         all.extend_harness(&mut window);
     }
+}
+
+/// The window was left open over midnight.
+#[test]
+fn today_changes_only_its_own_field() {
+    let mut window = dates();
+    act(
+        &mut window,
+        Action::Dates(DatesAction::Today(day(2026, 12, 26))),
+    );
+    window.get_by_label("From: 26 Dec 2026");
+    click(&mut window, &["Calendar for To", "Today"]);
+    window.get_by_label("From: 26 Dec 2026");
+    window.get_by_label("To: 27 Dec 2026");
+    window.get_by_label("Answer: 1 day");
 }
 
 /// Phones only open their keyboard while they tell of the finger, so the next frame is too late.

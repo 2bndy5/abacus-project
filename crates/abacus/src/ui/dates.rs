@@ -110,8 +110,9 @@ impl Forms<'_> {
                     let amount = self.session.dates().amount(part);
                     let text = if amount.is_empty() { "0" } else { amount };
                     let place = cell(fields, 3, 1, column, 0);
+                    let is_wrong = self.session.dates().number(part).is_none();
                     let id = (Field::Amount(part), name);
-                    commands.extend(self.field(ui, place, id, (text, false)));
+                    commands.extend(self.field(ui, place, id, (text, is_wrong)));
                 }
                 take(GAP);
             }
