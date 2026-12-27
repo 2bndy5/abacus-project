@@ -33,6 +33,7 @@ impl Keys {
         for c in text.chars() {
             match c {
                 '=' => self.act(Action::Equals),
+                ')' => self.edit(Close),
                 c => self.edit(Insert(c.into())),
             }
         }
@@ -529,6 +530,7 @@ fn action() -> impl Strategy<Value = Action> {
         Backspace,
         Delete,
         ClearEntry,
+        Close,
         Clear,
         Square,
         Call("sin"),

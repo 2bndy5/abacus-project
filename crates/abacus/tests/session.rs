@@ -69,14 +69,15 @@ fn a_closing_bracket_needs_an_open_one_before_it() {
         ("(2+3|×4)", "(2+3)|×4)"),
         ("([2+3]", "()|"),
     ] {
-        assert_eq!(after_edit(before, &insert(")")), after, "{before}");
+        assert_eq!(after_edit(before, &Close), after, "{before}");
     }
     // Nothing happens to what is selected either.
     let mut selected = line("[2+3]");
-    selected.edit(&insert(")"));
+    selected.edit(&Close);
     assert_eq!((selected.text(), selected.selection()), ("2+3", (0, 3)));
     // Pasted text stays as it is, and `=` tells what is wrong with it.
     assert_eq!(after_edit("|", &insert("2)")), "2)|");
+    assert_eq!(after_edit("|", &insert(")")), ")|");
 }
 
 #[test]
@@ -240,6 +241,7 @@ impl Keys {
         for key in keys.chars() {
             self.act(match key {
                 '=' => Action::Equals,
+                ')' => Action::Edit(Close),
                 key => Action::Edit(Insert(key.into())),
             });
         }

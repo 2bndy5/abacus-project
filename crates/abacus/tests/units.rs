@@ -440,7 +440,9 @@ fn action() -> impl Strategy<Value = Action> {
         "1", "7", ".5", "300", "+", "-", "×", "÷", "(", ")", "ans", "√", "π", "x", "sin(", "^",
         "e9",
     ];
-    let edits = vec![Negate, Backspace, ClearEntry, Clear, Reciprocal, Square];
+    let edits = vec![
+        Close, Negate, Backspace, ClearEntry, Clear, Reciprocal, Square,
+    ];
     let modes = vec![
         Mode::Standard,
         Mode::Scientific,
