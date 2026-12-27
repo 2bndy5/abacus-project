@@ -6,7 +6,7 @@ A calculator with exact answers and the look of Windows Calculator. It is still 
 These are its parts:
 
 - [`abacus`](crates/abacus/README.md): the app, with standard, scientific, graphing and programmer mode, a unit
-  converter, and a real TI-89 for owners of its ROM.
+  converter, a date calculator, and a real TI-89 for owners of its ROM.
 - [`abacus-cas`](crates/abacus-cas/README.md): the math library. Exact arithmetic, simplification,
   derivatives and decimal results.
 - [`abacus-words`](crates/abacus-words/README.md): whole numbers of 8 to 64 bits, for programmer mode.
