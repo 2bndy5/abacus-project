@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-units/v0.1.0...abacus-units/v0.1.1) - 2026-12-27
+
+### 🚀 Added
+
+- Add currencies to the converter in [#55](https://github.com/2bndy5/abacus-project/pull/55)
+
 ## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-units/v0.1.0) - 2026-12-24
 
 ### 🚀 Added
