@@ -1,9 +1,10 @@
 //! The window, driven by clicks and keys.
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
+use abacus::fetch::{Answer, Fetch};
 use abacus::session::{
-    Action, Base, Date, DateField, DatesAction, Form, GraphAction, Kind, Look, Mode, Quantity,
-    Session, Settings, Shown, Size, Theme, WordShown,
+    Action, Base, Date, DateField, DatesAction, Fetching, Form, GraphAction, Kind, Look, Mode,
+    Moment, Quantity, Session, Settings, Shown, Size, Source, Theme, WordShown,
 };
 use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
@@ -14,6 +15,9 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 type Window = Harness<'static, App>;
@@ -1497,7 +1501,7 @@ fn units_are_chosen_from_menus() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num5);
     settle(&mut window);
     click(&mut window, &["Quantity: Length"]);
-    for quantity in chosen_from() {
+    for quantity in Quantity::ALL {
         window.get_by_label(quantity.name());
     }
     click(&mut window, &["Data", "From: Gigabytes"]);
@@ -1665,7 +1669,7 @@ fn the_converter_works_without_a_mouse() {
 #[test]
 fn every_unit_fits_the_smallest_window() {
     let (width, height) = (300.0, 460.0);
-    let mut window = converter_with((width, height), Theme::Dark);
+    let mut window = with_rates((width, height), Theme::Dark);
     let settings = Settings {
         digits: 50,
         ..window.state().session().settings().clone()
@@ -1683,7 +1687,7 @@ fn every_unit_fits_the_smallest_window() {
         press(&mut window, Key::Escape);
         window.event(Event::Paste(text.into()));
         settle(&mut window);
-        for quantity in chosen_from() {
+        for quantity in Quantity::ALL {
             let mut by_length: Vec<_> = quantity.units().iter().collect();
             by_length.sort_by_key(|unit| unit.name().len());
             let [.., to, from] = by_length[..] else {
@@ -1706,18 +1710,14 @@ fn every_unit_fits_the_smallest_window() {
                 let is_symbol = quantity.unit(&painted).is_some();
                 symbols += usize::from(is_symbol && visible.contains_rect(place));
             }
+            // The day of the rates takes a row.
+            let most = if quantity == Quantity::Currency { 4 } else { 6 };
             assert!(
-                symbols >= 6.min(quantity.units().len() - 2),
+                symbols >= most.min(quantity.units().len() - 2),
                 "{quantity:?}: {symbols}"
             );
         }
     }
-}
-
-/// What the menu has. Currencies are not in it yet.
-fn chosen_from() -> impl Iterator<Item = Quantity> {
-    let all = Quantity::ALL.into_iter();
-    all.filter(|quantity| *quantity != Quantity::Currency)
 }
 
 #[test]
@@ -3867,4 +3867,455 @@ fn a_tap_on_a_field_opens_the_keyboard_at_once() {
     window.input_mut().events.push(button(false));
     window.step();
     assert!(wants_keyboard(&window));
+}
+
+const ECB: &str = include_str!("rates/ecb.xml");
+const FRANKFURTER: &str = include_str!("rates/frankfurter.json");
+
+/// A network that answers when the test says so.
+#[derive(Clone, Default)]
+struct Network(Rc<RefCell<Traffic>>);
+
+#[derive(Default)]
+struct Traffic {
+    requests: Vec<Source>,
+    answers: VecDeque<Answer>,
+}
+
+impl Fetch for Network {
+    fn start(&mut self, source: Source, _: Box<dyn Fn() + Send>) {
+        self.0.borrow_mut().requests.push(source);
+    }
+
+    fn take(&mut self) -> Option<Answer> {
+        self.0.borrow_mut().answers.pop_front()
+    }
+}
+
+impl Network {
+    fn count(&self) -> usize {
+        self.0.borrow().requests.len()
+    }
+
+    /// Answers the last request.
+    fn answer(&self, window: &mut Window, text: Option<&str>) {
+        let source = *self.0.borrow().requests.last().unwrap();
+        let answer = (source, text.map(String::from));
+        self.0.borrow_mut().answers.push_back(answer);
+        settle(window);
+    }
+
+    /// The same with the table of 24 December 2026.
+    fn succeed(&self, window: &mut Window) {
+        let source = *self.0.borrow().requests.last().unwrap();
+        let text = match source {
+            Source::CentralBank => ECB,
+            Source::Frankfurter => FRANKFURTER,
+        };
+        self.answer(window, Some(text));
+    }
+}
+
+/// So many days after 27 December 2026, at noon.
+fn moment(days: u32) -> Moment {
+    Moment {
+        day: Date::from_number(day(2026, 12, 27).number() + days).unwrap(),
+        seconds: 1_798_372_800 + u64::from(days) * 86_400,
+    }
+}
+
+/// The converter on 27 December 2026, before anybody was asked about the internet.
+fn online_with(size: (f32, f32), theme: Theme) -> (Window, Network) {
+    let network = Network::default();
+    let fetch = network.clone();
+    let mut window = Harness::builder()
+        .with_size(vec2(size.0, size.1))
+        .with_os(eframe::egui::os::OperatingSystem::Windows)
+        .with_step_dt(0.01)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(move |cc| {
+            let mut session = Session::default();
+            session.act(Action::Change(Settings {
+                theme,
+                ..Settings::default()
+            }));
+            session.act(Action::Mode(Mode::Converter));
+            let app = App::with_session(&cc.egui_ctx, session);
+            app.with_today(day(2026, 12, 27))
+                .with_fetch(Box::new(fetch))
+        });
+    settle(&mut window);
+    (window, network)
+}
+
+fn online() -> (Window, Network) {
+    online_with((340.0, 580.0), Theme::Dark)
+}
+
+/// The converter with rates, for lengths.
+fn with_rates(size: (f32, f32), theme: Theme) -> Window {
+    let (mut window, network) = online_with(size, theme);
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    click(&mut window, &["Get rates"]);
+    network.succeed(&mut window);
+    act(&mut window, Action::Quantity(Quantity::Length));
+    window
+}
+
+fn is_there(window: &Window, text: &str) -> bool {
+    window.query_all_by_label_contains(text).next().is_some()
+}
+
+#[test]
+fn nothing_is_sent_before_the_question_is_answered() {
+    let (mut window, network) = online();
+    for quantity in Quantity::ALL {
+        act(&mut window, Action::Quantity(quantity));
+        type_in(&mut window, "1=");
+        assert!(is_there(&window, "from ecb.europa.eu") == (quantity == Quantity::Currency));
+    }
+    // The keys still work.
+    click(&mut window, &["Clear", "7", "8"]);
+    assert_eq!(line(&window), "78");
+    click(&mut window, &["Menu", "Settings", "Back"]);
+    assert_eq!(network.count(), 0);
+
+    click(&mut window, &["Get rates"]);
+    assert_eq!(network.0.borrow().requests, [Source::CentralBank]);
+    let fetching = |window: &Window| window.state().session().settings().fetching;
+    assert_eq!(fetching(&window), Fetching::Daily);
+    window.get_by_label("Getting exchange rates…");
+    assert!(is_disabled(&window, "Get newer rates"));
+    // Typing works meanwhile.
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "100");
+    network.succeed(&mut window);
+    window.get_by_label("ECB, 24 Dec 2026");
+    window.get_by_label("Answer: 93.50…");
+    window.get_by_label("British pound: 78.28…");
+    assert!(!is_there(&window, "Also:"));
+    assert_eq!(network.count(), 1);
+}
+
+#[test]
+fn rates_can_be_fetched_only_by_hand() {
+    let (mut window, network) = online();
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    click(&mut window, &["Only when I press the key for it"]);
+    window.get_by_label("No exchange rates yet");
+    type_in(&mut window, "100=");
+    window.get_by_label("There are no exchange rates yet");
+    assert_eq!(network.count(), 0);
+    click(&mut window, &["Get newer rates"]);
+    assert_eq!(network.count(), 1);
+    network.answer(&mut window, None);
+    window.get_by_label("No exchange rates yet. Is there a network?");
+    click(&mut window, &["Get newer rates"]);
+    network.succeed(&mut window);
+    // `=` was waiting for them.
+    window.get_by_label("Answer: 93.50…");
+    assert!(is_final(&window));
+    window.state_mut().set_now(moment(3));
+    settle(&mut window);
+    assert_eq!(network.count(), 2);
+    click(&mut window, &["History"]);
+    window.get_by_label("100 = 93.50…, USD → EUR, 24 Dec 2026");
+}
+
+#[test]
+fn old_rates_do_not_look_like_new_ones() {
+    let (mut window, network) = online_with((500.0, 640.0), Theme::Dark);
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    click(&mut window, &["Get rates"]);
+    network.succeed(&mut window);
+    let color = |window: &Window| {
+        let shapes = window.output().shapes.iter();
+        let mut colors = shapes.filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text().starts_with("ECB, 24") => {
+                Some(text.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        });
+        colors.next().unwrap()
+    };
+    let normal = color(&window);
+    window.state_mut().set_now(moment(4));
+    settle(&mut window);
+    assert_eq!(color(&window), normal);
+    assert_eq!(network.count(), 2);
+    network.answer(&mut window, None);
+    window.get_by_label("ECB, 24 Dec 2026. Could not get newer ones");
+    window.state_mut().set_now(moment(5));
+    settle(&mut window);
+    assert_ne!(color(&window), normal);
+}
+
+/// Nobody touches the window, but it is still drawn once an hour.
+#[test]
+fn an_open_window_gets_new_rates_on_the_next_day() {
+    let (mut window, network) = online();
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    click(&mut window, &["Get rates"]);
+    network.succeed(&mut window);
+    let hour = Duration::from_secs(3600);
+    let delay = |window: &Window| window.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+    for _ in 0..20 {
+        window.step();
+        let delay = delay(&window);
+        assert!(delay <= hour && delay > hour / 2, "{delay:?}");
+    }
+    assert_eq!(network.count(), 1);
+    window.state_mut().set_now(moment(1));
+    window.step();
+    assert_eq!(network.count(), 2);
+    network.succeed(&mut window);
+    window.run_steps(5);
+    assert_eq!(network.count(), 2);
+    // Nothing of this happens for other units.
+    act(&mut window, Action::Quantity(Quantity::Length));
+    window.state_mut().set_now(moment(2));
+    window.run_steps(5);
+    assert_eq!(delay(&window), Duration::MAX);
+    assert_eq!(network.count(), 2);
+}
+
+#[test]
+fn the_settings_say_where_rates_are_from() {
+    let (mut window, network) = online();
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    let settings = |window: &Window| window.state().session().settings().clone();
+    click(&mut window, &["Menu", "Settings"]);
+    for text in [
+        "ecb.europa.eu",
+        "api.frankfurter.dev",
+        "The web version always uses it. Its traffic goes through Cloudflare, which sees your IP address.",
+        "Rates are only for information",
+    ] {
+        assert!(is_there(&window, text), "{text}");
+    }
+    // It is far down.
+    window.get_by_label("Frankfurter").scroll_to_me();
+    settle(&mut window);
+    click(&mut window, &["Get exchange rates daily"]);
+    assert_eq!(settings(&window).fetching, Fetching::Daily);
+    // Currencies are not shown now.
+    assert_eq!(network.count(), 0);
+    click(&mut window, &["Frankfurter", "Back"]);
+    assert_eq!(network.0.borrow().requests, [Source::Frankfurter]);
+    network.succeed(&mut window);
+    window.get_by_label("ECB via Frankfurter, 24 Dec 2026");
+    click(&mut window, &["Menu", "Settings"]);
+    window.get_by_label("European Central Bank").scroll_to_me();
+    settle(&mut window);
+    click(
+        &mut window,
+        &["European Central Bank", "Never get exchange rates", "Back"],
+    );
+    assert_eq!(network.count(), 1);
+    window.get_by_label("ECB via Frankfurter, 24 Dec 2026");
+    assert!(!is_there(&window, "Get newer rates"));
+    // The question is about the chosen source.
+    let mut other = online().0;
+    act(
+        &mut other,
+        Action::Change(Settings {
+            source: Source::Frankfurter,
+            ..Settings::default()
+        }),
+    );
+    act(&mut other, Action::Quantity(Quantity::Currency));
+    assert!(is_there(&other, "from api.frankfurter.dev"));
+    assert!(is_there(&other, "Cloudflare"));
+}
+
+#[test]
+fn without_leave_there_are_no_rates() {
+    let (mut window, network) = online();
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    let settings = window.state().session().settings().clone();
+    act(
+        &mut window,
+        Action::Change(Settings {
+            fetching: Fetching::Never,
+            ..settings
+        }),
+    );
+    window.get_by_label("No exchange rates. The settings do not allow to get them");
+    assert!(!is_there(&window, "Get newer rates"));
+    assert_eq!(network.count(), 0);
+}
+
+#[test]
+fn rates_are_kept() {
+    let mut window = with_rates((340.0, 580.0), Theme::Dark);
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    let mut storage = Files::default();
+    eframe::App::save(window.state_mut(), &mut storage);
+    let open = |storage: Files| {
+        let network = Network::default();
+        let fetch = network.clone();
+        let mut window = Harness::builder().build_eframe(move |cc| {
+            let app = App::with_storage(&cc.egui_ctx, Some(&storage));
+            app.with_today(day(2026, 12, 27))
+                .with_fetch(Box::new(fetch))
+        });
+        type_in(&mut window, "100");
+        (window, network)
+    };
+    let (window, network) = open(Files(storage.0.clone()));
+    window.get_by_label("Answer: 93.50…");
+    window.get_by_label("ECB, 24 Dec 2026");
+    assert_eq!(network.count(), 0);
+    // A broken text of rates costs nothing else.
+    let key = storage.0.iter().find(|(_, text)| text.contains("1.0695"));
+    let key = key.unwrap().0.clone();
+    storage.0.insert(key, "(table:Some(".into());
+    let (window, network) = open(storage);
+    window.get_by_label("Quantity: Currency");
+    window.get_by_label("Getting exchange rates…");
+    assert_eq!(network.count(), 1);
+}
+
+/// Nobody looks for what is below the end of a menu that seems whole.
+#[test]
+fn the_menu_shows_every_quantity() {
+    let mut window = converter();
+    click(&mut window, &["Quantity: Length"]);
+    let painted = painted(&window);
+    for quantity in Quantity::ALL {
+        let is_seen = |(text, place, visible): &(String, Rect, Rect)| {
+            text == quantity.name() && visible.contains_rect(*place)
+        };
+        assert!(painted.iter().any(is_seen), "{quantity:?}");
+    }
+}
+
+/// Everything about rates that can be seen, at the smallest sizes.
+#[test]
+fn rates_fit_every_window() {
+    for size in [
+        (300.0, 460.0),
+        (800.0, 360.0),
+        (568.0, 240.0),
+        (340.0, 580.0),
+    ] {
+        for source in [Source::CentralBank, Source::Frankfurter] {
+            let whole = Rect::from_min_size(Default::default(), vec2(size.0, size.1));
+            let check = |window: &Window, what: &str| {
+                let mut texts = 0;
+                for (text, place, visible) in painted(window) {
+                    // The line, the answer and the list scroll.
+                    let is_ours = [
+                        "exchange",
+                        "ECB",
+                        "newer",
+                        "Get rates",
+                        "Dec 2026",
+                        "Only when",
+                    ];
+                    if is_ours.iter().any(|part| text.contains(part)) {
+                        let seen = visible.intersect(whole).expand(1.0);
+                        assert!(seen.contains_rect(place), "{size:?} {what}: {text} {place}");
+                        texts += 1;
+                    }
+                }
+                assert!(texts > 0, "{size:?} {what}");
+                let keys = keypad::CONVERTER.iter().flatten();
+                let keys = keys.map(|key| window.get_by_label(key.name).rect());
+                let keys = keys.collect::<Vec<_>>();
+                for (text, place, _) in painted(window) {
+                    if text.contains("exchange") || text.contains("Dec 2026") {
+                        let is_free = keys.iter().all(|key| !key.intersects(place));
+                        assert!(is_free, "{size:?} {what}: {text}");
+                    }
+                }
+            };
+            let (mut window, network) = online_with(size, Theme::Dark);
+            act(
+                &mut window,
+                Action::Change(Settings {
+                    source,
+                    ..Settings::default()
+                }),
+            );
+            act(&mut window, Action::Quantity(Quantity::Currency));
+            check(&window, "question");
+            for (name, text) in [
+                ("Get rates", "Get rates"),
+                ("Only when I press the key for it", "Only when"),
+            ] {
+                let key = window.get_by_label(name).rect().shrink2(vec2(4.0, 0.0));
+                let all = painted(&window);
+                let on_key = all.iter().find(|(painted, ..)| painted.starts_with(text));
+                assert!(key.contains_rect(on_key.unwrap().1), "{size:?}: {text}");
+            }
+            click(&mut window, &["Get rates"]);
+            check(&window, "getting");
+            network.answer(&mut window, None);
+            check(&window, "failed");
+            click(&mut window, &["Get newer rates"]);
+            network.succeed(&mut window);
+            type_in(&mut window, "123456789");
+            check(&window, "rates");
+            window.state_mut().set_now(moment(20));
+            settle(&mut window);
+            network.answer(&mut window, None);
+            check(&window, "old rates");
+            let settings = window.state().session().settings().clone();
+            act(
+                &mut window,
+                Action::Change(Settings {
+                    fetching: Fetching::Never,
+                    ..settings
+                }),
+            );
+            check(&window, "never");
+        }
+    }
+}
+
+#[test]
+fn a_window_of_a_test_is_offline() {
+    let mut window = converter();
+    act(&mut window, Action::Quantity(Quantity::Currency));
+    click(&mut window, &["Get rates"]);
+    std::thread::sleep(Duration::from_millis(50));
+    settle(&mut window);
+    window.get_by_label("Getting exchange rates…");
+}
+
+#[test]
+fn pictures_of_currencies() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let (mut window, network) = online_with((340.0, 580.0), theme);
+        act(&mut window, Action::Quantity(Quantity::Currency));
+        window.snapshot(format!("currency-question-{name}"));
+        click(&mut window, &["Get rates"]);
+        network.succeed(&mut window);
+        type_in(&mut window, "100=");
+        window.snapshot(format!("currency-{name}"));
+        window.state_mut().set_now(moment(20));
+        settle(&mut window);
+        network.answer(&mut window, None);
+        window.snapshot(format!("currency-old-{name}"));
+        click(&mut window, &["Menu", "Settings"]);
+        window.get_by_label("Frankfurter").scroll_to_me();
+        settle(&mut window);
+        window.snapshot(format!("currency-settings-{name}"));
+        all.extend_harness(&mut window);
+    }
+    for (size, name) in [((300.0, 460.0), "smallest"), ((568.0, 240.0), "low")] {
+        let (mut window, network) = online_with(size, Theme::Dark);
+        act(&mut window, Action::Quantity(Quantity::Currency));
+        window.snapshot(format!("currency-question-{name}"));
+        click(&mut window, &["Get rates"]);
+        network.answer(&mut window, None);
+        window.snapshot(format!("currency-failed-{name}"));
+        click(&mut window, &["Get newer rates"]);
+        network.succeed(&mut window);
+        type_in(&mut window, "100");
+        window.snapshot(format!("currency-{name}"));
+        all.extend_harness(&mut window);
+    }
 }

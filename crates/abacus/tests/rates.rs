@@ -322,7 +322,7 @@ fn nothing_is_fetched_without_a_yes() {
         keys.act(Action::Quantity(Quantity::Currency));
         assert_eq!(keys.0.rates_to_get(now()), None);
         assert_eq!(keys.0.get_rates(), None);
-        assert_eq!(keys.note(now()), RatesNote::Ask { rates: None });
+        assert_eq!(keys.note(now()), RatesNote::Ask);
     }
     keys.0 = Session::from_text(&daily);
     assert!(keys.0.rates_to_get(now()).is_some());
@@ -624,7 +624,7 @@ fn an_entry_of_the_history_comes_back() {
     assert_eq!(keys.shown(), "93.50…");
     assert!(matches!(
         keys.note(now()),
-        RatesNote::From { .. } | RatesNote::Ask { .. }
+        RatesNote::From { .. } | RatesNote::Ask
     ));
     // With other units, there is no answer.
     keys.act(Action::To(Quantity::Currency.unit("GBP").unwrap()));
@@ -644,7 +644,7 @@ fn an_entry_of_the_history_comes_back() {
 fn notes_say_what_is_going_on() {
     let bank = Source::CentralBank;
     let mut keys = Keys::new();
-    assert_eq!(keys.note(now()), RatesNote::Ask { rates: None });
+    assert_eq!(keys.note(now()), RatesNote::Ask);
     keys.set(Fetching::ByHand);
     assert_eq!(keys.note(now()), RatesNote::ByHand);
     keys.0.get_rates();

@@ -22,6 +22,24 @@ The converter shows a value, or a whole calculation, in another unit, and in all
 quantity below. Press one of those to make it the main one. The converter shares its line, `ans` and memory
 with standard and scientific mode, and `ans` is the value in the unit you typed it in.
 
+### Currencies
+
+| The question | An answer |
+|---|---|
+| ![Abacus asks before it goes online](tests/snapshots/currency-question-dark.png) | ![100 US dollars in euros](tests/snapshots/currency-dark.png) |
+
+Exchange rates are the only thing that Abacus gets from the internet, and it asks before the first time. Then it gets the
+whole list at most once a day, while currencies are shown. The server sees your IP address, but not what you calculate.
+
+- The rates are those of the European Central Bank, for 30 currencies. It has new ones on working days, at about 16:00
+  in Frankfurt. The day of the rates is always shown, and stands out when they are more than a week old.
+- On a computer, they come from the bank itself. In the settings you can choose
+  [Frankfurter](https://frankfurter.dev) instead, which passes them on. Its traffic goes through Cloudflare. The web
+  version always uses Frankfurter, since browsers do not let a page read those of the bank.
+- The rates are kept, so currencies work without a network too. The settings can also turn all of this off, or get rates
+  only when you press the key for it.
+- They are only for information. What a bank or a shop takes is different.
+
 To copy an answer, a value of the converter's list or a value below a graph, right-click it, or press it long on a
 touch screen.
 
@@ -87,8 +105,8 @@ line, but without the menus and the algebra of TI. Its [license](assets/pedrom/p
 
 ## Run it
 
-`cargo install abacus-app` installs the program `abacus` and needs a C compiler, and `cargo binstall abacus-app` does so without building it.
-The programs are also at each [release](https://github.com/2bndy5/abacus-project/releases/latest).
+`cargo install abacus-app` installs the program `abacus` and needs a C compiler, and `cargo binstall abacus-app` does so
+without building it. The programs are also at each [release](https://github.com/2bndy5/abacus-project/releases/latest).
 
 It starts in the mode from last time, or in the one you name:
 
@@ -167,8 +185,8 @@ In the mode with the TI calculator, characters are typed with whatever keys they
 
 ## The saved file
 
-Settings, history and memory are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and `~/.local/share/abacus` on
-Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are still used. The old text is
+Settings, history, memory and exchange rates are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and
+`~/.local/share/abacus` on Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are still used. The old text is
 kept in the same file under `abacus-unread-1` and so on. A file that cannot be read at all is copied to
 `app-unread-1.ron` beside it. There can be 20 of each.
 

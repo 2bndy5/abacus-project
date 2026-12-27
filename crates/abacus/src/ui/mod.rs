@@ -19,16 +19,18 @@ mod ti_mode;
 mod units;
 mod words;
 
+use crate::fetch::{Fetch, Offline, Online};
 use crate::session::{
-    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Form, GraphAction, GraphJob,
-    Job, Line, MemoryJob, MemoryKey, Mode, Part, Place, Session, Size, Worker,
+    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form, GraphAction,
+    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session, Size,
+    Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
 use crate::start::{Address, Step};
 use crate::ti::Ti;
 use crate::ti::store::Store;
-use crate::today::today;
+use crate::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
@@ -49,6 +51,10 @@ const STORAGE: &str = "abacus";
 const STORAGE_UNREAD: &str = "abacus-unread";
 /// Where the size to go back to is saved, while the window is small.
 const STORAGE_SIZE: &str = "abacus-size";
+/// Where the exchange rates are saved.
+const STORAGE_RATES: &str = "abacus-rates";
+/// How often to look whether it is time for new exchange rates.
+const LOOK: Duration = Duration::from_secs(3600);
 /// How long a calculation may take before the window says so, in seconds.
 const SLOW: f64 = 0.15;
 /// The space around everything.
@@ -110,6 +116,8 @@ pub enum Command {
     Ti(TiCommand),
     /// Writes the date of today in a field.
     Today(DateField),
+    /// Gets new exchange rates.
+    GetRates,
 }
 
 /// A field beside the lines of a graph, or in a form.
@@ -223,8 +231,10 @@ pub struct App {
     held: VecDeque<Command>,
     ti: TiMode,
     address: Address,
-    /// Tests always have the same day.
-    today: Option<Date>,
+    /// Tests have a time of their own.
+    now: Option<Moment>,
+    /// How exchange rates are fetched. Only [`App::new`] goes online.
+    network: Box<dyn Fetch>,
     /// The day where the calendar of a date is.
     calendar: Date,
 }
@@ -234,6 +244,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         Self {
             ti: TiMode::kept(),
+            network: Box::new(Online::new()),
             ..Self::with_storage(&cc.egui_ctx, cc.storage)
         }
     }
@@ -242,7 +253,10 @@ impl App {
     pub fn with_storage(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Self {
         let saved = storage.and_then(|storage| storage.get_string(STORAGE));
         let read = saved.as_deref().map(Session::read);
-        let (session, is_whole) = read.unwrap_or((Session::default(), true));
+        let (mut session, is_whole) = read.unwrap_or((Session::default(), true));
+        if let Some(rates) = storage.and_then(|storage| storage.get_string(STORAGE_RATES)) {
+            session.restore_rates(&rates);
+        }
         // It was closed while small.
         let size = storage.and_then(|storage| storage.get_string(STORAGE_SIZE));
         if let Some((width, height)) = size.as_deref().and_then(|size| size.split_once(' '))
@@ -261,7 +275,7 @@ impl App {
 
     /// Prepares the window for a session.
     pub fn with_session(ctx: &Context, mut session: Session) -> Self {
-        session.act(Action::Dates(DatesAction::Today(today())));
+        session.act(Action::Dates(DatesAction::Today(today::today())));
         fonts::install(ctx);
         let wake = || {
             let ctx = ctx.clone();
@@ -282,7 +296,8 @@ impl App {
             held: VecDeque::new(),
             ti: TiMode::default(),
             address: Address::default(),
-            today: None,
+            now: None,
+            network: Box::new(Offline),
             calendar: Date::MIN,
         }
     }
@@ -290,9 +305,50 @@ impl App {
     /// Takes another day for today.
     #[must_use]
     pub fn with_today(mut self, date: Date) -> Self {
-        self.today = Some(date);
+        // At noon.
+        let start = Date::new(1970, 1, 1).unwrap_or(Date::MIN);
+        let days = date.number().saturating_sub(start.number());
+        self.set_now(Moment {
+            day: date,
+            seconds: u64::from(days) * 86_400 + 43_200,
+        });
         self.session.act(Action::Dates(DatesAction::Today(date)));
         self
+    }
+
+    /// Takes another time for now.
+    pub fn set_now(&mut self, now: Moment) {
+        self.now = Some(now);
+    }
+
+    /// Gets exchange rates in another way than not at all.
+    #[must_use]
+    pub fn with_fetch(mut self, network: Box<dyn Fetch>) -> Self {
+        self.network = network;
+        self
+    }
+
+    fn now(&self) -> Moment {
+        self.now.unwrap_or_else(today::now)
+    }
+
+    /// Asks for exchange rates if it is time for that. The settings cover the currencies.
+    fn look_for_rates(&mut self, ctx: &Context) {
+        if self.view.is_settings || self.session.rates_note(self.now()).is_none() {
+            return;
+        }
+        if let Some(source) = self.session.rates_to_get(self.now()) {
+            self.fetch(ctx, source);
+        }
+        if self.session.settings().fetching == Fetching::Daily {
+            ctx.request_repaint_after(LOOK);
+        }
+    }
+
+    fn fetch(&mut self, ctx: &Context, source: Source) {
+        let ctx = ctx.clone();
+        self.network
+            .start(source, Box::new(move || ctx.request_repaint()));
     }
 
     /// Prepares for a device that is used with fingers, before the first touch tells.
@@ -473,7 +529,7 @@ impl App {
                 ctx.request_discard("a field was opened");
             }
             Command::Today(field) => {
-                let date = self.today.unwrap_or_else(today);
+                let date = self.now().day;
                 // It may be another day than at the start. The other date on the screen stays.
                 let dates = self.session.dates();
                 if date != dates.today() && dates.form() == Form::Difference {
@@ -486,6 +542,11 @@ impl App {
                 }
                 for action in [DatesAction::Today(date), DatesAction::Set(field, date)] {
                     self.act(ctx, Action::Dates(action));
+                }
+            }
+            Command::GetRates => {
+                if let Some(source) = self.session.get_rates() {
+                    self.fetch(ctx, source);
                 }
             }
             Command::Field(field) => {
@@ -615,6 +676,14 @@ impl App {
     }
 
     fn receive(&mut self, ctx: &Context) {
+        while let Some((source, text)) = self.network.take() {
+            let job = self
+                .session
+                .finish_rates(source, text.as_deref(), self.now());
+            if let Some(job) = job {
+                self.worker.send(job);
+            }
+        }
         while let Some(outcome) = self.worker.receive() {
             self.session.finish(outcome);
         }
@@ -915,6 +984,7 @@ impl eframe::App for App {
         if let Some(job) = self.session.memory_job() {
             self.memory_worker.send(job);
         }
+        self.look_for_rates(&ctx);
 
         // Nothing else would draw the window when it is time to say that it is working.
         let now = ctx.input(|input| input.time);
@@ -952,6 +1022,7 @@ impl eframe::App for App {
         let size = self.view.full_size;
         let size = size.map(|size| format!("{} {}", size.x, size.y));
         storage.set_string(STORAGE_SIZE, size.unwrap_or_default());
+        storage.set_string(STORAGE_RATES, self.session.rates_to_text());
     }
 
     /// The session saves what matters itself.
@@ -1216,12 +1287,23 @@ impl App {
         let from = take(30.0);
         self.answer_area = take(height).shrink2(vec2(10.0, 1.0));
         let to = take(30.0);
-        let list = take(rows * units::ROW);
+        // The day of the rates takes the place of a row.
+        let note = self.session.rates_note(self.now());
+        let row = note.map(|_| take(units::ROW));
+        let list = take((rows - note.map_or(0.0, |_| 1.0)) * units::ROW);
         let below = Rect::from_min_max(pos2(rect.left(), top + 2.0), rect.max);
         let keys = side.unwrap_or(below);
 
         let is_slow = self.is_slow(ui);
         let session = &self.session;
+        if note == Some(RatesNote::Ask) && !self.view.is_open {
+            let place = from.with_max_y(list.bottom());
+            commands.extend(units::question(ui, place, session.settings(), colors));
+            let open = session.open_brackets();
+            let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
+            commands.extend(keys);
+            return commands;
+        }
         commands.extend(units::from(ui, from, session, colors));
         let (command, beside) = units::to(ui, to, session, colors);
         commands.extend(command);
@@ -1232,7 +1314,12 @@ impl App {
             commands.extend(panel::show(ui, place, self.view.panel, session, colors));
             return commands;
         }
-        commands.extend(units::list(ui, list, session, is_slow, colors));
+        if let (Some(note), Some(row)) = (note, row) {
+            commands.extend(units::rates(ui, row, list, (note, session), colors));
+        }
+        if matches!(note, None | Some(RatesNote::From { .. })) {
+            commands.extend(units::list(ui, list, session, is_slow, colors));
+        }
         let open = self.session.open_brackets();
         let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
         commands.extend(keys);

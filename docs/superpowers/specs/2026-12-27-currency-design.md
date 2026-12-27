@@ -64,12 +64,12 @@ Tried on Windows: both sources answer, and a small program with it has 3 MB. All
 └──────────────────────────────┘   └──────────────────────────────┘
 ```
 
-- The question takes the place of the list of other units (call). The keys still work, and other kinds can be chosen. It
+- The question takes the place of the units, the answer and the list (call), since a low window has no room for both. The keys still work, and other kinds can be chosen. It
   names the source that is set. "Only when I press ↻" fetches nothing yet, and changes the setting.
 - `↻` fetches now. While that runs, it is dimmed. With the setting "Never", it is not there.
 - The menus show the names, such as "US dollar", and the list shows the codes, such as `USD`.
 - The first pair is US dollar to euro (call).
-- The small window that stays on top shows the day of the rates too.
+- The small window that stays on top has no converter, so it shows no rates either.
 
 | When | What it says |
 |---|---|

@@ -117,10 +117,7 @@ pub struct RatesFrom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RatesNote {
     /// The owner has to be asked first.
-    Ask {
-        /// Those that are there anyway.
-        rates: Option<RatesFrom>,
-    },
+    Ask,
     /// There are none, but they are coming.
     Getting,
     /// There are none, and they could not be fetched.
@@ -428,7 +425,7 @@ impl Session {
         let source = self.settings.source;
         let has_failed = (self.exchange.failed).is_some_and(|(other, _)| other == source);
         if self.settings.fetching == Fetching::Unasked {
-            return Some(RatesNote::Ask { rates });
+            return Some(RatesNote::Ask);
         }
         if let Some(rates) = rates {
             let age = now.day.number().saturating_sub(rates.day.number());
