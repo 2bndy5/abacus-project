@@ -12,6 +12,8 @@ These are its parts:
 - [`abacus-words`](crates/abacus-words/README.md): whole numbers of 8 to 64 bits, for programmer mode.
 - [`abacus-units`](crates/abacus-units/README.md): units of 12 quantities, from length to data, and exact
   conversion between them.
+- [`abacus-dates`](crates/abacus-dates/README.md): a calendar, the time between two dates, and dates some time before or
+  after another.
 - [`abacus-plot`](crates/abacus-plot/README.md): curves in the plane: which points to draw, zeros, peaks, crossings,
   slopes, areas and lengths.
 - [`abacus-icons`](crates/abacus-icons/README.md): the icon font, drawn for this calculator.

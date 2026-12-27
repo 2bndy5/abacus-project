@@ -36,6 +36,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "abacus-dates"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "abacus-icons"
 version = "0.1.1"
 
