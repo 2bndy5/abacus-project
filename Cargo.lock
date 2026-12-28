@@ -15,10 +15,12 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "jiff",
+ "miniz_oxide 0.9.1",
  "proptest",
  "rfd",
  "ron",
  "rustls",
+ "saturnus-core",
  "serde",
  "ti-emu-m68k",
  "ureq",
@@ -3278,6 +3280,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "saturnus-core"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71d7827ff2753011fd067871bc031e5f3c7475c141f6027ab0412ca8b76742fb"
 
 [[package]]
 name = "schannel"

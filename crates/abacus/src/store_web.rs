@@ -1,6 +1,6 @@
-//! Keeps the calculator in a database of the browser.
+//! Keeps an emulated calculator in a database of the browser.
 
-use super::{Event, Job, Kept, Mark, is_lost, needed, state_in, sum};
+use super::{Event, HP, Job, Kept, Mark, Spec, TI, is_lost, needed, state_in, sum};
 use crate::files::MOST_COPIES;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -15,7 +15,8 @@ use web_sys::{
 };
 
 const DATABASE: &str = "abacus";
-const TABLE: &str = "ti";
+/// Raised when a new emulator gets its own object store.
+const DB_VERSION: u32 = 2;
 const ROM: &str = "rom";
 const STATE: &str = "state";
 
@@ -63,7 +64,7 @@ impl Shared {
 
 impl Store {
     /// Opens the database, and loads what is there. `wake` is called after each event.
-    pub fn new(wake: impl Fn() + 'static) -> Self {
+    pub fn new(spec: Spec, wake: impl Fn() + 'static) -> Self {
         let shared = Rc::new(Shared {
             jobs: RefCell::default(),
             events: RefCell::default(),
@@ -72,7 +73,7 @@ impl Store {
         });
         let store = Self(shared.clone());
         spawn_local(async move {
-            let mut files = Files::default();
+            let mut files = Files::new(spec);
             shared.tell(match files.load().await {
                 Ok(kept) => Event::Loaded(kept),
                 Err(why) => {
@@ -124,6 +125,7 @@ impl Store {
 }
 
 struct Files {
+    spec: Spec,
     database: Option<IdbDatabase>,
     rom: u64,
     /// What is there, as far as this page knows.
@@ -136,9 +138,10 @@ struct Files {
     is_refused: bool,
 }
 
-impl Default for Files {
-    fn default() -> Self {
+impl Files {
+    fn new(spec: Spec) -> Self {
         Self {
+            spec,
             database: None,
             rom: 0,
             known: Mark::Missing,
@@ -218,8 +221,8 @@ async fn keep_copy(table: &IdbObjectStore, state: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn mark(state: Option<&[u8]>) -> Mark {
-    state.map_or(Mark::Missing, Mark::read)
+fn mark(state: Option<&[u8]>, tag: &[u8; 4]) -> Mark {
+    state.map_or(Mark::Missing, |s| Mark::read(s, tag))
 }
 
 impl Files {
@@ -227,14 +230,19 @@ impl Files {
         let window = web_sys::window().ok_or("There is no window.")?;
         let factory = window.indexed_db().map_err(thrown)?;
         let factory = factory.ok_or("This browser keeps nothing here.")?;
-        let request = factory.open_with_u32(DATABASE, 1).map_err(thrown)?;
+        let request = factory.open_with_u32(DATABASE, DB_VERSION).map_err(thrown)?;
         let opened = request.clone();
         let make = Closure::once(move || {
             let database = opened.result().ok();
             if let Some(database) = database.and_then(|result| result.dyn_into().ok()) {
                 let database: IdbDatabase = database;
-                // If this fails, the first transaction does too, and says so.
-                let _ = database.create_object_store(TABLE);
+                let names = database.object_store_names();
+                for name in [TI.table, HP.table] {
+                    if !names.contains(name) {
+                        // If this fails, the first transaction does too, and says so.
+                        let _ = database.create_object_store(name);
+                    }
+                }
             }
         });
         request.set_onupgradeneeded(Some(make.as_ref().unchecked_ref()));
@@ -246,9 +254,9 @@ impl Files {
     fn begin(&self) -> Result<(IdbTransaction, IdbObjectStore), String> {
         let database = self.database.as_ref().ok_or("There is no database.")?;
         let transaction = database
-            .transaction_with_str_and_mode(TABLE, IdbTransactionMode::Readwrite)
+            .transaction_with_str_and_mode(self.spec.table, IdbTransactionMode::Readwrite)
             .map_err(thrown)?;
-        let table = transaction.object_store(TABLE).map_err(thrown)?;
+        let table = transaction.object_store(self.spec.table).map_err(thrown)?;
         Ok((transaction, table))
     }
 
@@ -258,16 +266,17 @@ impl Files {
         let end = end(&transaction);
         let rom = get(&table, ROM).await?;
         let state = get(&table, STATE).await?;
-        self.known = mark(state.as_deref());
+        let tag = self.spec.tag;
+        self.known = mark(state.as_deref(), tag);
         self.rom = rom.as_deref().map_or(0, sum);
         let is_damaged = state
             .as_deref()
-            .is_some_and(|state| is_lost(state, self.rom));
+            .is_some_and(|state| is_lost(state, tag, self.rom));
         if let Some(state) = state.as_deref().filter(|_| is_damaged) {
             keep_copy(&table, state).await?;
         }
         end.await.map_err(|_| reason(transaction.error()))?;
-        let state = state.and_then(|state| state_in(&state, self.rom));
+        let state = state.and_then(|state| state_in(&state, tag, self.rom));
         Ok((rom.is_some() || is_damaged).then_some(Kept {
             rom,
             state,
@@ -286,7 +295,8 @@ impl Files {
         let (transaction, table) = self.begin()?;
         let end = end(&transaction);
         let old = get(&table, STATE).await?;
-        if mark(old.as_deref()) != self.known {
+        let tag = self.spec.tag;
+        if mark(old.as_deref(), tag) != self.known {
             return Err(Problem::Taken);
         }
         let is_removed = matches!(job, Job::Remove);
@@ -315,7 +325,7 @@ impl Files {
                 sum_of_rom = sum(rom);
             }
             known = known.next(sum_of_rom);
-            put(&table, STATE, &known.file(&state)).await?;
+            put(&table, STATE, &known.file(tag, &state)).await?;
             end.await.map_err(|_| reason(transaction.error()))?;
             self.rom = sum_of_rom;
             self.pending = None;

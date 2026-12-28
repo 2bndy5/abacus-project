@@ -93,6 +93,11 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
             "Start with the TI calculator",
             Some(Mode::TiCalculator),
         ),
+        (
+            "HP calculator",
+            "Start with the HP calculator",
+            Some(Mode::HpCalculator),
+        ),
         ("Date", "Start with the date calculator", Some(Mode::Date)),
     ];
     choices(ui, &mut new.start_mode, &modes, 3, colors);

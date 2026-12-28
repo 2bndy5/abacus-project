@@ -504,6 +504,18 @@ pub fn cell(rect: Rect, columns: usize, rows: usize, column: usize, row: usize) 
     Rect::from_min_max(corner.round(), end.round())
 }
 
+/// Divides an area into a Fluent-style D-pad, in left, up, down, right order.
+pub(super) fn dpad(rect: Rect) -> [Rect; 4] {
+    let side = (0.31 * rect.width()).round();
+    let middle = rect.shrink2(vec2(side + 2.0, 0.0));
+    [
+        rect.with_max_x(rect.left() + side),
+        cell(middle, 1, 2, 0, 0),
+        cell(middle, 1, 2, 0, 1),
+        rect.with_min_x(rect.right() - side),
+    ]
+}
+
 /// Draws a grid of keys. Returns what was pressed. Keys that are not `on` are dimmed. The key that
 /// opens a bracket shows how many are `open`.
 pub fn grid<const N: usize>(

@@ -1,6 +1,6 @@
 //! The TI calculator: its screen and its keys.
 
-use super::keypad::{Button, Kind, Label, cell};
+use super::keypad::{Button, Kind, Label, cell, dpad};
 use super::theme::Colors;
 use crate::ti::Ti;
 use crate::ti::keys::{self, Face, Role, TiKey};
@@ -100,15 +100,7 @@ pub fn places(rect: Rect) -> Places {
         }
     }
     let arrows = area(second, 3..5);
-    let side = (0.31 * arrows.width()).round();
-    let middle = arrows.shrink2(vec2(side + 2.0, 0.0));
-    let places = [
-        arrows.with_max_x(arrows.left() + side),
-        cell(middle, 1, 2, 0, 0),
-        cell(middle, 1, 2, 0, 1),
-        arrows.with_min_x(arrows.right() - side),
-    ];
-    all.extend(keys::ARROWS.iter().zip(places));
+    all.extend(keys::ARROWS.iter().zip(dpad(arrows)));
     let (main, first, rows) = match main {
         Some(main) if is_low => (main, 1, 8),
         Some(main) => (main, 0, 7),
