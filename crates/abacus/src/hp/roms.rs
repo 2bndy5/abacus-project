@@ -301,9 +301,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
         padded.push(0);
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
-    for block in padded.chunks_exact(64) {
+    for block in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (slot, chunk) in w.iter_mut().take(16).zip(block.chunks_exact(4)) {
+        for (slot, chunk) in w.iter_mut().take(16).zip(block.as_chunks::<4>().0) {
             *slot = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         }
         for i in 16..64 {

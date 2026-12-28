@@ -228,6 +228,7 @@ rustls-platform-verifier v0.7.1 MIT OR Apache-2.0
 rustls-platform-verifier-android v0.2.0 MIT OR Apache-2.0
 rustls-webpki v0.103.17 ISC
 rustversion v1.0.23 MIT OR Apache-2.0
+saturnus-core v0.13.0 MIT
 schannel v0.1.31 MIT
 scoped-tls v1.0.1 MIT/Apache-2.0
 scopeguard v1.2.0 MIT OR Apache-2.0

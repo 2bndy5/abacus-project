@@ -6,12 +6,80 @@ use super::ti_files::{self, Contents, File};
 use super::ti_input::TiInput;
 use super::{Command, shortcuts, ti_menu};
 use crate::ti::store::{Event, Kept, Store};
-use crate::ti::{Pace, Ti};
+use crate::ti::{MODELS, Pace, Ti};
 use eframe::egui::{self, Context, Key, Popup, Rect, Ui};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 use ti_emu_m68k::CalculatorModel;
 use web_time::Instant;
+
+fn index(model: CalculatorModel) -> usize {
+    if model == CalculatorModel::Ti89Ti {
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn switching_snapshots_and_unloads_the_previous_model() {
+        let mut mode = TiMode::with_ti(Ti::pedrom(CalculatorModel::Ti89).unwrap());
+        mode.ti.as_mut().unwrap().run(0.01, || true);
+        let first_clock = mode.ti.as_ref().unwrap().clock();
+        mode.ran_at = Some(0.0);
+
+        let ctx = Context::default();
+        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89Ti));
+        assert!(mode.ti.is_none());
+        let first_state = mode.slots[index(CalculatorModel::Ti89)]
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .state
+            .clone();
+
+        mode.start(Ti::pedrom(CalculatorModel::Ti89Ti).unwrap());
+        mode.ti.as_mut().unwrap().run(0.02, || true);
+        mode.ran_at = Some(0.0);
+        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89));
+        assert_eq!(
+            mode.slots[index(CalculatorModel::Ti89)]
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .state,
+            first_state
+        );
+        assert_eq!(mode.ti.as_ref().unwrap().clock(), first_clock);
+    }
+
+    #[test]
+    fn a_legacy_rom_moves_to_its_model_slot() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let kept = Kept {
+            rom: Some(ti.rom().to_vec()),
+            state: Some(ti.state()),
+            is_damaged: false,
+        };
+        let mut mode = TiMode::kept();
+        mode.selected = CalculatorModel::Ti89Ti;
+        mode.slots[index(CalculatorModel::Ti89)].is_loaded = true;
+        mode.legacy = Some(kept);
+        mode.migrate_legacy();
+        mode.activate();
+
+        assert_eq!(mode.selected, CalculatorModel::Ti89);
+        assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
+        assert!(mode.slots[index(CalculatorModel::Ti89)].snapshot.is_some());
+        assert!(mode.legacy.is_none());
+    }
+}
 
 /// The most time that is made up for in one frame, in seconds. A window that was not drawn for a
 /// while does not have to catch up.
@@ -38,6 +106,8 @@ pub enum TiCommand {
     Answer(bool),
     /// Closes the message.
     CloseMessage,
+    /// Shows another supported model.
+    Select(CalculatorModel),
 }
 
 /// Something that cannot be undone.
@@ -76,6 +146,19 @@ enum Stage {
     Ready,
 }
 
+struct Snapshot {
+    rom: Arc<[u8]>,
+    state: Option<Vec<u8>>,
+    is_damaged: bool,
+}
+
+#[derive(Default)]
+struct Slot {
+    snapshot: Option<Snapshot>,
+    store: Option<Store>,
+    is_loaded: bool,
+}
+
 /// The TI calculator in the window.
 pub struct TiMode {
     ti: Option<Ti>,
@@ -84,7 +167,11 @@ pub struct TiMode {
     stage: Stage,
     /// Whether to open the owner's own files.
     is_kept: bool,
+    slots: [Slot; MODELS.len()],
     store: Option<Store>,
+    legacy: Option<Kept>,
+    is_legacy_loaded: bool,
+    selected: CalculatorModel,
     /// A file that was opened before the kept calculator was there.
     early: Option<Contents>,
     /// The file that Abacus was started with, until the kept calculator is there.
@@ -115,7 +202,11 @@ impl Default for TiMode {
             input: TiInput::default(),
             stage: Stage::Closed,
             is_kept: false,
+            slots: std::array::from_fn(|_| Slot::default()),
             store: None,
+            legacy: None,
+            is_legacy_loaded: false,
+            selected: MODELS[0],
             early: None,
             start: None,
             files: channel(),
@@ -152,8 +243,10 @@ impl TiMode {
 
     /// One with this calculator, which is not kept.
     pub fn with_ti(ti: Ti) -> Self {
+        let selected = ti.model();
         Self {
             ti: Some(ti),
+            selected,
             ..Self::default()
         }
     }
@@ -163,15 +256,33 @@ impl TiMode {
         self.ti.as_ref()
     }
 
+    /// The selected model, even when its ROM is not loaded.
+    pub fn model(&self) -> CalculatorModel {
+        self.selected
+    }
+
     /// Everything before drawing: files, input, and the time since the last frame. Returns the
     /// shortcuts of Abacus.
-    pub fn update(&mut self, ctx: &Context, rect: Rect, speed: u32) -> Vec<Command> {
+    pub fn update(
+        &mut self,
+        ctx: &Context,
+        rect: Rect,
+        speed: u32,
+        remembered_model: Option<CalculatorModel>,
+    ) -> Vec<Command> {
+        if self.stage == Stage::Closed {
+            self.selected = remembered_model.unwrap_or(self.selected);
+        }
         let (now, has_focus) = ctx.input(|input| (input.time, input.raw.focused));
         self.now = now;
         if self.stage == Stage::Closed {
             if self.is_kept {
-                let ctx = ctx.clone();
-                self.store = Some(Store::new(move || ctx.request_repaint()));
+                let wake = ctx.clone();
+                self.store = Some(Store::new(move || wake.request_repaint()));
+                for (slot, model) in self.slots.iter_mut().zip(MODELS) {
+                    let ctx = ctx.clone();
+                    slot.store = Some(Store::new_model(model, move || ctx.request_repaint()));
+                }
             }
             self.stage = if self.store.is_some() {
                 Stage::Loading
@@ -181,6 +292,7 @@ impl TiMode {
         }
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
+        self.activate();
         if self.stage == Stage::Ready
             && let Some(contents) = self.start.take()
         {
@@ -241,24 +353,17 @@ impl TiMode {
 
     /// Stops until the next [`update`](Self::update), with no key down, and writes the state.
     pub fn pause(&mut self) {
-        if self.ran_at.take().is_some()
-            && let Some(ti) = &mut self.ti
-        {
-            self.input.let_go(ti);
-            self.keep();
+        if self.ran_at.take().is_some() {
+            if let Some(ti) = &mut self.ti {
+                self.input.let_go(ti);
+            }
+            self.snapshot(true);
         }
     }
 
     /// Writes the state, if something has changed.
     pub fn keep(&mut self) {
-        if let (Some(store), Some(ti), None) = (&self.store, &mut self.ti, &self.lost)
-            && (ti.is_changed() || self.has_failed)
-        {
-            store.save(ti.state());
-            ti.set_kept();
-            self.has_failed = false;
-            self.saved_at = self.now;
-        }
+        self.snapshot(false);
     }
 
     /// Waits until everything is written.
@@ -266,40 +371,36 @@ impl TiMode {
         if let Some(store) = &mut self.store {
             store.finish();
         }
+        for slot in &mut self.slots {
+            if let Some(store) = &mut slot.store {
+                store.finish();
+            }
+        }
     }
 
     /// Takes what has come from the files.
     fn receive(&mut self) {
-        while let Some(event) = self.store.as_ref().and_then(Store::receive) {
-            let is_first = self.stage == Stage::Loading;
-            match event {
-                Event::Loaded(kept) => {
-                    if let Some(kept) = kept {
-                        self.go_on(kept);
-                    }
-                }
-                Event::Taken => self.lose(
-                    "Abacus is open twice, and the other window has saved the calculator. This \
-                     one no longer saves it."
-                        .into(),
-                ),
-                Event::Failed(why) if is_first => {
-                    self.lose(format!("The calculator will not be kept. {why}"));
-                }
-                Event::Failed(why) => {
-                    // Once is enough for each reason.
-                    if self.told.as_ref() != Some(&why) {
-                        self.message = Some(format!("The calculator could not be saved. {why}"));
-                        self.told = Some(why);
-                    }
-                    self.has_failed = true;
-                }
+        for index in 0..MODELS.len() {
+            loop {
+                let event = self.slots[index].store.as_ref().and_then(Store::receive);
+                let Some(event) = event else {
+                    break;
+                };
+                self.follow_event(event, Some(index));
             }
-            if is_first {
-                self.stage = Stage::Ready;
-                if let Some(early) = self.early.take() {
-                    self.open(early);
-                }
+        }
+        loop {
+            let event = self.store.as_ref().and_then(Store::receive);
+            let Some(event) = event else {
+                break;
+            };
+            self.follow_event(event, None);
+        }
+        self.migrate_legacy();
+        if self.is_ready() {
+            self.stage = Stage::Ready;
+            if let Some(early) = self.early.take() {
+                self.open(early);
             }
         }
         while let Ok(file) = self.files.1.try_recv() {
@@ -312,6 +413,194 @@ impl TiMode {
                 }
                 File::Dropped(contents) => self.open(contents),
             }
+        }
+    }
+
+    fn follow_event(&mut self, event: Event, at: Option<usize>) {
+        let is_first = at.map_or(!self.is_legacy_loaded, |at| !self.slots[at].is_loaded);
+        match event {
+            Event::Loaded(kept) => {
+                if self.is_kept {
+                    if let Some(at) = at {
+                        self.slots[at].is_loaded = true;
+                        if let Some(kept) = kept {
+                            self.load_slot(at, kept);
+                        }
+                    } else {
+                        self.is_legacy_loaded = true;
+                        self.legacy = kept;
+                    }
+                } else {
+                    self.is_legacy_loaded = true;
+                    if let Some(kept) = kept {
+                        self.go_on(kept);
+                    }
+                }
+            }
+            Event::Taken => self.lose(
+                "Abacus is open twice, and another window has saved this calculator. This one no \
+                 longer saves it."
+                    .into(),
+            ),
+            Event::Failed(why) if is_first => {
+                if let Some(at) = at {
+                    self.slots[at].is_loaded = true;
+                } else {
+                    self.is_legacy_loaded = true;
+                }
+                self.lose(format!("A calculator will not be kept. {why}"));
+            }
+            Event::Failed(why) => {
+                if self.told.as_ref() != Some(&why) {
+                    self.message = Some(format!("The calculator could not be saved. {why}"));
+                    self.told = Some(why);
+                }
+                self.has_failed = true;
+            }
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        if self.is_kept {
+            self.is_legacy_loaded && self.slots[index(self.selected)].is_loaded
+        } else {
+            self.is_legacy_loaded || self.store.is_none()
+        }
+    }
+
+    fn load_slot(&mut self, at: usize, kept: Kept) {
+        let Some(rom) = kept.rom else {
+            self.message = Some("The ROM of the calculator is not there any more.".into());
+            return;
+        };
+        self.slots[at].snapshot = Some(Snapshot {
+            rom: rom.into(),
+            state: kept.state,
+            is_damaged: kept.is_damaged,
+        });
+    }
+
+    fn migrate_legacy(&mut self) {
+        let Some(kept) = self.legacy.as_ref() else {
+            return;
+        };
+        let Some(rom) = kept.rom.as_deref() else {
+            self.legacy = None;
+            return;
+        };
+        let model = match Ti::open(Arc::from(rom)) {
+            Ok(ti) => ti.model(),
+            Err(why) => {
+                self.message = Some(format!("The ROM that was kept cannot be used. {why}."));
+                self.legacy = None;
+                return;
+            }
+        };
+        let at = index(model);
+        if !self.slots[at].is_loaded {
+            return;
+        }
+        let Some(legacy) = self.legacy.take() else {
+            return;
+        };
+        let Some(rom) = legacy.rom else {
+            return;
+        };
+        let rom: Arc<[u8]> = rom.into();
+        if self.slots[at].snapshot.is_none() {
+            if let Some(store) = &self.slots[at].store {
+                store.replace(rom.clone());
+                if let Some(state) = &legacy.state {
+                    store.save(state.clone());
+                }
+            }
+            self.slots[at].snapshot = Some(Snapshot {
+                rom,
+                state: legacy.state,
+                is_damaged: legacy.is_damaged,
+            });
+            if self.slots[index(self.selected)].snapshot.is_none() {
+                self.selected = model;
+            }
+        }
+        if let Some(store) = &self.store {
+            store.remove();
+        }
+    }
+
+    fn activate(&mut self) {
+        if self
+            .ti
+            .as_ref()
+            .is_some_and(|ti| ti.model() == self.selected)
+        {
+            return;
+        }
+        self.ti = None;
+        let at = index(self.selected);
+        let Some(snapshot) = self.slots[at].snapshot.as_ref() else {
+            return;
+        };
+        let rom = snapshot.rom.clone();
+        let state: Option<Vec<u8>> = snapshot.state.clone();
+        let is_damaged = snapshot.is_damaged;
+        let mut ti = match Ti::open(rom) {
+            Ok(ti) if ti.model() == self.selected => ti,
+            Ok(_) => {
+                self.message = Some("The ROM that was kept is for another model.".into());
+                return;
+            }
+            Err(why) => {
+                self.message = Some(format!("The ROM that was kept cannot be used. {why}."));
+                return;
+            }
+        };
+        let mut bad_state = is_damaged;
+        if let Some(state) = state
+            && ti.load(&state).is_err()
+        {
+            if let Some(store) = &self.slots[at].store {
+                store.refuse();
+            }
+            bad_state = true;
+        }
+        if bad_state {
+            self.message = Some(
+                "The memory of the calculator could not be read, so it starts anew. A copy of it \
+                 is kept."
+                    .into(),
+            );
+        }
+        self.ti = Some(ti);
+        self.input = TiInput::default();
+        self.picture = Picture::default();
+        self.ran_at = None;
+    }
+
+    fn snapshot(&mut self, force: bool) {
+        let Some(ti) = &mut self.ti else {
+            return;
+        };
+        if !force && !ti.is_changed() && !self.has_failed {
+            return;
+        }
+        let state = ti.state();
+        let model = ti.model();
+        self.slots[index(model)].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: Some(state.clone()),
+            is_damaged: false,
+        });
+        let store = if self.is_kept {
+            self.slots[index(model)].store.as_ref()
+        } else {
+            self.store.as_ref()
+        };
+        if let (Some(store), None) = (store, &self.lost) {
+            store.save(state);
+            ti.set_kept();
+            self.has_failed = false;
+            self.saved_at = self.now;
         }
     }
 
@@ -363,6 +652,13 @@ impl TiMode {
                     .into(),
             );
         }
+        self.selected = ti.model();
+        let model = ti.model();
+        self.slots[index(model)].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: Some(ti.state()),
+            is_damaged: false,
+        });
         self.ti = Some(ti);
     }
 
@@ -396,7 +692,13 @@ impl TiMode {
     fn offer(&mut self, ti: Ti) {
         // What was wrong with the file before does not matter any more.
         self.message.clone_from(&self.lost);
-        if self.ti.is_some() {
+        let model = ti.model();
+        let has_model = self.slots[index(model)].snapshot.is_some()
+            || self
+                .ti
+                .as_ref()
+                .is_some_and(|current| current.model() == model);
+        if has_model || !self.is_kept && self.ti.is_some() {
             self.question = Some(Question::Replace(Box::new(ti)));
         } else {
             self.start(ti);
@@ -404,17 +706,36 @@ impl TiMode {
     }
 
     fn start(&mut self, ti: Ti) {
-        if let Some(store) = &self.store {
+        self.snapshot(true);
+        self.ti = None;
+        self.selected = ti.model();
+        let at = index(self.selected);
+        let rom = ti.rom().clone();
+        let state = ti.state();
+        self.slots[at].snapshot = Some(Snapshot {
+            rom: rom.clone(),
+            state: Some(state.clone()),
+            is_damaged: false,
+        });
+        let store = if self.is_kept {
+            self.slots[at].store.as_ref()
+        } else {
+            self.store.as_ref()
+        };
+        if let Some(store) = store {
             store.replace(ti.rom().clone());
+            store.save(state);
         }
         self.ti = Some(ti);
         self.input = TiInput::default();
+        self.picture = Picture::default();
         self.ran_at = None;
         self.saved_at = f64::NEG_INFINITY;
     }
 
     /// Does what was asked for.
-    pub fn follow(&mut self, ctx: &Context, command: TiCommand) {
+    pub fn follow(&mut self, ctx: &Context, command: TiCommand) -> Option<CalculatorModel> {
+        let before = self.selected;
         match command {
             // Old browsers do not tell when their window was closed.
             TiCommand::Pick if self.is_picking && !cfg!(target_arch = "wasm32") => {}
@@ -430,7 +751,15 @@ impl TiMode {
             TiCommand::Remove => self.question = Some(Question::Remove),
             TiCommand::Answer(is_yes) => self.answer(is_yes),
             TiCommand::CloseMessage => self.message = None,
+            TiCommand::Select(model) => {
+                self.pause();
+                self.ti = None;
+                self.selected = model;
+                self.question = None;
+                self.activate();
+            }
         }
+        (before != self.selected).then_some(self.selected)
     }
 
     fn answer(&mut self, is_yes: bool) {
@@ -444,9 +773,16 @@ impl TiMode {
                 }
             }
             Some(Question::Remove) => {
+                let model = self.selected;
                 self.ti = None;
                 self.ran_at = None;
-                if let Some(store) = &self.store {
+                self.slots[index(model)].snapshot = None;
+                let store = if self.is_kept {
+                    self.slots[index(model)].store.as_ref()
+                } else {
+                    self.store.as_ref()
+                };
+                if let Some(store) = store {
                     store.remove();
                 }
             }

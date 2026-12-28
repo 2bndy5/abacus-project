@@ -1,8 +1,9 @@
 //! Keeps the TI calculator between runs, delegating to [`crate::store`].
 
+use crate::store::{self, Spec, TI, TI89, TI89TI};
 pub use crate::store::{Event, Kept};
-use crate::store::{self, TI};
 use std::sync::Arc;
+use ti_emu_m68k::CalculatorModel;
 
 /// Writes and reads the TI calculator's files.
 pub struct Store(store::Store);
@@ -13,13 +14,25 @@ impl Store {
         Self(store::Store::new(TI, wake))
     }
 
+    /// Opens the files for `model`.
+    pub fn new_model(model: CalculatorModel, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(store::Store::new(spec(model), wake))
+    }
+
     /// Opens the TI files in a folder, and loads what is there.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn in_folder(
+    pub fn in_folder(folder: std::path::PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(store::Store::in_folder(TI, folder, wake))
+    }
+
+    /// Opens model-specific files in a folder, and loads what is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn model_in_folder(
+        model: CalculatorModel,
         folder: std::path::PathBuf,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        Self(store::Store::in_folder(TI, folder, wake))
+        Self(store::Store::in_folder(spec(model), folder, wake))
     }
 
     /// Writes the ROM of a new calculator. The state of the old one is gone then.
@@ -50,5 +63,13 @@ impl Store {
     /// Waits until everything is written. Nothing more can be written after this.
     pub fn finish(&mut self) {
         self.0.finish();
+    }
+}
+
+fn spec(model: CalculatorModel) -> Spec {
+    if model == CalculatorModel::Ti89Ti {
+        TI89TI
+    } else {
+        TI89
     }
 }

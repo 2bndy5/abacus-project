@@ -29,6 +29,24 @@ const BLANK: f64 = 1.0;
 const PEDROM_TI89: &[u8] = include_bytes!("../../assets/pedrom/pedrom89.tib");
 const PEDROM_TITANIUM: &[u8] = include_bytes!("../../assets/pedrom/pedrom89ti.tib");
 
+/// The TI calculator models Abacus supports, in menu order.
+pub const MODELS: [CalculatorModel; 2] = [CalculatorModel::Ti89, CalculatorModel::Ti89Ti];
+
+/// A stable name for a supported TI model.
+pub const fn model_id(model: CalculatorModel) -> &'static str {
+    match model {
+        CalculatorModel::Ti89Ti => "ti-89ti",
+        _ => "ti-89",
+    }
+}
+
+/// The TI model saved under `id`, if supported.
+pub fn model_from_id(id: &str) -> Option<CalculatorModel> {
+    MODELS
+        .into_iter()
+        .find(|model| model_id(*model).eq_ignore_ascii_case(id))
+}
+
 /// The keys that change what the next key does.
 const MODIFIERS: [(KeyMask, Modifier); 4] = [
     (KeyMask::SECOND, Modifier::Second),

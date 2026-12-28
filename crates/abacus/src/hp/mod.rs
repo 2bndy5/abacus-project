@@ -444,8 +444,7 @@ impl Hp {
     /// Types a character using the model's keyboard. Returns `false` if no key has it or the queue
     /// is full.
     pub fn type_character(&mut self, character: char) -> bool {
-        keys::key_for(self.model, character)
-            .is_some_and(|(key, shift)| self.type_key(key, shift))
+        keys::key_for(self.model, character).is_some_and(|(key, shift)| self.type_key(key, shift))
     }
 
     /// Taps a key with this shift state, or none.

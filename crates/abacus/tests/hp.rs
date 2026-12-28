@@ -38,7 +38,12 @@ fn every_layout_covers_exactly_the_models_hardware_keys() {
         assert_eq!(mapped, hardware, "{model}: layout does not match matrix");
         let names: HashSet<_> = keys.iter().map(|key| key.name()).collect();
         assert_eq!(names.len(), keys.len(), "{model}: duplicate key name");
-        for active in [None, Some(Shift::Left), Some(Shift::Right), Some(Shift::Alpha)] {
+        for active in [
+            None,
+            Some(Shift::Left),
+            Some(Shift::Right),
+            Some(Shift::Alpha),
+        ] {
             for key in &keys {
                 let shown = key.shown(active);
                 assert!(!shown.name.is_empty(), "{model}: empty name for {key:?}");
@@ -109,7 +114,7 @@ fn identify_distinguishes_sizes_and_nibble_encodings() {
     let mut bad_4m = vec![0x05; 4096 * KB];
     bad_4m[0] = 0xFF;
     assert_eq!(identify(&bad_4m), Identity::Unknown);
-    assert_eq!(identify(&vec![0u8; 100]), Identity::Unknown);
+    assert_eq!(identify(&[0u8; 100]), Identity::Unknown);
     assert_eq!(identify(&[]), Identity::Unknown);
 }
 
@@ -189,10 +194,8 @@ fn unpack_handles_stored_deflated_raw_and_bad_zips() {
 fn hp_store_uses_its_own_files() {
     static NUMBER: AtomicUsize = AtomicUsize::new(0);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let folder: PathBuf = std::env::temp_dir().join(format!(
-        "abacus-hp-store-{}-{number}",
-        std::process::id()
-    ));
+    let folder: PathBuf =
+        std::env::temp_dir().join(format!("abacus-hp-store-{}-{number}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
 
     let next = |store: &Store| {
@@ -230,4 +233,40 @@ fn hp_store_uses_its_own_files() {
         }))
     );
     let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn hp_models_keep_independent_files() {
+    static NUMBER: AtomicUsize = AtomicUsize::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!(
+        "abacus-hp-model-store-{}-{number}",
+        std::process::id()
+    ));
+    let next = |store: &Store| {
+        let start = Instant::now();
+        loop {
+            if let Some(event) = store.receive() {
+                return event;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for model in [HpModel::Hp48gx, HpModel::Hp49g] {
+        let mut store = Store::model_in_folder(model, folder.clone(), || {});
+        assert_eq!(next(&store), Event::Loaded(None));
+        store.replace(b"rom".as_slice().into());
+        store.finish();
+    }
+    let mut names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["hp-48gx-rom", "hp-48gx-state", "hp-49g-rom", "hp-49g-state"]
+    );
+    let _ = fs::remove_dir_all(folder);
 }

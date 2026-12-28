@@ -24,6 +24,8 @@ mod units;
 mod words;
 
 use crate::fetch::{Fetch, Offline, Online};
+use crate::hp::store::Store as HpStore;
+use crate::hp::{Hp, HpModel};
 use crate::session::{
     Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form, GraphAction,
     GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
@@ -32,8 +34,6 @@ use crate::session::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
 use crate::start::{Address, Step};
-use crate::hp::store::Store as HpStore;
-use crate::hp::{Hp, HpModel};
 use crate::ti::Ti;
 use crate::ti::store::Store;
 use crate::today;
@@ -43,13 +43,13 @@ use eframe::egui::{
     self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response, Ui,
     Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
+pub use hp_mode::HpCommand;
+use hp_mode::HpMode;
 use keypad::{Button, Label, cell};
 pub use panel::Panel;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
-pub use hp_mode::HpCommand;
-use hp_mode::HpMode;
 pub use ti_mode::TiCommand;
 use ti_mode::TiMode;
 
@@ -618,7 +618,15 @@ impl App {
                 }
             }
             Command::CopyText(text) => ctx.copy_text(text),
-            Command::Ti(command) => self.ti.follow(ctx, command),
+            Command::Ti(command) => {
+                if let Some(model) = self.ti.follow(ctx, command) {
+                    let settings = Settings {
+                        ti_model: Some(crate::ti::model_id(model).into()),
+                        ..self.session.settings().clone()
+                    };
+                    self.act(ctx, Action::Change(settings));
+                }
+            }
             Command::Hp(command) => {
                 if let Some(model) = self.hp.follow(ctx, command) {
                     let settings = Settings {
@@ -837,7 +845,20 @@ impl App {
     fn use_ti(&mut self, ctx: &Context, rect: Rect) {
         let line = display::line_id();
         ctx.memory_mut(|memory| memory.surrender_focus(line));
-        let commands = self.ti.update(ctx, rect, self.session.settings().ti_speed);
+        let settings = self.session.settings();
+        let remembered = settings
+            .ti_model
+            .as_deref()
+            .and_then(crate::ti::model_from_id);
+        let commands = self.ti.update(ctx, rect, settings.ti_speed, remembered);
+        let model = self.ti.model();
+        if settings.ti_model.as_deref() != Some(crate::ti::model_id(model)) {
+            let settings = Settings {
+                ti_model: Some(crate::ti::model_id(model).into()),
+                ..settings.clone()
+            };
+            self.act(ctx, Action::Change(settings));
+        }
         self.catch_up(ctx, commands);
     }
 
@@ -1545,17 +1566,18 @@ impl App {
         } else if mode == Mode::Date {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = dates::form(ui, place, &self.session, colors).or(command);
-        } else if let Some(ti) = self.ti.ti()
-            && mode == Mode::TiCalculator
-        {
+        } else if mode == Mode::TiCalculator {
             if !is_upright {
-                title(ui, rect, &ti.model().to_string(), colors);
+                let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+                command = ti_menu::model(ui, place, self.ti.model(), colors).or(command);
             }
-        } else if let Some(hp) = self.hp.hp()
-            && mode == Mode::HpCalculator
-        {
+        } else if mode == Mode::HpCalculator {
             if !is_upright {
-                title(ui, rect, hp.model().title(), colors);
+                let Some(model) = self.hp.model() else {
+                    return command;
+                };
+                let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+                command = hp_menu::model(ui, place, model, colors).or(command);
             }
         } else if !self.view.is_untitled {
             title(ui, rect, mode_name(mode), colors);
@@ -1631,9 +1653,9 @@ const MODES: [Mode; 8] = [
     Mode::Scientific,
     Mode::Graphing,
     Mode::Programmer,
+    Mode::Date,
     Mode::Converter,
     Mode::TiCalculator,
-    Mode::Date,
     Mode::HpCalculator,
 ];
 
@@ -1641,12 +1663,12 @@ fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Standard => "Standard",
         Mode::Scientific => "Scientific",
-        Mode::Programmer => "Programmer",
-        Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
+        Mode::Programmer => "Programmer",
+        Mode::Date => "Date",
+        Mode::Converter => "Converter",
         Mode::TiCalculator => "TI calculator",
         Mode::HpCalculator => "HP calculator",
-        Mode::Date => "Date",
     }
 }
 

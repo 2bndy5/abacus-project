@@ -676,6 +676,7 @@ fn used() -> Keys {
         history_limit: 50,
         ti_speed: 1,
         hp_speed: 1,
+        ti_model: None,
         hp_model: None,
         fetching: Fetching::ByHand,
         source: Source::Frankfurter,

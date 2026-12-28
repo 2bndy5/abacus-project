@@ -15,6 +15,26 @@ const MODELS: [(&str, CalculatorModel); 2] = [
     ("TI-89 Titanium", CalculatorModel::Ti89Ti),
 ];
 
+/// Shows the selected TI model as a menu in the app bar.
+pub fn model(
+    ui: &mut Ui,
+    place: Rect,
+    selected: CalculatorModel,
+    colors: &Colors,
+) -> Option<Command> {
+    let name = format!("Calculator model: {selected}");
+    let (choice, _) = super::units::menu(
+        ui,
+        place,
+        ("ti-model", &name),
+        fonts::semibold(19.0),
+        &MODELS,
+        selected,
+        colors,
+    );
+    choice.map(|model| Command::Ti(TiCommand::Select(model)))
+}
+
 /// An item of a menu. Returns whether it was chosen.
 fn item(ui: &mut Ui, name: &str, is_marked: bool, colors: &Colors) -> bool {
     // As if it were in the longest menu.

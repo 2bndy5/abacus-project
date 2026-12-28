@@ -119,6 +119,7 @@ fn keys_are_found_by_what_they_do() {
         let place = window.get_by_label(key.name()).rect();
         assert!(place.height() >= 29.0, "{}", key.name());
     }
+
     assert!(!is_chosen(&window, "2nd"));
     let ti = pedrom_with(Some(Modifier::Second));
     let window = window_with(ti, (340.0, 580.0), Theme::Dark);
@@ -126,6 +127,33 @@ fn keys_are_found_by_what_they_do() {
     assert!(window.query_by_label("F1").is_none());
     assert!(is_chosen(&window, "2nd"));
     assert!(!is_chosen(&window, "Diamond"));
+}
+
+#[test]
+fn the_title_switches_ti_models_and_restores_the_snapshot() {
+    let mut window = window_with(pedrom_with(None), (340.0, 580.0), Theme::Dark);
+    let clock = window.state().ti().unwrap().clock();
+
+    window.get_by_label("Calculator model: TI-89").click();
+    window.run_steps(2);
+    window.get_by_label("TI-89 Titanium").click();
+    window.run_steps(2);
+    assert!(window.state().ti().is_none());
+    assert_eq!(
+        window.state().session().settings().ti_model.as_deref(),
+        Some("ti-89ti")
+    );
+
+    window
+        .get_by_label("Calculator model: TI-89 Titanium")
+        .click();
+    window.run_steps(2);
+    window.get_by_label("TI-89").click();
+    window.run_steps(2);
+    let restored = window.state().ti().unwrap();
+    assert_eq!(restored.model(), CalculatorModel::Ti89);
+    assert!(restored.clock() >= clock);
+    assert!(restored.clock() < clock + 2_000_000);
 }
 
 #[test]

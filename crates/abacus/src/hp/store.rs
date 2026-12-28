@@ -1,7 +1,8 @@
 //! Keeps the HP calculator between runs, delegating to [`crate::store`].
 
+use super::HpModel;
+use crate::store::{self, HP, HP38G, HP39G, HP40G, HP48GX, HP48SX, HP49G, Spec};
 pub use crate::store::{Event, Kept};
-use crate::store::{self, HP};
 use std::sync::Arc;
 
 /// Writes and reads the HP calculator's files.
@@ -13,13 +14,25 @@ impl Store {
         Self(store::Store::new(HP, wake))
     }
 
+    /// Opens the files for `model`.
+    pub fn new_model(model: HpModel, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(store::Store::new(spec(model), wake))
+    }
+
     /// Opens the HP files in a folder, and loads what is there.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn in_folder(
+    pub fn in_folder(folder: std::path::PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(store::Store::in_folder(HP, folder, wake))
+    }
+
+    /// Opens model-specific files in a folder, and loads what is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn model_in_folder(
+        model: HpModel,
         folder: std::path::PathBuf,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        Self(store::Store::in_folder(HP, folder, wake))
+        Self(store::Store::in_folder(spec(model), folder, wake))
     }
 
     /// Writes the ROM of a new calculator. The state of the old one is gone then.
@@ -50,5 +63,16 @@ impl Store {
     /// Waits until everything is written. Nothing more can be written after this.
     pub fn finish(&mut self) {
         self.0.finish();
+    }
+}
+
+fn spec(model: HpModel) -> Spec {
+    match model {
+        HpModel::Hp48sx => HP48SX,
+        HpModel::Hp48gx => HP48GX,
+        HpModel::Hp38g => HP38G,
+        HpModel::Hp49g => HP49G,
+        HpModel::Hp39g => HP39G,
+        HpModel::Hp40g => HP40G,
     }
 }

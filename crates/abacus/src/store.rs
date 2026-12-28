@@ -42,6 +42,24 @@ pub const TI: Spec = Spec {
     thread_name: "ti-store",
 };
 
+/// Storage layout for the TI-89 model.
+pub const TI89: Spec = Spec {
+    tag: b"ABTI",
+    rom_file: "ti-89-rom",
+    state_file: "ti-89-state",
+    table: "ti-89",
+    thread_name: "ti-89-store",
+};
+
+/// Storage layout for the TI-89 Titanium model.
+pub const TI89TI: Spec = Spec {
+    tag: b"ABTI",
+    rom_file: "ti-89ti-rom",
+    state_file: "ti-89ti-state",
+    table: "ti-89ti",
+    thread_name: "ti-89ti-store",
+};
+
 /// Storage layout for the HP calculator.
 pub const HP: Spec = Spec {
     tag: b"ABHP",
@@ -50,6 +68,64 @@ pub const HP: Spec = Spec {
     table: "hp",
     thread_name: "hp-store",
 };
+
+/// Storage layout for the HP 48SX model.
+pub const HP48SX: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-48sx-rom",
+    state_file: "hp-48sx-state",
+    table: "hp-48sx",
+    thread_name: "hp-48sx-store",
+};
+
+/// Storage layout for the HP 48GX model.
+pub const HP48GX: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-48gx-rom",
+    state_file: "hp-48gx-state",
+    table: "hp-48gx",
+    thread_name: "hp-48gx-store",
+};
+
+/// Storage layout for the HP 38G model.
+pub const HP38G: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-38g-rom",
+    state_file: "hp-38g-state",
+    table: "hp-38g",
+    thread_name: "hp-38g-store",
+};
+
+/// Storage layout for the HP 49G model.
+pub const HP49G: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-49g-rom",
+    state_file: "hp-49g-state",
+    table: "hp-49g",
+    thread_name: "hp-49g-store",
+};
+
+/// Storage layout for the HP 39G model.
+pub const HP39G: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-39g-rom",
+    state_file: "hp-39g-state",
+    table: "hp-39g",
+    thread_name: "hp-39g-store",
+};
+
+/// Storage layout for the HP 40G model.
+pub const HP40G: Spec = Spec {
+    tag: b"ABHP",
+    rom_file: "hp-40g-rom",
+    state_file: "hp-40g-state",
+    table: "hp-40g",
+    thread_name: "hp-40g-store",
+};
+
+/// Every per-model emulator table.
+#[cfg(target_arch = "wasm32")]
+pub const MODELS: [Spec; 8] = [TI89, TI89TI, HP48SX, HP48GX, HP38G, HP49G, HP39G, HP40G];
 
 /// What was kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +258,11 @@ mod files {
         /// Opens the files beside the saved state of Abacus, and loads what is there.
         pub fn new(spec: Spec, wake: impl Fn() + Send + Sync + 'static) -> Self {
             // An empty path fails with a reason, as any other folder that is not there.
-            Self::in_folder(spec, eframe::storage_dir("abacus").unwrap_or_default(), wake)
+            Self::in_folder(
+                spec,
+                eframe::storage_dir("abacus").unwrap_or_default(),
+                wake,
+            )
         }
 
         /// Opens the files in a folder, and loads what is there. `wake` is called after each
@@ -333,7 +413,9 @@ mod files {
             let rom = read(&self.path(self.spec.rom_file))?;
             let state = read(&self.path(self.spec.state_file))?;
             let tag = self.spec.tag;
-            self.known = state.as_deref().map_or(Mark::Missing, |s| Mark::read(s, tag));
+            self.known = state
+                .as_deref()
+                .map_or(Mark::Missing, |s| Mark::read(s, tag));
             self.rom = rom.as_deref().map_or(0, sum);
             let is_damaged = state
                 .as_deref()

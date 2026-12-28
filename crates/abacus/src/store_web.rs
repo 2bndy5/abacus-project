@@ -1,6 +1,6 @@
 //! Keeps an emulated calculator in a database of the browser.
 
-use super::{Event, HP, Job, Kept, Mark, Spec, TI, is_lost, needed, state_in, sum};
+use super::{Event, HP, Job, Kept, MODELS, Mark, Spec, TI, is_lost, needed, state_in, sum};
 use crate::files::MOST_COPIES;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -16,7 +16,7 @@ use web_sys::{
 
 const DATABASE: &str = "abacus";
 /// Raised when a new emulator gets its own object store.
-const DB_VERSION: u32 = 2;
+const DB_VERSION: u32 = 3;
 const ROM: &str = "rom";
 const STATE: &str = "state";
 
@@ -230,14 +230,19 @@ impl Files {
         let window = web_sys::window().ok_or("There is no window.")?;
         let factory = window.indexed_db().map_err(thrown)?;
         let factory = factory.ok_or("This browser keeps nothing here.")?;
-        let request = factory.open_with_u32(DATABASE, DB_VERSION).map_err(thrown)?;
+        let request = factory
+            .open_with_u32(DATABASE, DB_VERSION)
+            .map_err(thrown)?;
         let opened = request.clone();
         let make = Closure::once(move || {
             let database = opened.result().ok();
             if let Some(database) = database.and_then(|result| result.dyn_into().ok()) {
                 let database: IdbDatabase = database;
                 let names = database.object_store_names();
-                for name in [TI.table, HP.table] {
+                for name in [TI.table, HP.table]
+                    .into_iter()
+                    .chain(MODELS.into_iter().map(|spec| spec.table))
+                {
                     if !names.contains(name) {
                         // If this fails, the first transaction does too, and says so.
                         let _ = database.create_object_store(name);

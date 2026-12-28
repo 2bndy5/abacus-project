@@ -249,21 +249,9 @@ pub const HP48GX: Layout48 = Layout48 {
                     .right(word("POLAR"))
                     .alpha('G'),
             ),
-            Some(
-                key(Key::Prg, word("PRG"))
-                    .right(word("CHARS"))
-                    .alpha('H'),
-            ),
-            Some(
-                key(Key::Cst, word("CST"))
-                    .right(word("MODES"))
-                    .alpha('I'),
-            ),
-            Some(
-                key(Key::Var, word("VAR"))
-                    .right(word("MEMORY"))
-                    .alpha('J'),
-            ),
+            Some(key(Key::Prg, word("PRG")).right(word("CHARS")).alpha('H')),
+            Some(key(Key::Cst, word("CST")).right(word("MODES")).alpha('I')),
+            Some(key(Key::Var, word("VAR")).right(word("MEMORY")).alpha('J')),
             Some(
                 key(Key::Up, icon(icons::CHEVRON_UP, "Up"))
                     .right(word("STACK"))
@@ -384,7 +372,9 @@ pub const HP48GX: Layout48 = Layout48 {
                 .right(label("\"\"", "Quotes")),
         ],
         [
-            key(Key::On, word("ON")).left(word("CONT")).right(word("OFF")),
+            key(Key::On, word("ON"))
+                .left(word("CONT"))
+                .right(word("OFF")),
             key(Key::Zero, word("0"))
                 .left(label("=", "Equals"))
                 .right(label("→", "Arrow")),
@@ -406,32 +396,16 @@ pub const HP48SX: Layout48 = Layout48 {
     soft: HP48GX.soft,
     upper: [
         [
-            Some(
-                key(Key::Mth, word("MTH"))
-                    .left(word("PRINT"))
-                    .alpha('G'),
-            ),
+            Some(key(Key::Mth, word("MTH")).left(word("PRINT")).alpha('G')),
             Some(key(Key::Prg, word("PRG")).left(word("I/O")).alpha('H')),
-            Some(
-                key(Key::Cst, word("CST"))
-                    .left(word("MODES"))
-                    .alpha('I'),
-            ),
-            Some(
-                key(Key::Var, word("VAR"))
-                    .left(word("MEMORY"))
-                    .alpha('J'),
-            ),
+            Some(key(Key::Cst, word("CST")).left(word("MODES")).alpha('I')),
+            Some(key(Key::Var, word("VAR")).left(word("MEMORY")).alpha('J')),
             Some(
                 key(Key::Up, icon(icons::CHEVRON_UP, "Up"))
                     .left(word("LIBRARY"))
                     .alpha('K'),
             ),
-            Some(
-                key(Key::Nxt, word("NXT"))
-                    .left(word("PREV"))
-                    .alpha('L'),
-            ),
+            Some(key(Key::Nxt, word("NXT")).left(word("PREV")).alpha('L')),
         ],
         [
             Some(
@@ -609,9 +583,7 @@ pub const HP38G: Layout48 = Layout48 {
             key(Key::Two, word("2"))
                 .left(label("␣", "Space"))
                 .alpha('T'),
-            key(Key::Three, word("3"))
-                .left(label("π", "Pi"))
-                .alpha('U'),
+            key(Key::Three, word("3")).left(label("π", "Pi")).alpha('U'),
             key(Key::Minus, label("−", "Subtract"))
                 .left(word("LN"))
                 .alpha('V'),
@@ -635,7 +607,9 @@ pub const HP38G: Layout48 = Layout48 {
 /// The HP 49G keyboard.
 pub const HP49G: Layout49 = Layout49 {
     soft: [
-        key(Key::A, word("F1")).left(label("Y=", "Y= editor")).alpha('A'),
+        key(Key::A, word("F1"))
+            .left(label("Y=", "Y= editor"))
+            .alpha('A'),
         key(Key::B, word("F2")).left(word("WIN")).alpha('B'),
         key(Key::C, word("F3")).left(word("GRAPH")).alpha('C'),
         key(Key::D, word("F4")).left(word("2D/3D")).alpha('D'),
@@ -792,7 +766,9 @@ pub const HP49G: Layout49 = Layout49 {
                 .right(label("«»", "Program delimiters")),
         ],
         [
-            key(Key::On, word("ON")).left(word("CONT")).right(word("OFF")),
+            key(Key::On, word("ON"))
+                .left(word("CONT"))
+                .right(word("OFF")),
             key(Key::Zero, word("0"))
                 .left(label("∞", "Infinity"))
                 .right(label("→", "Arrow")),
@@ -836,7 +812,9 @@ pub const HP39G: Layout49 = Layout49 {
         [
             key(Key::Vars, word("VARS")).left(word("CHARS")).alpha('A'),
             key(Key::Math, word("MATH")).left(word("CMDS")).alpha('B'),
-            key(Key::Ddx, word("d/dx")).left(label("∫", "Integral")).alpha('C'),
+            key(Key::Ddx, word("d/dx"))
+                .left(label("∫", "Integral"))
+                .alpha('C'),
             key(Key::Xt, label("X,T,θ", "X, T, theta"))
                 .left(word("EEX"))
                 .alpha('D'),
@@ -902,18 +880,14 @@ pub const HP39G: Layout49 = Layout49 {
             key(Key::Shift, label("SHIFT", "Shift")),
             key(Key::One, word("1")).left(word("PROGRM")).alpha('X'),
             key(Key::Two, word("2")).left(word("SYNTAX")).alpha('Y'),
-            key(Key::Three, word("3"))
-                .left(label("π", "Pi"))
-                .alpha('Z'),
+            key(Key::Three, word("3")).left(label("π", "Pi")).alpha('Z'),
             key(Key::Plus, label("+", "Add"))
                 .left(label("Σ", "Sum"))
                 .alpha(' '),
         ],
         [
             key(Key::On, word("ON")).left(word("OFF")),
-            key(Key::Zero, word("0"))
-                .left(word("NOTEPAD"))
-                .alpha('θ'),
+            key(Key::Zero, word("0")).left(word("NOTEPAD")).alpha('θ'),
             key(Key::Point, label(".", "Point"))
                 .left(label("=", "Equals"))
                 .alpha(':'),

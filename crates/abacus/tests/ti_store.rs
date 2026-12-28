@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use ti_emu_m68k::CalculatorModel;
 
 /// A folder of its own, which goes away at the end.
 struct Folder(PathBuf);
@@ -85,6 +86,21 @@ fn a_calculator_comes_back() {
     with(&folder, Store::remove);
     assert_eq!(loaded(&folder.open()), None);
     assert!(folder.names().is_empty());
+}
+
+#[test]
+fn models_keep_independent_files() {
+    let folder = Folder::new();
+    for model in [CalculatorModel::Ti89, CalculatorModel::Ti89Ti] {
+        let mut store = Store::model_in_folder(model, folder.0.clone(), || {});
+        loaded(&store);
+        store.replace(b"rom".as_slice().into());
+        store.finish();
+    }
+    assert_eq!(
+        folder.names(),
+        ["ti-89-rom", "ti-89-state", "ti-89ti-rom", "ti-89ti-state"]
+    );
 }
 
 #[test]

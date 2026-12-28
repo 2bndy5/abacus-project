@@ -99,6 +99,8 @@ pub struct Settings {
     pub ti_speed: u32,
     /// How many times as fast as the real one the HP calculator is, one of [`HP_SPEEDS`].
     pub hp_speed: u32,
+    /// The last selected TI model id.
+    pub ti_model: Option<String>,
     /// The last selected HP model id, used when a ROM size fits more than one model.
     pub hp_model: Option<String>,
     /// When to get exchange rates.
@@ -117,6 +119,7 @@ impl Default for Settings {
             history_limit: 200,
             ti_speed: 1,
             hp_speed: 1,
+            ti_model: None,
             hp_model: None,
             fetching: Fetching::Unasked,
             source: Source::default(),

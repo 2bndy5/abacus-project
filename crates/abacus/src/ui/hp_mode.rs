@@ -14,6 +14,74 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 use web_time::Instant;
 
+fn index(model: HpModel) -> usize {
+    HpModel::ALL
+        .iter()
+        .position(|candidate| *candidate == model)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn switching_snapshots_and_unloads_the_previous_model() {
+        let first_rom: Arc<[u8]> = vec![0; HpModel::Hp48gx.core().rom_bytes()].into();
+        let mut mode = HpMode::with_hp(Hp::open(HpModel::Hp48gx, first_rom).unwrap());
+        mode.hp.as_mut().unwrap().run(0.001, || true);
+        let first_cycles = mode.hp.as_ref().unwrap().cycles();
+        mode.ran_at = Some(0.0);
+
+        let ctx = Context::default();
+        mode.follow(&ctx, HpCommand::Select(HpModel::Hp49g));
+        assert!(mode.hp.is_none());
+        let first_state = mode.slots[index(HpModel::Hp48gx)]
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .state
+            .clone();
+
+        let second_rom: Arc<[u8]> = vec![0; HpModel::Hp49g.core().rom_bytes()].into();
+        mode.start(Hp::open(HpModel::Hp49g, second_rom).unwrap());
+        mode.hp.as_mut().unwrap().run(0.001, || true);
+        mode.ran_at = Some(0.0);
+        mode.follow(&ctx, HpCommand::Select(HpModel::Hp48gx));
+        assert_eq!(
+            mode.slots[index(HpModel::Hp48gx)]
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .state,
+            first_state
+        );
+        assert_eq!(mode.hp.as_ref().unwrap().cycles(), first_cycles);
+    }
+
+    #[test]
+    fn a_legacy_rom_moves_to_its_model_slot() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let hp = Hp::open(HpModel::Hp48sx, rom.clone()).unwrap();
+        let mut mode = HpMode::kept();
+        mode.selected = HpModel::Hp48gx;
+        mode.slots[index(HpModel::Hp48sx)].is_loaded = true;
+        mode.legacy = Some(Kept {
+            rom: Some(rom.to_vec()),
+            state: Some(hp.state()),
+            is_damaged: false,
+        });
+        mode.migrate_legacy();
+        mode.activate();
+
+        assert_eq!(mode.selected, HpModel::Hp48sx);
+        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp48sx);
+        assert!(mode.slots[index(HpModel::Hp48sx)].snapshot.is_some());
+        assert!(mode.legacy.is_none());
+    }
+}
+
 const MOST: f64 = 0.1;
 const MOST_OFF: f64 = 2.0;
 const WORK: Duration = Duration::from_millis(10);
@@ -38,6 +106,8 @@ pub enum HpCommand {
     Answer(bool),
     /// Dismisses the message card.
     CloseMessage,
+    /// Shows another supported model.
+    Select(HpModel),
 }
 
 enum Question {
@@ -83,11 +153,29 @@ enum Stage {
     Ready,
 }
 
+struct Snapshot {
+    rom: Arc<[u8]>,
+    state: Option<Vec<u8>>,
+    is_damaged: bool,
+}
+
+#[derive(Default)]
+struct Slot {
+    snapshot: Option<Snapshot>,
+    store: Option<Store>,
+    is_loaded: bool,
+}
+
 /// A ROM waiting for the user to choose between matching models.
 struct Ambiguous {
     rom: Arc<[u8]>,
     models: Vec<HpModel>,
 }
+
+type Download = (
+    Sender<(HpModel, Result<Vec<u8>, String>)>,
+    Receiver<(HpModel, Result<Vec<u8>, String>)>,
+);
 
 /// The HP calculator mode state.
 pub struct HpMode {
@@ -96,13 +184,14 @@ pub struct HpMode {
     input: HpInput,
     stage: Stage,
     is_kept: bool,
+    slots: [Slot; HpModel::ALL.len()],
     store: Option<Store>,
+    legacy: Option<Kept>,
+    is_legacy_loaded: bool,
+    selected: HpModel,
     early: Option<Contents>,
     files: (Sender<File>, Receiver<File>),
-    downloads: (
-        Sender<(HpModel, Result<Vec<u8>, String>)>,
-        Receiver<(HpModel, Result<Vec<u8>, String>)>,
-    ),
+    downloads: Download,
     is_picking: bool,
     is_downloading: bool,
     ambiguous: Option<Ambiguous>,
@@ -126,7 +215,11 @@ impl Default for HpMode {
             input: HpInput::default(),
             stage: Stage::Closed,
             is_kept: false,
+            slots: std::array::from_fn(|_| Slot::default()),
             store: None,
+            legacy: None,
+            is_legacy_loaded: false,
+            selected: HpModel::Hp48gx,
             early: None,
             files: channel(),
             downloads: channel(),
@@ -166,8 +259,10 @@ impl HpMode {
 
     /// A mode started with an already-opened calculator (for tests).
     pub fn with_hp(hp: Hp) -> Self {
+        let selected = hp.model();
         Self {
             hp: Some(hp),
+            selected,
             stage: Stage::Ready,
             ..Self::default()
         }
@@ -180,7 +275,7 @@ impl HpMode {
 
     /// The model currently loaded (or chosen).
     pub fn model(&self) -> Option<HpModel> {
-        self.hp.as_ref().map(Hp::model)
+        Some(self.selected)
     }
 
     /// Runs before drawing: storage events, dropped files, input and simulation time.
@@ -192,12 +287,19 @@ impl HpMode {
         remembered_model: Option<HpModel>,
     ) -> Vec<Command> {
         self.remembered_model = remembered_model;
+        if self.stage == Stage::Closed {
+            self.selected = remembered_model.unwrap_or(self.selected);
+        }
         let (now, has_focus) = ctx.input(|input| (input.time, input.raw.focused));
         self.now = now;
         if self.stage == Stage::Closed {
             if self.is_kept {
-                let ctx = ctx.clone();
-                self.store = Some(Store::new(move || ctx.request_repaint()));
+                let wake = ctx.clone();
+                self.store = Some(Store::new(move || wake.request_repaint()));
+                for (slot, model) in self.slots.iter_mut().zip(HpModel::ALL) {
+                    let ctx = ctx.clone();
+                    slot.store = Some(Store::new_model(model, move || ctx.request_repaint()));
+                }
             }
             self.stage = if self.store.is_some() {
                 Stage::Loading
@@ -207,6 +309,7 @@ impl HpMode {
         }
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
+        self.activate();
         let escape = |input: &egui::InputState| input.key_pressed(Key::Escape);
         let is_asked = self.question.is_some() || self.ambiguous.is_some();
         if is_asked && !Popup::is_any_open(ctx) && ctx.input(escape) {
@@ -224,7 +327,9 @@ impl HpMode {
             hp.set_speed(speed);
         }
         let is_covered = is_asked || Popup::is_any_open(ctx);
-        let commands = self.input.follow(ctx, &hp::places(rect, hp.model()), is_covered, hp);
+        let commands = self
+            .input
+            .follow(ctx, &hp::places(rect, hp.model()), is_covered, hp);
         if self.had_focus && !has_focus {
             self.input.let_go(hp);
             self.keep();
@@ -263,24 +368,17 @@ impl HpMode {
 
     /// Pauses emulation and saves state if changed.
     pub fn pause(&mut self) {
-        if self.ran_at.take().is_some()
-            && let Some(hp) = &mut self.hp
-        {
-            self.input.let_go(hp);
-            self.keep();
+        if self.ran_at.take().is_some() {
+            if let Some(hp) = &mut self.hp {
+                self.input.let_go(hp);
+            }
+            self.snapshot(true);
         }
     }
 
     /// Writes state to disk/IndexedDB if changed.
     pub fn keep(&mut self) {
-        if let (Some(store), Some(hp), None) = (&self.store, &mut self.hp, &self.lost)
-            && (hp.is_changed() || self.has_failed)
-        {
-            store.save(hp.state());
-            hp.set_kept();
-            self.has_failed = false;
-            self.saved_at = self.now;
-        }
+        self.snapshot(false);
     }
 
     /// Waits for pending writes to finish.
@@ -288,38 +386,35 @@ impl HpMode {
         if let Some(store) = &mut self.store {
             store.finish();
         }
+        for slot in &mut self.slots {
+            if let Some(store) = &mut slot.store {
+                store.finish();
+            }
+        }
     }
 
     fn receive(&mut self) {
-        while let Some(event) = self.store.as_ref().and_then(Store::receive) {
-            let is_first = self.stage == Stage::Loading;
-            match event {
-                Event::Loaded(kept) => {
-                    if let Some(kept) = kept {
-                        self.go_on(kept);
-                    }
-                }
-                Event::Taken => self.lose(
-                    "Abacus is open twice, and the other window has saved the calculator. This \
-                     one no longer saves it."
-                        .into(),
-                ),
-                Event::Failed(why) if is_first => {
-                    self.lose(format!("The calculator will not be kept. {why}"));
-                }
-                Event::Failed(why) => {
-                    if self.told.as_ref() != Some(&why) {
-                        self.message = Some(format!("The calculator could not be saved. {why}"));
-                        self.told = Some(why);
-                    }
-                    self.has_failed = true;
-                }
+        for at in 0..HpModel::ALL.len() {
+            loop {
+                let event = self.slots[at].store.as_ref().and_then(Store::receive);
+                let Some(event) = event else {
+                    break;
+                };
+                self.follow_event(event, Some(at));
             }
-            if is_first {
-                self.stage = Stage::Ready;
-                if let Some(early) = self.early.take() {
-                    self.open(early);
-                }
+        }
+        loop {
+            let event = self.store.as_ref().and_then(Store::receive);
+            let Some(event) = event else {
+                break;
+            };
+            self.follow_event(event, None);
+        }
+        self.migrate_legacy();
+        if self.is_ready() {
+            self.stage = Stage::Ready;
+            if let Some(early) = self.early.take() {
+                self.open(early);
             }
         }
         while let Ok(file) = self.files.1.try_recv() {
@@ -342,6 +437,192 @@ impl HpMode {
                 },
                 Err(why) => self.message = Some(format!("{why}.")),
             }
+        }
+    }
+
+    fn follow_event(&mut self, event: Event, at: Option<usize>) {
+        let is_first = at.map_or(!self.is_legacy_loaded, |at| !self.slots[at].is_loaded);
+        match event {
+            Event::Loaded(kept) => {
+                if self.is_kept {
+                    if let Some(at) = at {
+                        self.slots[at].is_loaded = true;
+                        if let Some(kept) = kept {
+                            self.load_slot(at, kept);
+                        }
+                    } else {
+                        self.is_legacy_loaded = true;
+                        self.legacy = kept;
+                    }
+                } else {
+                    self.is_legacy_loaded = true;
+                    if let Some(kept) = kept {
+                        self.go_on(kept);
+                    }
+                }
+            }
+            Event::Taken => self.lose(
+                "Abacus is open twice, and another window has saved this calculator. This one no \
+                     longer saves it."
+                    .into(),
+            ),
+            Event::Failed(why) if is_first => {
+                if let Some(at) = at {
+                    self.slots[at].is_loaded = true;
+                } else {
+                    self.is_legacy_loaded = true;
+                }
+                self.lose(format!("A calculator will not be kept. {why}"));
+            }
+            Event::Failed(why) => {
+                if self.told.as_ref() != Some(&why) {
+                    self.message = Some(format!("The calculator could not be saved. {why}"));
+                    self.told = Some(why);
+                }
+                self.has_failed = true;
+            }
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        if self.is_kept {
+            self.is_legacy_loaded && self.slots[index(self.selected)].is_loaded
+        } else {
+            self.is_legacy_loaded || self.store.is_none()
+        }
+    }
+
+    fn load_slot(&mut self, at: usize, kept: Kept) {
+        let Some(rom) = kept.rom else {
+            self.message = Some("The ROM of the calculator is not there any more.".into());
+            return;
+        };
+        self.slots[at].snapshot = Some(Snapshot {
+            rom: rom.into(),
+            state: kept.state,
+            is_damaged: kept.is_damaged,
+        });
+    }
+
+    fn migrate_legacy(&mut self) {
+        let Some(kept) = self.legacy.as_ref() else {
+            return;
+        };
+        let Some(rom) = kept.rom.as_ref() else {
+            self.legacy = None;
+            return;
+        };
+        let identity = roms::identify(rom);
+        let model = self
+            .remembered_model
+            .filter(|model| identity.models().contains(model))
+            .or_else(|| identity.models().first().copied());
+        let Some(model) = model else {
+            self.message = Some("The ROM that was kept cannot be used.".into());
+            self.legacy = None;
+            return;
+        };
+        let at = index(model);
+        if !self.slots[at].is_loaded {
+            return;
+        }
+        let Some(legacy) = self.legacy.take() else {
+            return;
+        };
+        let Some(rom) = legacy.rom else {
+            return;
+        };
+        let rom: Arc<[u8]> = rom.into();
+        if self.slots[at].snapshot.is_none() {
+            if let Some(store) = &self.slots[at].store {
+                store.replace(rom.clone());
+                if let Some(state) = &legacy.state {
+                    store.save(state.clone());
+                }
+            }
+            self.slots[at].snapshot = Some(Snapshot {
+                rom,
+                state: legacy.state,
+                is_damaged: legacy.is_damaged,
+            });
+            if self.slots[index(self.selected)].snapshot.is_none() {
+                self.selected = model;
+            }
+        }
+        if let Some(store) = &self.store {
+            store.remove();
+        }
+    }
+
+    fn activate(&mut self) {
+        if self
+            .hp
+            .as_ref()
+            .is_some_and(|hp| hp.model() == self.selected)
+        {
+            return;
+        }
+        self.hp = None;
+        let at = index(self.selected);
+        let Some(snapshot) = self.slots[at].snapshot.as_ref() else {
+            return;
+        };
+        let rom = snapshot.rom.clone();
+        let state: Option<Vec<u8>> = snapshot.state.clone();
+        let is_damaged = snapshot.is_damaged;
+        let mut hp = match Hp::open(self.selected, rom) {
+            Ok(hp) => hp,
+            Err(why) => {
+                self.message = Some(format!("The ROM that was kept cannot be used. {why}."));
+                return;
+            }
+        };
+        let mut bad_state = is_damaged;
+        if let Some(state) = state
+            && hp.load(&state).is_err()
+        {
+            if let Some(store) = &self.slots[at].store {
+                store.refuse();
+            }
+            bad_state = true;
+        }
+        if bad_state {
+            self.message = Some(
+                "The memory of the calculator could not be read, so it starts anew. A copy of it \
+                     is kept."
+                    .into(),
+            );
+        }
+        self.hp = Some(hp);
+        self.input = HpInput::default();
+        self.picture = Picture::default();
+        self.ran_at = None;
+    }
+
+    fn snapshot(&mut self, force: bool) {
+        let Some(hp) = &mut self.hp else {
+            return;
+        };
+        if !force && !hp.is_changed() && !self.has_failed {
+            return;
+        }
+        let state = hp.state();
+        let model = hp.model();
+        self.slots[index(model)].snapshot = Some(Snapshot {
+            rom: hp.rom().clone(),
+            state: Some(state.clone()),
+            is_damaged: false,
+        });
+        let store = if self.is_kept {
+            self.slots[index(model)].store.as_ref()
+        } else {
+            self.store.as_ref()
+        };
+        if let (Some(store), None) = (store, &self.lost) {
+            store.save(state);
+            hp.set_kept();
+            self.has_failed = false;
+            self.saved_at = self.now;
         }
     }
 
@@ -401,6 +682,12 @@ impl HpMode {
                     .into(),
             );
         }
+        self.selected = hp.model();
+        self.slots[index(hp.model())].snapshot = Some(Snapshot {
+            rom: hp.rom().clone(),
+            state: Some(hp.state()),
+            is_damaged: false,
+        });
         self.hp = Some(hp);
     }
 
@@ -421,7 +708,8 @@ impl HpMode {
         match identity {
             Identity::Unknown => {
                 self.message = Some(
-                    "This file is not a supported HP ROM (48SX, 48GX, 38G, 49G, 39G or 40G).".into(),
+                    "This file is not a supported HP ROM (48SX, 48GX, 38G, 49G, 39G or 40G)."
+                        .into(),
                 );
             }
             Identity::Exact { models: [one], .. } => match Hp::open(*one, rom.into()) {
@@ -434,12 +722,10 @@ impl HpMode {
                     models: models.to_vec(),
                 });
             }
-            Identity::Fits(models) if models.len() == 1 => {
-                match Hp::open(models[0], rom.into()) {
-                    Ok(hp) => self.offer(hp),
-                    Err(why) => self.message = Some(format!("{why}.")),
-                }
-            }
+            Identity::Fits(models) if models.len() == 1 => match Hp::open(models[0], rom.into()) {
+                Ok(hp) => self.offer(hp),
+                Err(why) => self.message = Some(format!("{why}.")),
+            },
             Identity::Fits(models) => {
                 self.ambiguous = Some(Ambiguous {
                     rom: rom.into(),
@@ -452,7 +738,13 @@ impl HpMode {
     fn offer(&mut self, hp: Hp) {
         self.message.clone_from(&self.lost);
         self.ambiguous = None;
-        if self.hp.is_some() {
+        let model = hp.model();
+        let has_model = self.slots[index(model)].snapshot.is_some()
+            || self
+                .hp
+                .as_ref()
+                .is_some_and(|current| current.model() == model);
+        if has_model || !self.is_kept && self.hp.is_some() {
             self.question = Some(Question::Replace(Box::new(hp)));
         } else {
             self.start(hp);
@@ -460,8 +752,25 @@ impl HpMode {
     }
 
     fn start(&mut self, hp: Hp) {
-        if let Some(store) = &self.store {
+        self.snapshot(true);
+        self.hp = None;
+        self.selected = hp.model();
+        let at = index(self.selected);
+        let rom = hp.rom().clone();
+        let state = hp.state();
+        self.slots[at].snapshot = Some(Snapshot {
+            rom: rom.clone(),
+            state: Some(state.clone()),
+            is_damaged: false,
+        });
+        let store = if self.is_kept {
+            self.slots[at].store.as_ref()
+        } else {
+            self.store.as_ref()
+        };
+        if let Some(store) = store {
             store.replace(hp.rom().clone());
+            store.save(state);
         }
         self.hp = Some(hp);
         self.input = HpInput::default();
@@ -500,6 +809,15 @@ impl HpMode {
             HpCommand::Remove => self.question = Some(Question::Remove),
             HpCommand::Answer(is_yes) => return self.answer(ctx, is_yes),
             HpCommand::CloseMessage => self.message = None,
+            HpCommand::Select(model) => {
+                self.pause();
+                self.hp = None;
+                self.selected = model;
+                self.question = None;
+                self.ambiguous = None;
+                self.activate();
+                return Some(Some(model));
+            }
         }
         None
     }
@@ -510,7 +828,10 @@ impl HpMode {
             return;
         }
         self.is_downloading = true;
-        self.message = Some(format!("Downloading {} ROM from hpcalc.org…", model.title()));
+        self.message = Some(format!(
+            "Downloading {} ROM from hpcalc.org…",
+            model.title()
+        ));
         let (sender, ctx) = (self.downloads.0.clone(), ctx.clone());
         let spawned = std::thread::Builder::new()
             .name("hp-download".into())
@@ -544,12 +865,19 @@ impl HpMode {
                 None
             }
             Some(Question::Remove) => {
+                let model = self.selected;
                 self.hp = None;
                 self.ran_at = None;
-                if let Some(store) = &self.store {
+                self.slots[index(model)].snapshot = None;
+                let store = if self.is_kept {
+                    self.slots[index(model)].store.as_ref()
+                } else {
+                    self.store.as_ref()
+                };
+                if let Some(store) = store {
                     store.remove();
                 }
-                Some(None)
+                Some(Some(model))
             }
             Some(Question::Download(model)) => {
                 self.start_download(ctx, model);

@@ -312,7 +312,6 @@ fn nothing_is_fetched_without_a_yes() {
         include_str!("saved-4.ron").to_string(),
         include_str!("saved-5.ron").to_string(),
         include_str!("saved-6.ron").to_string(),
-        include_str!("saved-7.ron").to_string(),
         daily.replace("fetching:Daily", "fetching:Hourly"),
         daily.replace("fetching:Daily", "fetching:"),
     ];

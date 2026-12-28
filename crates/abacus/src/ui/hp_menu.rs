@@ -8,7 +8,33 @@ use crate::hp::HpModel;
 use crate::hp::roms;
 use crate::session::{Action, HP_SPEEDS, Settings};
 use abacus_icons::icons;
-use eframe::egui::{Align, Align2, Layout, Popup, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, vec2};
+use eframe::egui::{
+    Align, Align2, Layout, Popup, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, vec2,
+};
+
+const MODELS: [(&str, HpModel); 6] = [
+    ("HP 48GX", HpModel::Hp48gx),
+    ("HP 48SX", HpModel::Hp48sx),
+    ("HP 38G", HpModel::Hp38g),
+    ("HP 49G", HpModel::Hp49g),
+    ("HP 39G", HpModel::Hp39g),
+    ("HP 40G", HpModel::Hp40g),
+];
+
+/// Shows the selected HP model as a menu in the app bar.
+pub fn model(ui: &mut Ui, place: Rect, selected: HpModel, colors: &Colors) -> Option<Command> {
+    let name = format!("Calculator model: {}", selected.title());
+    let (choice, _) = super::units::menu(
+        ui,
+        place,
+        ("hp-model", &name),
+        fonts::semibold(19.0),
+        &MODELS,
+        selected,
+        colors,
+    );
+    choice.map(|model| Command::Hp(HpCommand::Select(model)))
+}
 
 fn item(ui: &mut Ui, name: &str, is_marked: bool, colors: &Colors) -> bool {
     let height = item_height(ui, HP_SPEEDS.len() + 4);
@@ -89,105 +115,103 @@ pub fn start(
     let place = Align2::CENTER_TOP.align_size_within_rect(vec2(width, rect.height()), rect);
     let mut command = None;
 
-    ScrollArea::vertical()
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            let layout = Layout::top_down(Align::Min);
-            let mut child = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-            let ui = &mut child;
-            let text = |ui: &mut Ui, text: &str, color| {
-                ui.label(RichText::new(text).font(fonts::text(14.0)).color(color));
-                ui.add_space(space);
-            };
-            let button = |ui: &mut Ui, name: &str, kind, enabled: bool| {
-                let (place, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-                let response = Button::new(Label::Text(name), name)
-                    .kind(kind)
-                    .on(enabled)
-                    .size(14.0)
-                    .show(ui, place, colors);
-                ui.add_space(space);
-                response
-            };
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let layout = Layout::top_down(Align::Min);
+        let mut child = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
+        let ui = &mut child;
+        let text = |ui: &mut Ui, text: &str, color| {
+            ui.label(RichText::new(text).font(fonts::text(14.0)).color(color));
             ui.add_space(space);
-            if let Some(model) = confirm_download {
-                let known = roms::known_for(model);
-                text(
-                    ui,
-                    &format!(
-                        "Download the official {} ROM ({}) from hpcalc.org?\n\n{}\n\n\
+        };
+        let button = |ui: &mut Ui, name: &str, kind, enabled: bool| {
+            let (place, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+            let response = Button::new(Label::Text(name), name)
+                .kind(kind)
+                .on(enabled)
+                .size(14.0)
+                .show(ui, place, colors);
+            ui.add_space(space);
+            response
+        };
+        ui.add_space(space);
+        if let Some(model) = confirm_download {
+            let known = roms::known_for(model);
+            text(
+                ui,
+                &format!(
+                    "Download the official {} ROM ({}) from hpcalc.org?\n\n{}\n\n\
                          The file is HP's copyrighted software, hosted by hpcalc.org with HP's \
                          permission for emulator use. www.hpcalc.org will see your IP address.",
-                        model.title(),
-                        known.revision,
-                        known.url
-                    ),
-                    colors.text,
-                );
-                let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-                let yes = Button::new(Label::Text("Download"), "Download")
-                    .kind(Kind::Accent)
-                    .size(14.0)
-                    .show(ui, cell(row, 2, 1, 0, 0), colors);
-                let cancel = Button::new(Label::Text("Cancel"), "Cancel")
-                    .kind(Kind::Other)
-                    .size(14.0)
-                    .show(ui, cell(row, 2, 1, 1, 0), colors);
-                if yes.clicked() {
-                    command = Some(HpCommand::Download(model));
-                } else if cancel.clicked() {
-                    command = Some(HpCommand::Answer(false));
-                }
-                return;
+                    model.title(),
+                    known.revision,
+                    known.url
+                ),
+                colors.text,
+            );
+            let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+            let yes = Button::new(Label::Text("Download"), "Download")
+                .kind(Kind::Accent)
+                .size(14.0)
+                .show(ui, cell(row, 2, 1, 0, 0), colors);
+            let cancel = Button::new(Label::Text("Cancel"), "Cancel")
+                .kind(Kind::Other)
+                .size(14.0)
+                .show(ui, cell(row, 2, 1, 1, 0), colors);
+            if yes.clicked() {
+                command = Some(HpCommand::Download(model));
+            } else if cancel.clicked() {
+                command = Some(HpCommand::Answer(false));
             }
-            if let Some(message) = message {
-                text(ui, message, colors.text);
-            }
-            text(
-                ui,
-                "This runs a real HP 48SX, 48GX, 38G, 49G, 39G or 40G. Open a ROM file or zip \
+            return;
+        }
+        if let Some(message) = message {
+            text(ui, message, colors.text);
+        }
+        text(
+            ui,
+            "This runs a real HP 48SX, 48GX, 38G, 49G, 39G or 40G. Open a ROM file or zip \
                  archive, or drop it here.",
-                colors.dim,
-            );
-            if button(ui, "Open a ROM…", Kind::Accent, !is_downloading).clicked() {
-                command = Some(HpCommand::Pick);
-            }
-            ui.add_space(space);
-            text(
-                ui,
-                "Official ROM updates are hosted by hpcalc.org with HP's permission for use with \
+            colors.dim,
+        );
+        if button(ui, "Open a ROM…", Kind::Accent, !is_downloading).clicked() {
+            command = Some(HpCommand::Pick);
+        }
+        ui.add_space(space);
+        text(
+            ui,
+            "Official ROM updates are hosted by hpcalc.org with HP's permission for use with \
                  emulators.",
-                colors.dim,
-            );
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let label = if is_downloading {
-                    "Downloading…"
-                } else {
-                    "Download a ROM…"
-                };
-                let picker = button(ui, label, Kind::Other, !is_downloading);
-                if !is_downloading {
-                    Popup::from_toggle_button_response(&picker).show(|ui| {
-                        for model in HpModel::ALL {
-                            let known = roms::known_for(model);
-                            let name = format!("{} ({})", model.title(), known.revision);
-                            if item(ui, &name, false, colors) {
-                                command = Some(HpCommand::AskDownload(model));
-                            }
+            colors.dim,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let label = if is_downloading {
+                "Downloading…"
+            } else {
+                "Download a ROM…"
+            };
+            let picker = button(ui, label, Kind::Other, !is_downloading);
+            if !is_downloading {
+                Popup::from_toggle_button_response(&picker).show(|ui| {
+                    for model in HpModel::ALL {
+                        let known = roms::known_for(model);
+                        let name = format!("{} ({})", model.title(), known.revision);
+                        if item(ui, &name, false, colors) {
+                            command = Some(HpCommand::AskDownload(model));
                         }
-                    });
-                }
+                    }
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                for model in HpModel::ALL {
-                    let known = roms::known_for(model);
-                    let label = format!("{} ({}) on hpcalc.org", model.title(), known.revision);
-                    ui.hyperlink_to(RichText::new(label).font(fonts::text(13.0)), known.page);
-                }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            for model in HpModel::ALL {
+                let known = roms::known_for(model);
+                let label = format!("{} ({}) on hpcalc.org", model.title(), known.revision);
+                ui.hyperlink_to(RichText::new(label).font(fonts::text(13.0)), known.page);
             }
-        });
+        }
+    });
     command.map(Command::Hp)
 }
 

@@ -45,14 +45,26 @@ fn chord(window: &mut Window, modifiers: Modifiers, key: Key) {
 #[test]
 fn check_all_hp_glyphs() {
     let mut chars = std::collections::BTreeSet::new();
-    for ch in ['α', '!', '⇆', '∂', '∫', 'Σ', 'Δ', 'ˣ', '⁻', '¹', '²', '√', 'π', 'θ', '≠', '≤', '≥', '«', '»', '→', '·', '−', '÷', '×', '▸', '∞', '∠', '⇧', '␣', '…', '±'] {
+    for ch in [
+        'α', '!', '⇆', '∂', '∫', 'Σ', 'Δ', 'ˣ', '⁻', '¹', '²', '√', 'π', 'θ', '≠', '≤', '≥', '«',
+        '»', '→', '·', '−', '÷', '×', '▸', '∞', '∠', '⇧', '␣', '…', '±',
+    ] {
         chars.insert(ch);
     }
     for model in HpModel::ALL {
         for key in keys::all(model) {
-            for active in [None, Some(abacus::hp::Shift::Left), Some(abacus::hp::Shift::Right), Some(abacus::hp::Shift::Alpha)] {
+            for active in [
+                None,
+                Some(abacus::hp::Shift::Left),
+                Some(abacus::hp::Shift::Right),
+                Some(abacus::hp::Shift::Alpha),
+            ] {
                 let shown = key.shown(active);
-                for face in [Some(shown.large.0), shown.left.map(|c| c.0), shown.right.map(|c| c.0)] {
+                for face in [
+                    Some(shown.large.0),
+                    shown.left.map(|c| c.0),
+                    shown.right.map(|c| c.0),
+                ] {
                     if let Some(abacus::hp::keys::Face::Text(text)) = face {
                         chars.extend(text.chars());
                     }
@@ -84,10 +96,7 @@ fn hp_mode_opens_from_menu_and_alt_8_and_shows_download_consent() {
     window.get_by_label("Download a ROM…");
 
     // Choosing a model shows a consent prompt before connecting to hpcalc.org.
-    click(
-        &mut window,
-        &["Download a ROM…", "HP 48GX (48GX R)"],
-    );
+    click(&mut window, &["Download a ROM…", "HP 48GX (48GX R)"]);
     window.get_by_label_contains("www.hpcalc.org will see your IP address");
     click(&mut window, &["Cancel"]);
     window.get_by_label("Download a ROM…");
@@ -107,7 +116,10 @@ fn hp_mode_opens_from_menu_and_alt_8_and_shows_download_consent() {
     assert_eq!(window.state().hp().unwrap().model(), HpModel::Hp48gx);
 
     // Settings has HP calculator as a start mode.
-    click(&mut window, &["Menu", "Settings", "Start with the HP calculator"]);
+    click(
+        &mut window,
+        &["Menu", "Settings", "Start with the HP calculator"],
+    );
     assert_eq!(
         window.state().session().settings().start_mode,
         Some(Mode::HpCalculator)
@@ -125,6 +137,7 @@ fn every_model_shows_its_keys_and_shifts() {
                 "{model}: missing button '{name}'"
             );
         }
+
         // Holding Left Shift / Shift dynamically swaps primary key labels.
         let shift_label = if model.is_single_shift() {
             "Shift"
@@ -140,7 +153,10 @@ fn every_model_shows_its_keys_and_shifts() {
             modifiers: Modifiers::NONE,
         });
         window.run_steps(2);
-        assert_eq!(window.state().hp().unwrap().active(), Some(abacus::hp::Shift::Left));
+        assert_eq!(
+            window.state().hp().unwrap().active(),
+            Some(abacus::hp::Shift::Left)
+        );
         window.event(eframe::egui::Event::PointerButton {
             pos: shift_rect.center(),
             button: eframe::egui::PointerButton::Primary,
@@ -152,6 +168,28 @@ fn every_model_shows_its_keys_and_shifts() {
         // Move off pointer cleanly.
         window.hover_at(pos2(0.0, 0.0));
     }
+}
+
+#[test]
+fn the_title_switches_hp_models_and_restores_the_snapshot() {
+    let mut window = with_hp(HpModel::Hp48gx, [340.0, 620.0]);
+    window.run_steps(3);
+
+    window.get_by_label("Calculator model: HP 48GX").click();
+    window.run_steps(2);
+    window.get_by_label("HP 49G").click();
+    window.run_steps(2);
+    assert!(window.state().hp().is_none());
+    assert_eq!(
+        window.state().session().settings().hp_model.as_deref(),
+        Some("49g")
+    );
+
+    window.get_by_label("Calculator model: HP 49G").click();
+    window.run_steps(2);
+    window.get_by_label("HP 48GX").click();
+    window.run_steps(2);
+    assert_eq!(window.state().hp().unwrap().model(), HpModel::Hp48gx);
 }
 
 /// Renders HP calculator pictures for visual inspection (skipped by CI like `window.rs`).
