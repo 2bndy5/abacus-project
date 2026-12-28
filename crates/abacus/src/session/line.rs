@@ -99,6 +99,17 @@ impl Line {
         open_brackets(&self.text[..self.selected().start])
     }
 
+    /// Whether the number at the cursor already has a decimal point.
+    pub fn operand_has_decimal(&self) -> bool {
+        let at = self.selected().start;
+        tokens(&self.text).into_iter().any(|(kind, range)| {
+            kind == Kind::Number
+                && range.start <= at
+                && at <= range.end
+                && self.text[range].contains('.')
+        })
+    }
+
     /// The bracket that was just closed with this edit, with the function it belongs to.
     pub(super) fn closed_by(&self, edit: &Edit) -> Option<Range<usize>> {
         if !edit.is_closing() {

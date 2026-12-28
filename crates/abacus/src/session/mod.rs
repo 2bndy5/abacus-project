@@ -524,6 +524,16 @@ impl Session {
         }
     }
 
+    /// Whether the current input number already has a decimal point.
+    pub fn operand_has_decimal(&self) -> bool {
+        let is_done = match self.mode {
+            Mode::Programmer => self.words.is_done,
+            Mode::Graphing => false,
+            _ => self.is_done,
+        };
+        !is_done && self.line().operand_has_decimal()
+    }
+
     /// The part of the line whose value is shown in place of the answer, after a bracket was closed.
     pub fn closed(&self) -> Option<Range<usize>> {
         match self.mode {

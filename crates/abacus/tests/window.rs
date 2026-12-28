@@ -1001,6 +1001,48 @@ fn only_digits_of_the_base_are_on() {
 }
 
 #[test]
+fn bracket_and_decimal_keys_are_on_when_an_operand_needs_them() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+    ] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        settle(&mut window);
+        if mode == Mode::Graphing {
+            click(&mut window, &["Keypad"]);
+        }
+        if mode != Mode::Standard {
+            assert!(is_disabled(&window, "Close bracket"), "{mode:?}");
+            type_in(&mut window, "(1");
+            assert!(!is_disabled(&window, "Close bracket"), "{mode:?}");
+            click(&mut window, &["Close bracket"]);
+            assert!(is_disabled(&window, "Close bracket"), "{mode:?}");
+            press(&mut window, Key::Escape);
+        }
+
+        type_in(&mut window, "1.2");
+        assert!(is_disabled(&window, "Decimal point"), "{mode:?}");
+        type_in(&mut window, "+3");
+        assert_eq!(
+            is_disabled(&window, "Decimal point"),
+            mode == Mode::Programmer,
+            "{mode:?}"
+        );
+        press(&mut window, Key::Home);
+        press(&mut window, Key::ArrowRight);
+        assert!(
+            is_disabled(&window, "Decimal point"),
+            "{mode:?}: old operand"
+        );
+        press(&mut window, Key::End);
+    }
+}
+
+#[test]
 fn every_base_is_shown_and_can_be_chosen() {
     let mut window = programmer();
     set_kind(&mut window, Size::Bits8, true);
@@ -1661,6 +1703,7 @@ fn the_converter_works_without_a_mouse() {
     press(&mut window, Key::Enter);
     window.get_by_label("Quantity: Volume");
     assert_eq!(line(&window), "3");
+    type_in(&mut window, "×(");
     for key in keypad::CONVERTER.iter().flatten() {
         tab_to(&mut window, key.name);
     }

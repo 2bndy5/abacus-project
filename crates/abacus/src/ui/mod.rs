@@ -1321,12 +1321,20 @@ impl App {
                 keys,
                 &keypad::SCIENTIFIC,
                 is_second,
-                |_| true,
+                |key| keypad::is_on(key, &self.session),
                 open,
                 colors,
             )
         } else {
-            keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, open, colors)
+            keypad::grid(
+                ui,
+                keys,
+                &keypad::STANDARD,
+                false,
+                |key| keypad::is_on(key, &self.session),
+                open,
+                colors,
+            )
         });
         commands
     }
@@ -1409,7 +1417,15 @@ impl App {
             let place = from.with_max_y(list.bottom());
             commands.extend(units::question(ui, place, session.settings(), colors));
             let open = session.open_brackets();
-            let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
+            let keys = keypad::grid(
+                ui,
+                keys,
+                &keypad::CONVERTER,
+                false,
+                |key| keypad::is_on(key, session),
+                open,
+                colors,
+            );
             commands.extend(keys);
             return commands;
         }
@@ -1430,7 +1446,15 @@ impl App {
             commands.extend(units::list(ui, list, session, is_slow, colors));
         }
         let open = self.session.open_brackets();
-        let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
+        let keys = keypad::grid(
+            ui,
+            keys,
+            &keypad::CONVERTER,
+            false,
+            |key| keypad::is_on(key, &self.session),
+            open,
+            colors,
+        );
         commands.extend(keys);
         commands
     }
@@ -1490,7 +1514,8 @@ impl App {
             return commands;
         }
         let base = self.session.words().base();
-        let is_on = |key: &keypad::Key| keypad::is_in_base(key, base);
+        let is_on =
+            |key: &keypad::Key| keypad::is_in_base(key, base) && keypad::is_on(key, &self.session);
         let open = self.session.open_brackets();
         let keys = keypad::grid(ui, keys, &keypad::PROGRAMMER, false, is_on, open, colors);
         commands.extend(keys);

@@ -2,7 +2,7 @@
 
 use super::theme::{Colors, contrast, shades};
 use super::{Command, Panel, fonts};
-use crate::session::{Action, Base, Edit, MemoryKey, Session};
+use crate::session::{Action, Base, Edit, Line, MemoryKey, Session};
 use abacus_icons::icons;
 use eframe::egui::{
     Align2, Color32, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -295,6 +295,26 @@ pub fn is_in_base(key: &Key, base: Base) -> bool {
             digit.is_some_and(|digit| digit < base.radix())
         }
         _ => true,
+    }
+}
+
+/// Whether `key` is useful in the session's current input.
+pub fn is_on(key: &Key, session: &Session) -> bool {
+    is_on_at(key, session.open_brackets(), session.operand_has_decimal())
+}
+
+/// Whether `key` is useful at this line and cursor.
+pub fn is_on_line(key: &Key, line: &Line, open: usize) -> bool {
+    is_on_at(key, open, line.operand_has_decimal())
+}
+
+fn is_on_at(key: &Key, open: usize, has_decimal: bool) -> bool {
+    if key.name == CLOSE.name {
+        open > 0
+    } else if key.name == POINT.name {
+        !has_decimal
+    } else {
+        true
     }
 }
 
