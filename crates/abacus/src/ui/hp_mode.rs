@@ -285,8 +285,8 @@ impl HpMode {
         let is_idle = self
             .hp
             .as_ref()
-            .is_some_and(|hp| hp.is_changed() && hp.pace() != Pace::Busy);
-        if is_idle && now - self.saved_at >= PAUSE {
+            .is_some_and(|hp| self.should_keep(hp.is_changed(), hp.pace()));
+        if is_idle {
             self.keep();
         }
         commands
@@ -645,6 +645,10 @@ impl HpMode {
             self.has_failed = false;
             self.saved_at = self.now;
         }
+    }
+
+    fn should_keep(&self, is_changed: bool, pace: Pace) -> bool {
+        (is_changed || self.has_failed) && pace != Pace::Busy && self.now - self.saved_at >= PAUSE
     }
 
     fn lose(&mut self, message: String) {
@@ -1117,6 +1121,19 @@ mod tests {
             mode.slots[at].snapshot.as_ref().unwrap().state,
             Some(vec![4, 5, 6])
         );
+    }
+
+    #[test]
+    fn a_failed_save_is_retried_while_idle() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let hp = Hp::open(HpModel::Hp48sx, rom).unwrap();
+        let mut mode = HpMode::with_hp(hp);
+        mode.hp.as_mut().unwrap().set_kept();
+        mode.has_failed = true;
+        mode.now = PAUSE;
+        mode.saved_at = 0.0;
+
+        assert!(mode.should_keep(false, Pace::Off));
     }
 
     #[test]

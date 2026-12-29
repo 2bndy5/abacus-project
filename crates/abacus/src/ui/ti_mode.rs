@@ -277,8 +277,8 @@ impl TiMode {
         let is_idle = self
             .ti
             .as_ref()
-            .is_some_and(|ti| ti.is_changed() && ti.pace() != Pace::Busy);
-        if is_idle && now - self.saved_at >= PAUSE {
+            .is_some_and(|ti| self.should_keep(ti.is_changed(), ti.pace()));
+        if is_idle {
             self.keep();
         }
         commands
@@ -626,6 +626,10 @@ impl TiMode {
             self.has_failed = false;
             self.saved_at = self.now;
         }
+    }
+
+    fn should_keep(&self, is_changed: bool, pace: Pace) -> bool {
+        (is_changed || self.has_failed) && pace != Pace::Busy && self.now - self.saved_at >= PAUSE
     }
 
     fn lose(&mut self, message: String) {
@@ -981,6 +985,19 @@ mod tests {
         mode.now = mode.slots[at].migration_retry_at;
         mode.migrate_legacy();
         assert_eq!(mode.slots[at].snapshot.as_ref().unwrap().state, Some(newer));
+    }
+
+    #[test]
+    fn a_failed_save_is_retried_while_idle() {
+        let mut ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        ti.run(5.0, || true);
+        ti.set_kept();
+        let mut mode = TiMode::with_ti(ti);
+        mode.has_failed = true;
+        mode.now = PAUSE;
+        mode.saved_at = 0.0;
+
+        assert!(mode.should_keep(false, Pace::Waiting));
     }
 
     #[test]
