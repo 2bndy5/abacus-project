@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use ti_emu_m68k::CalculatorModel;
 
 /// A folder of its own, which goes away at the end.
 struct Folder(PathBuf);
@@ -68,7 +69,23 @@ fn with(folder: &Folder, does: impl FnOnce(&Store)) {
     loaded(&store);
     does(&store);
     store.finish();
-    assert!(store.receive().is_none());
+    while let Some(event) = store.receive() {
+        assert!(matches!(event, Event::Wrote | Event::Saved));
+    }
+}
+
+#[test]
+fn writes_report_completion() {
+    let folder = Folder::new();
+    let mut store = folder.open();
+    loaded(&store);
+    store.replace(b"rom".as_slice().into());
+    assert_eq!(next(&store), Event::Wrote);
+    store.save(b"state".to_vec());
+    assert_eq!(next(&store), Event::Saved);
+    store.remove();
+    assert_eq!(next(&store), Event::Wrote);
+    store.finish();
 }
 
 #[test]
@@ -85,6 +102,43 @@ fn a_calculator_comes_back() {
     with(&folder, Store::remove);
     assert_eq!(loaded(&folder.open()), None);
     assert!(folder.names().is_empty());
+}
+
+#[test]
+fn rom_and_state_are_replaced_as_one_job() {
+    let folder = Folder::new();
+    with(&folder, |store| {
+        store.replace_with_state(b"rom".as_slice().into(), b"state".to_vec())
+    });
+    assert_eq!(
+        loaded(&folder.open()),
+        Some((b"rom".to_vec(), Some(b"state".to_vec())))
+    );
+}
+
+#[test]
+fn migration_has_its_own_completion_event() {
+    let folder = Folder::new();
+    let mut store = folder.open();
+    loaded(&store);
+    store.migrate(b"rom".as_slice().into(), b"state".to_vec());
+    assert_eq!(next(&store), Event::Migrated);
+    store.finish();
+}
+
+#[test]
+fn models_keep_independent_files() {
+    let folder = Folder::new();
+    for model in [CalculatorModel::Ti89, CalculatorModel::Ti89Ti] {
+        let mut store = Store::model_in_folder(model, folder.0.clone(), || {});
+        loaded(&store);
+        store.replace(b"rom".as_slice().into());
+        store.finish();
+    }
+    assert_eq!(
+        folder.names(),
+        ["ti-89-rom", "ti-89-state", "ti-89ti-rom", "ti-89ti-state"]
+    );
 }
 
 #[test]
@@ -252,7 +306,7 @@ fn a_state_waits_for_its_rom() {
     store.replace(b"new".as_slice().into());
     assert!(matches!(next(&store), Event::Failed(_)));
     store.save(b"new state".to_vec());
-    assert!(matches!(next(&store), Event::Failed(_)));
+    assert!(matches!(next(&store), Event::SaveFailed(_)));
     let kept = |folder: &Folder| loaded(&folder.open()).unwrap();
     assert_eq!(kept(&folder).0, b"old");
     assert_eq!(kept(&folder).1.unwrap(), b"old state");
@@ -311,7 +365,9 @@ fn a_new_rom_is_not_forgotten() {
     });
     store.save(b"new state".to_vec());
     store.finish();
-    assert_eq!(store.receive(), None);
+    while let Some(event) = store.receive() {
+        assert!(matches!(event, Event::Wrote | Event::Saved));
+    }
     let kept = Some((b"new".to_vec(), Some(b"new state".to_vec())));
     assert_eq!(loaded(&folder.open()), kept);
 }
@@ -357,7 +413,7 @@ fn a_refused_state_stays_until_it_is_copied() {
     store.refuse();
     assert!(matches!(next(&store), Event::Failed(_)));
     store.save(b"fresh".to_vec());
-    assert!(matches!(next(&store), Event::Failed(_)));
+    assert!(matches!(next(&store), Event::SaveFailed(_)));
     assert_eq!(folder.read("ti-state"), whole);
     fs::remove_dir(&blocked).unwrap();
     store.save(b"fresher".to_vec());

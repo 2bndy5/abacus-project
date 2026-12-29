@@ -44,6 +44,9 @@ pub const HISTORY: RangeInclusive<usize> = 0..=1000;
 /// How many times as fast as the real one a TI calculator can be.
 pub const TI_SPEEDS: [u32; 4] = [1, 2, 5, 10];
 
+/// How many times as fast as the real one an HP calculator can be.
+pub const HP_SPEEDS: [u32; 4] = [1, 2, 5, 10];
+
 /// Which keys there are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -60,6 +63,8 @@ pub enum Mode {
     Graphing,
     /// A real calculator, which has everything of its own.
     TiCalculator,
+    /// A real HP Saturn calculator, which has everything of its own.
+    HpCalculator,
     /// The time between dates, in a form.
     Date,
 }
@@ -92,6 +97,12 @@ pub struct Settings {
     pub history_limit: usize,
     /// How many times as fast as the real one the TI calculator is, one of [`TI_SPEEDS`].
     pub ti_speed: u32,
+    /// How many times as fast as the real one the HP calculator is, one of [`HP_SPEEDS`].
+    pub hp_speed: u32,
+    /// The last selected TI model id.
+    pub ti_model: Option<String>,
+    /// The last selected HP model id, used when a ROM size fits more than one model.
+    pub hp_model: Option<String>,
     /// When to get exchange rates.
     pub fetching: Fetching,
     /// Where to get them.
@@ -107,6 +118,9 @@ impl Default for Settings {
             digits: 16,
             history_limit: 200,
             ti_speed: 1,
+            hp_speed: 1,
+            ti_model: None,
+            hp_model: None,
             fetching: Fetching::Unasked,
             source: Source::default(),
         }
@@ -120,6 +134,11 @@ impl Settings {
             history_limit: self.history_limit.min(*HISTORY.end()),
             ti_speed: if TI_SPEEDS.contains(&self.ti_speed) {
                 self.ti_speed
+            } else {
+                1
+            },
+            hp_speed: if HP_SPEEDS.contains(&self.hp_speed) {
+                self.hp_speed
             } else {
                 1
             },
@@ -411,7 +430,7 @@ impl Default for Session {
 fn is_apart(mode: Mode) -> bool {
     matches!(
         mode,
-        Mode::Programmer | Mode::Graphing | Mode::TiCalculator | Mode::Date
+        Mode::Programmer | Mode::Graphing | Mode::TiCalculator | Mode::HpCalculator | Mode::Date
     )
 }
 
@@ -503,6 +522,16 @@ impl Session {
         } else {
             self.line().open_brackets()
         }
+    }
+
+    /// Whether the current input number already has a decimal point.
+    pub fn operand_has_decimal(&self) -> bool {
+        let is_done = match self.mode {
+            Mode::Programmer => self.words.is_done,
+            Mode::Graphing => false,
+            _ => self.is_done,
+        };
+        !is_done && self.line().operand_has_decimal()
     }
 
     /// The part of the line whose value is shown in place of the answer, after a bracket was closed.

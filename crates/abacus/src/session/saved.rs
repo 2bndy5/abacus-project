@@ -12,8 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 /// Raised when an older Abacus could misread the file. The first version had no programmer mode, the
 /// second no converter, the third no graph, the fourth no TI calculator, the fifth no dates,
-/// and the sixth no currencies.
-const VERSION: u32 = 7;
+/// the sixth no currencies, and the seventh no HP calculator.
+const VERSION: u32 = 8;
 
 /// Taking factors out of a root is by far the slowest step. In a saved value, this was done.
 const ALREADY_TIDY: Limits = Limits {

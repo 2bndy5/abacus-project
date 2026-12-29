@@ -19,6 +19,10 @@ pub enum File {
 const KIND: &str = "ROM of a TI calculator";
 #[cfg(not(target_arch = "wasm32"))]
 const ENDINGS: [&str; 6] = ["rom", "89u", "9xu", "v2u", "tib", "bin"];
+#[cfg(not(target_arch = "wasm32"))]
+const KIND_HP: &str = "ROM of an HP calculator";
+#[cfg(not(target_arch = "wasm32"))]
+const ENDINGS_HP: [&str; 3] = ["rom", "bin", "zip"];
 
 /// Reads a file, but not much more than a ROM can have.
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,9 +45,25 @@ pub fn read(path: &std::path::Path) -> Contents {
 /// the window.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn pick(ctx: &Context, files: &Sender<File>) {
+    pick_filtered(ctx, files, KIND, &ENDINGS);
+}
+
+/// Shows the system's window for choosing an HP ROM or zip archive.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pick_hp(ctx: &Context, files: &Sender<File>) {
+    pick_filtered(ctx, files, KIND_HP, &ENDINGS_HP);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_filtered(
+    ctx: &Context,
+    files: &Sender<File>,
+    kind: &'static str,
+    endings: &'static [&'static str],
+) {
     let (ctx, sender) = (ctx.clone(), files.clone());
     let choose = move || {
-        let dialog = rfd::FileDialog::new().add_filter(KIND, &ENDINGS);
+        let dialog = rfd::FileDialog::new().add_filter(kind, endings);
         let path = dialog.add_filter("All files", &["*"]).pick_file();
         // Nobody listens any more once the window is closed.
         let _ = sender.send(File::Picked(path.map(|path| read(&path))));
@@ -82,6 +102,17 @@ fn check(file: &web_sys::File) -> Result<(), String> {
 /// the window.
 #[cfg(target_arch = "wasm32")]
 pub fn pick(ctx: &Context, files: &Sender<File>) {
+    pick_web(ctx, files);
+}
+
+/// Shows the browser's window for choosing an HP ROM or zip archive.
+#[cfg(target_arch = "wasm32")]
+pub fn pick_hp(ctx: &Context, files: &Sender<File>) {
+    pick_web(ctx, files);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn pick_web(ctx: &Context, files: &Sender<File>) {
     let (ctx, sender) = (ctx.clone(), files.clone());
     // Without a filter, since phones would not let such files be chosen: they do not know them.
     let choice = rfd::AsyncFileDialog::new().pick_file();

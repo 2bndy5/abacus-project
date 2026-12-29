@@ -1,7 +1,8 @@
-//! Keeps the calculator in a database of the browser.
+//! Keeps an emulated calculator in a database of the browser.
 
-use super::{Event, Job, Kept, Mark, is_lost, needed, state_in, sum};
+use super::{Event, HP, Job, Kept, MODELS, Mark, Spec, TI, is_lost, needed, state_in, sum};
 use crate::files::MOST_COPIES;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -11,11 +12,13 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::js_sys::{Promise, Uint8Array};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    DomException, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransaction, IdbTransactionMode,
+    DomException, IdbDatabase, IdbObjectStore, IdbOpenDbRequest, IdbRequest, IdbTransaction,
+    IdbTransactionMode,
 };
 
 const DATABASE: &str = "abacus";
-const TABLE: &str = "ti";
+/// Raised when a new emulator gets its own object store.
+const DB_VERSION: u32 = 3;
 const ROM: &str = "rom";
 const STATE: &str = "state";
 
@@ -48,13 +51,25 @@ impl Shared {
                 if !files.is_ours {
                     break;
                 }
+                let event = match &job {
+                    Job::Migrate(_, _) => Event::Migrated,
+                    Job::Save(_) => Event::Saved,
+                    _ => Event::Wrote,
+                };
                 match files.follow(job).await {
-                    Ok(()) => {}
+                    Ok(()) => self.tell(event),
                     Err(Problem::Taken) => {
                         files.is_ours = false;
                         self.tell(Event::Taken);
                     }
-                    Err(Problem::Failed(why)) => self.tell(Event::Failed(why)),
+                    Err(Problem::Failed(why)) => {
+                        let event = match event {
+                            Event::Migrated => Event::MigrationFailed(why),
+                            Event::Saved => Event::SaveFailed(why),
+                            _ => Event::Failed(why),
+                        };
+                        self.tell(event);
+                    }
                 }
             }
         }
@@ -63,7 +78,7 @@ impl Shared {
 
 impl Store {
     /// Opens the database, and loads what is there. `wake` is called after each event.
-    pub fn new(wake: impl Fn() + 'static) -> Self {
+    pub fn new(spec: Spec, wake: impl Fn() + 'static) -> Self {
         let shared = Rc::new(Shared {
             jobs: RefCell::default(),
             events: RefCell::default(),
@@ -72,7 +87,7 @@ impl Store {
         });
         let store = Self(shared.clone());
         spawn_local(async move {
-            let mut files = Files::default();
+            let mut files = Files::new(spec);
             shared.tell(match files.load().await {
                 Ok(kept) => Event::Loaded(kept),
                 Err(why) => {
@@ -97,6 +112,16 @@ impl Store {
     /// Writes the ROM of a new calculator. The state of the old one is gone then.
     pub fn replace(&self, rom: Arc<[u8]>) {
         self.send(Job::Replace(rom));
+    }
+
+    /// Replaces the ROM and state in one transaction.
+    pub fn replace_with_state(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.send(Job::ReplaceWithState(rom, state));
+    }
+
+    /// Migrates a ROM and state and reports a dedicated completion event.
+    pub fn migrate(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.send(Job::Migrate(rom, state));
     }
 
     /// Writes the state of the calculator.
@@ -124,7 +149,9 @@ impl Store {
 }
 
 struct Files {
+    spec: Spec,
     database: Option<IdbDatabase>,
+    _versionchange: Option<Closure<dyn FnMut(web_sys::Event)>>,
     rom: u64,
     /// What is there, as far as this page knows.
     known: Mark,
@@ -136,10 +163,12 @@ struct Files {
     is_refused: bool,
 }
 
-impl Default for Files {
-    fn default() -> Self {
+impl Files {
+    fn new(spec: Spec) -> Self {
         Self {
+            spec,
             database: None,
+            _versionchange: None,
             rom: 0,
             known: Mark::Missing,
             is_ours: true,
@@ -185,6 +214,42 @@ async fn answer(request: &IdbRequest) -> Result<JsValue, String> {
     }
 }
 
+async fn open_database(request: &IdbOpenDbRequest) -> Result<JsValue, String> {
+    let promise = Promise::new(&mut |done, failed| {
+        request.set_onerror(Some(&failed));
+        let is_blocked = Rc::new(Cell::new(false));
+        let blocked = is_blocked.clone();
+        let opened = request.clone();
+        let success = Closure::once(move |_event: web_sys::Event| {
+            if blocked.get() {
+                if let Ok(database) = opened.result().and_then(|value| {
+                    value
+                        .dyn_into::<IdbDatabase>()
+                        .map_err(|_| JsValue::UNDEFINED)
+                }) {
+                    database.close();
+                }
+            } else {
+                let result = opened.result().unwrap_or(JsValue::UNDEFINED);
+                let _ = done.call1(&JsValue::NULL, &result);
+            }
+        });
+        request.set_onsuccess(Some(success.as_ref().unchecked_ref()));
+        success.forget();
+        let blocked = Closure::once(move |_event: web_sys::Event| {
+            is_blocked.set(true);
+            let why = JsValue::from_str("Close other Abacus tabs, then try again.");
+            let _ = failed.call1(&JsValue::NULL, &why);
+        });
+        request.set_onblocked(Some(blocked.as_ref().unchecked_ref()));
+        blocked.forget();
+    });
+    match JsFuture::from(promise).await {
+        Ok(_) => request.result().map_err(thrown),
+        Err(why) => Err(why.as_string().unwrap_or_else(|| thrown(why))),
+    }
+}
+
 /// Waits until everything of a transaction is written. This has to be called before its first
 /// request, or the end could be missed.
 fn end(transaction: &IdbTransaction) -> JsFuture {
@@ -218,8 +283,8 @@ async fn keep_copy(table: &IdbObjectStore, state: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn mark(state: Option<&[u8]>) -> Mark {
-    state.map_or(Mark::Missing, Mark::read)
+fn mark(state: Option<&[u8]>, tag: &[u8; 4]) -> Mark {
+    state.map_or(Mark::Missing, |s| Mark::read(s, tag))
 }
 
 impl Files {
@@ -227,28 +292,44 @@ impl Files {
         let window = web_sys::window().ok_or("There is no window.")?;
         let factory = window.indexed_db().map_err(thrown)?;
         let factory = factory.ok_or("This browser keeps nothing here.")?;
-        let request = factory.open_with_u32(DATABASE, 1).map_err(thrown)?;
+        let request = factory
+            .open_with_u32(DATABASE, DB_VERSION)
+            .map_err(thrown)?;
         let opened = request.clone();
         let make = Closure::once(move || {
             let database = opened.result().ok();
             if let Some(database) = database.and_then(|result| result.dyn_into().ok()) {
                 let database: IdbDatabase = database;
-                // If this fails, the first transaction does too, and says so.
-                let _ = database.create_object_store(TABLE);
+                let names = database.object_store_names();
+                for name in [TI.table, HP.table]
+                    .into_iter()
+                    .chain(MODELS.into_iter().map(|spec| spec.table))
+                {
+                    if !names.contains(name) {
+                        // If this fails, the first transaction does too, and says so.
+                        let _ = database.create_object_store(name);
+                    }
+                }
             }
         });
         request.set_onupgradeneeded(Some(make.as_ref().unchecked_ref()));
-        let database = answer(&request).await?;
-        self.database = database.dyn_into().ok();
+        let database = open_database(&request).await?;
+        if let Ok(database) = database.dyn_into::<IdbDatabase>() {
+            let close = database.clone();
+            let versionchange = Closure::<dyn FnMut(web_sys::Event)>::once(move |_| close.close());
+            database.set_onversionchange(Some(versionchange.as_ref().unchecked_ref()));
+            self._versionchange = Some(versionchange);
+            self.database = Some(database);
+        }
         Ok(())
     }
 
     fn begin(&self) -> Result<(IdbTransaction, IdbObjectStore), String> {
         let database = self.database.as_ref().ok_or("There is no database.")?;
         let transaction = database
-            .transaction_with_str_and_mode(TABLE, IdbTransactionMode::Readwrite)
+            .transaction_with_str_and_mode(self.spec.table, IdbTransactionMode::Readwrite)
             .map_err(thrown)?;
-        let table = transaction.object_store(TABLE).map_err(thrown)?;
+        let table = transaction.object_store(self.spec.table).map_err(thrown)?;
         Ok((transaction, table))
     }
 
@@ -258,16 +339,17 @@ impl Files {
         let end = end(&transaction);
         let rom = get(&table, ROM).await?;
         let state = get(&table, STATE).await?;
-        self.known = mark(state.as_deref());
+        let tag = self.spec.tag;
+        self.known = mark(state.as_deref(), tag);
         self.rom = rom.as_deref().map_or(0, sum);
         let is_damaged = state
             .as_deref()
-            .is_some_and(|state| is_lost(state, self.rom));
+            .is_some_and(|state| is_lost(state, tag, self.rom));
         if let Some(state) = state.as_deref().filter(|_| is_damaged) {
             keep_copy(&table, state).await?;
         }
         end.await.map_err(|_| reason(transaction.error()))?;
-        let state = state.and_then(|state| state_in(&state, self.rom));
+        let state = state.and_then(|state| state_in(&state, tag, self.rom));
         Ok((rom.is_some() || is_damaged).then_some(Kept {
             rom,
             state,
@@ -280,13 +362,16 @@ impl Files {
         // These are not forgotten if something fails. The next write makes up for them.
         match &job {
             Job::Replace(rom) => self.pending = Some(rom.clone()),
+            Job::ReplaceWithState(rom, _) => self.pending = Some(rom.clone()),
+            Job::Migrate(rom, _) => self.pending = Some(rom.clone()),
             Job::Refuse => self.is_refused = true,
             Job::Save(_) | Job::Remove => {}
         }
         let (transaction, table) = self.begin()?;
         let end = end(&transaction);
         let old = get(&table, STATE).await?;
-        if mark(old.as_deref()) != self.known {
+        let tag = self.spec.tag;
+        if mark(old.as_deref(), tag) != self.known {
             return Err(Problem::Taken);
         }
         let is_removed = matches!(job, Job::Remove);
@@ -296,6 +381,8 @@ impl Files {
         let mut known = self.known;
         let state = match job {
             Job::Replace(_) => Some(Vec::new()),
+            Job::ReplaceWithState(_, state) => Some(state),
+            Job::Migrate(_, state) => Some(state),
             Job::Save(state) => Some(state),
             Job::Refuse => None,
             Job::Remove => {
@@ -315,7 +402,7 @@ impl Files {
                 sum_of_rom = sum(rom);
             }
             known = known.next(sum_of_rom);
-            put(&table, STATE, &known.file(&state)).await?;
+            put(&table, STATE, &known.file(tag, &state)).await?;
             end.await.map_err(|_| reason(transaction.error()))?;
             self.rom = sum_of_rom;
             self.pending = None;

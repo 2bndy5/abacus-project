@@ -2,7 +2,7 @@
 
 use super::theme::{Colors, contrast, shades};
 use super::{Command, Panel, fonts};
-use crate::session::{Action, Base, Edit, MemoryKey, Session};
+use crate::session::{Action, Base, Edit, Line, MemoryKey, Session};
 use abacus_icons::icons;
 use eframe::egui::{
     Align2, Color32, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -298,6 +298,26 @@ pub fn is_in_base(key: &Key, base: Base) -> bool {
     }
 }
 
+/// Whether `key` is useful in the session's current input.
+pub fn is_on(key: &Key, session: &Session) -> bool {
+    is_on_at(key, session.open_brackets(), session.operand_has_decimal())
+}
+
+/// Whether `key` is useful at this line and cursor.
+pub fn is_on_line(key: &Key, line: &Line, open: usize) -> bool {
+    is_on_at(key, open, line.operand_has_decimal())
+}
+
+fn is_on_at(key: &Key, open: usize, has_decimal: bool) -> bool {
+    if key.name == CLOSE.name {
+        open > 0
+    } else if key.name == POINT.name {
+        !has_decimal
+    } else {
+        true
+    }
+}
+
 /// The operators of the menus of the programmer mode: what is shown, the name, and what is typed.
 pub type Operators = [(&'static str, &'static str, &'static str)];
 
@@ -502,6 +522,18 @@ pub fn cell(rect: Rect, columns: usize, rows: usize, column: usize, row: usize) 
     // Whole points keep the edges sharp.
     let end = corner + size - vec2(GAP, GAP);
     Rect::from_min_max(corner.round(), end.round())
+}
+
+/// Divides an area into a Fluent-style D-pad, in left, up, down, right order.
+pub(super) fn dpad(rect: Rect) -> [Rect; 4] {
+    let side = (0.31 * rect.width()).round();
+    let middle = rect.shrink2(vec2(side + 2.0, 0.0));
+    [
+        rect.with_max_x(rect.left() + side),
+        cell(middle, 1, 2, 0, 0),
+        cell(middle, 1, 2, 0, 1),
+        rect.with_min_x(rect.right() - side),
+    ]
 }
 
 /// Draws a grid of keys. Returns what was pressed. Keys that are not `on` are dimmed. The key that

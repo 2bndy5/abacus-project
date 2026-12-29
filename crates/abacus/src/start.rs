@@ -5,13 +5,14 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The names of the modes. They are in bookmarks and scripts of others, so they cannot change.
-const NAMES: [(&str, Mode); 7] = [
+const NAMES: [(&str, Mode); 8] = [
     ("standard", Mode::Standard),
     ("scientific", Mode::Scientific),
     ("graphing", Mode::Graphing),
     ("programmer", Mode::Programmer),
     ("converter", Mode::Converter),
     ("ti-calc", Mode::TiCalculator),
+    ("hp-calc", Mode::HpCalculator),
     ("date", Mode::Date),
 ];
 

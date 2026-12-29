@@ -6,6 +6,10 @@ mod display;
 mod fonts;
 mod graph;
 mod grid;
+mod hp;
+mod hp_input;
+mod hp_menu;
+mod hp_mode;
 pub mod keypad;
 mod panel;
 mod settings;
@@ -20,10 +24,12 @@ mod units;
 mod words;
 
 use crate::fetch::{Fetch, Offline, Online};
+use crate::hp::store::Store as HpStore;
+use crate::hp::{Hp, HpModel};
 use crate::session::{
     Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form, GraphAction,
-    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session, Size,
-    Source, Worker,
+    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
+    Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -37,6 +43,8 @@ use eframe::egui::{
     self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response, Ui,
     Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
+pub use hp_mode::HpCommand;
+use hp_mode::HpMode;
 use keypad::{Button, Label, cell};
 pub use panel::Panel;
 use std::collections::VecDeque;
@@ -114,6 +122,8 @@ pub enum Command {
     CopyText(String),
     /// Something for the TI calculator.
     Ti(TiCommand),
+    /// Something for the HP calculator.
+    Hp(HpCommand),
     /// Writes the date of today in a field.
     Today(DateField),
     /// Gets new exchange rates.
@@ -230,6 +240,7 @@ pub struct App {
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
     ti: TiMode,
+    hp: HpMode,
     address: Address,
     /// Tests have a time of their own.
     now: Option<Moment>,
@@ -244,6 +255,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         Self {
             ti: TiMode::kept(),
+            hp: HpMode::kept(),
             network: Box::new(Online::new()),
             ..Self::with_storage(&cc.egui_ctx, cc.storage)
         }
@@ -295,6 +307,7 @@ impl App {
             field: None,
             held: VecDeque::new(),
             ti: TiMode::default(),
+            hp: HpMode::default(),
             address: Address::default(),
             now: None,
             network: Box::new(Offline),
@@ -408,6 +421,30 @@ impl App {
     /// The TI calculator.
     pub fn ti(&self) -> Option<&Ti> {
         self.ti.ti()
+    }
+
+    /// Starts with an HP calculator that is not kept.
+    #[must_use]
+    pub fn with_hp(mut self, hp: Hp) -> Self {
+        self.hp = HpMode::with_hp(hp);
+        self
+    }
+
+    /// Keeps the HP calculator there.
+    #[must_use]
+    pub fn with_hp_store(mut self, store: HpStore) -> Self {
+        self.hp = HpMode::with_store(store);
+        self
+    }
+
+    /// Opens a file with a ROM or zip archive for the HP calculator.
+    pub fn open_hp(&mut self, bytes: Vec<u8>) {
+        self.hp.open(Ok(bytes));
+    }
+
+    /// The HP calculator.
+    pub fn hp(&self) -> Option<&Hp> {
+        self.hp.hp()
     }
 
     /// The state of the calculator.
@@ -581,7 +618,24 @@ impl App {
                 }
             }
             Command::CopyText(text) => ctx.copy_text(text),
-            Command::Ti(command) => self.ti.follow(ctx, command),
+            Command::Ti(command) => {
+                if let Some(model) = self.ti.follow(ctx, command) {
+                    let settings = Settings {
+                        ti_model: Some(crate::ti::model_id(model).into()),
+                        ..self.session.settings().clone()
+                    };
+                    self.act(ctx, Action::Change(settings));
+                }
+            }
+            Command::Hp(command) => {
+                if let Some(model) = self.hp.follow(ctx, command) {
+                    let settings = Settings {
+                        hp_model: model.map(|model| model.id().into()),
+                        ..self.session.settings().clone()
+                    };
+                    self.act(ctx, Action::Change(settings));
+                }
+            }
             Command::Second => view.is_second ^= true,
             Command::Switch {
                 is_inverse,
@@ -791,7 +845,40 @@ impl App {
     fn use_ti(&mut self, ctx: &Context, rect: Rect) {
         let line = display::line_id();
         ctx.memory_mut(|memory| memory.surrender_focus(line));
-        let commands = self.ti.update(ctx, rect, self.session.settings().ti_speed);
+        let settings = self.session.settings();
+        let remembered = settings
+            .ti_model
+            .as_deref()
+            .and_then(crate::ti::model_from_id);
+        let commands = self.ti.update(ctx, rect, settings.ti_speed, remembered);
+        let model = self.ti.model();
+        if settings.ti_model.as_deref() != Some(crate::ti::model_id(model)) {
+            let settings = Settings {
+                ti_model: Some(crate::ti::model_id(model).into()),
+                ..settings.clone()
+            };
+            self.act(ctx, Action::Change(settings));
+        }
+        self.catch_up(ctx, commands);
+    }
+
+    /// Hands the input to the HP calculator, and lets it run.
+    fn use_hp(&mut self, ctx: &Context, rect: Rect) {
+        let line = display::line_id();
+        ctx.memory_mut(|memory| memory.surrender_focus(line));
+        let settings = self.session.settings();
+        let remembered = settings.hp_model.as_deref().and_then(HpModel::from_id);
+        let speed = settings.hp_speed;
+        let commands = self.hp.update(ctx, rect, speed, remembered);
+        if let Some(model) = self.hp.model()
+            && settings.hp_model.as_deref() != Some(model.id())
+        {
+            let settings = Settings {
+                hp_model: Some(model.id().into()),
+                ..settings.clone()
+            };
+            self.act(ctx, Action::Change(settings));
+        }
         self.catch_up(ctx, commands);
     }
 
@@ -901,7 +988,10 @@ fn shortcuts(ctx: &Context) -> Vec<Command> {
 
 /// Whether the mode has a memory and a history.
 fn has_lists(mode: Mode) -> bool {
-    !matches!(mode, Mode::Graphing | Mode::TiCalculator | Mode::Date)
+    !matches!(
+        mode,
+        Mode::Graphing | Mode::TiCalculator | Mode::HpCalculator | Mode::Date
+    )
 }
 
 /// What a key without a character does.
@@ -926,10 +1016,11 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
         ];
         let index = digits.iter().position(|&digit| digit == key)?;
         Action::Mode(MODES[index])
-    } else if mode == Mode::TiCalculator {
+    } else if matches!(mode, Mode::TiCalculator | Mode::HpCalculator) {
         return None;
     } else if modifiers.is_none() {
         match key {
@@ -971,9 +1062,18 @@ impl eframe::App for App {
         let window = ui.max_rect();
         let inside = window.shrink(MARGIN);
         if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
+            self.hp.pause();
+            self.hp.maintain(&ctx);
             self.use_ti(&ctx, inside);
+        } else if self.session.mode() == Mode::HpCalculator && !self.view.is_settings {
+            self.ti.pause();
+            self.ti.maintain(&ctx);
+            self.use_hp(&ctx, inside);
         } else {
             self.ti.pause();
+            self.hp.pause();
+            self.ti.maintain(&ctx);
+            self.hp.maintain(&ctx);
             self.type_keys(&ctx);
         }
 
@@ -999,17 +1099,22 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
         self.use_address(ctx);
+        self.ti.maintain(ctx);
+        self.hp.maintain(ctx);
         if ctx.input(|input| input.viewport().visible()) == Some(false) {
             self.ti.pause();
+            self.hp.pause();
         }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.ti.finish();
+        self.hp.finish();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.ti.keep();
+        self.hp.keep();
         if let Some(text) = self.unread.take() {
             let mut keys = (1..=20).map(|number| format!("{STORAGE_UNREAD}-{number}"));
             let free = keys.find(|key| storage.get_string(key).is_none_or(|kept| kept == text));
@@ -1086,6 +1191,16 @@ impl App {
             };
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.ti.draw(ui, rect, colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::HpCalculator {
+            self.view.is_open = false;
+            let header = match self.hp.hp() {
+                Some(hp) => hp::places(rect, hp.model()).header,
+                None => rect.with_max_y(rect.top() + hp::HEADER),
+            };
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.hp.draw(ui, rect, colors));
             return commands;
         }
         if !is_small && self.session.mode() == Mode::Date {
@@ -1212,12 +1327,20 @@ impl App {
                 keys,
                 &keypad::SCIENTIFIC,
                 is_second,
-                |_| true,
+                |key| keypad::is_on(key, &self.session),
                 open,
                 colors,
             )
         } else {
-            keypad::grid(ui, keys, &keypad::STANDARD, false, |_| true, open, colors)
+            keypad::grid(
+                ui,
+                keys,
+                &keypad::STANDARD,
+                false,
+                |key| keypad::is_on(key, &self.session),
+                open,
+                colors,
+            )
         });
         commands
     }
@@ -1300,7 +1423,15 @@ impl App {
             let place = from.with_max_y(list.bottom());
             commands.extend(units::question(ui, place, session.settings(), colors));
             let open = session.open_brackets();
-            let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
+            let keys = keypad::grid(
+                ui,
+                keys,
+                &keypad::CONVERTER,
+                false,
+                |key| keypad::is_on(key, session),
+                open,
+                colors,
+            );
             commands.extend(keys);
             return commands;
         }
@@ -1321,7 +1452,15 @@ impl App {
             commands.extend(units::list(ui, list, session, is_slow, colors));
         }
         let open = self.session.open_brackets();
-        let keys = keypad::grid(ui, keys, &keypad::CONVERTER, false, |_| true, open, colors);
+        let keys = keypad::grid(
+            ui,
+            keys,
+            &keypad::CONVERTER,
+            false,
+            |key| keypad::is_on(key, &self.session),
+            open,
+            colors,
+        );
         commands.extend(keys);
         commands
     }
@@ -1381,7 +1520,8 @@ impl App {
             return commands;
         }
         let base = self.session.words().base();
-        let is_on = |key: &keypad::Key| keypad::is_in_base(key, base);
+        let is_on =
+            |key: &keypad::Key| keypad::is_in_base(key, base) && keypad::is_on(key, &self.session);
         let open = self.session.open_brackets();
         let keys = keypad::grid(ui, keys, &keypad::PROGRAMMER, false, is_on, open, colors);
         commands.extend(keys);
@@ -1448,17 +1588,30 @@ impl App {
         if mode == Mode::TiCalculator && self.ti.ti().is_some() {
             command = ti_menu::more(ui, next(), self.session.settings(), colors).or(command);
         }
+        if mode == Mode::HpCalculator && self.hp.hp().is_some() {
+            command = hp_menu::more(ui, next(), self.session.settings(), colors).or(command);
+        }
         if mode == Mode::Converter {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = units::quantity(ui, place, &self.session, colors).or(command);
         } else if mode == Mode::Date {
             let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
             command = dates::form(ui, place, &self.session, colors).or(command);
-        } else if let Some(ti) = self.ti.ti()
-            && mode == Mode::TiCalculator
-        {
+        } else if mode == Mode::TiCalculator {
             if !is_upright {
-                title(ui, rect, &ti.model().to_string(), colors);
+                let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+                command = ti_menu::model(ui, place, self.ti.model(), colors).or(command);
+            }
+        } else if mode == Mode::HpCalculator {
+            if !is_upright {
+                let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
+                command = hp_menu::model(
+                    ui,
+                    place,
+                    self.hp.model().unwrap_or(HpModel::Hp48gx),
+                    colors,
+                )
+                .or(command);
             }
         } else if !self.view.is_untitled {
             title(ui, rect, mode_name(mode), colors);
@@ -1529,25 +1682,27 @@ impl App {
 }
 
 /// The modes in the order of the menu, and of Alt with a digit.
-const MODES: [Mode; 7] = [
+const MODES: [Mode; 8] = [
     Mode::Standard,
     Mode::Scientific,
     Mode::Graphing,
     Mode::Programmer,
+    Mode::Date,
     Mode::Converter,
     Mode::TiCalculator,
-    Mode::Date,
+    Mode::HpCalculator,
 ];
 
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Standard => "Standard",
         Mode::Scientific => "Scientific",
-        Mode::Programmer => "Programmer",
-        Mode::Converter => "Converter",
         Mode::Graphing => "Graphing",
-        Mode::TiCalculator => "TI calculator",
+        Mode::Programmer => "Programmer",
         Mode::Date => "Date",
+        Mode::Converter => "Converter",
+        Mode::TiCalculator => "TI calculator",
+        Mode::HpCalculator => "HP calculator",
     }
 }
 

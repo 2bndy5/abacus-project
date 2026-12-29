@@ -91,6 +91,8 @@ The dates are not kept when you close Abacus. It starts with today.
 
 The mode *TI calculator* runs a TI-89 or a TI-89 Titanium with the emulator `ti-emu-m68k`.
 The large label of a key is what it does now, so it changes with 2nd, ◆, ⇧ and alpha.
+Choose the model from the title in the app bar. Each model keeps its own ROM and state, so an inactive
+model does not run while another one is shown.
 
 It needs a ROM: a copy of your own calculator, or an upgrade of its system from TI, such as `.89u`. **Abacus has nothing
 of TI in it, and cannot give you a ROM.** To look around without one, try PedroM. That is a free system with a command
@@ -102,6 +104,12 @@ line, but without the menus and the algebra of TI. Its [license](assets/pedrom/p
   while the window is hidden or closed.
 - `⋯` also makes it 2, 5 or 10 times as fast, for programs that calculate for long. Games are hard to play then.
 - *Reset* takes the batteries out. Only what is archived is left.
+
+## HP calculators
+
+The mode *HP calculator* runs an HP 48SX, 48GX, 38G, 49G, 39G or 40G. Choose its model from the
+title in the app bar, then open or download a ROM for it. ROMs and states are kept separately for
+each model; switching models snapshots the visible calculator and stops it until it is shown again.
 
 ## Run it
 
@@ -156,7 +164,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
 | Ctrl+L | Clear the memory |
 | Ctrl+H | History |
-| Alt+1 to Alt+7 | Standard, scientific, graphing, programmer, converter, TI calculator, date |
+| Alt+1 to Alt+8 | Standard, scientific, graphing, programmer, date, converter, TI calculator, HP calculator |
 | Tab, then Space or Enter | Reach and press any key or menu |
 | Up, Down | Move in an open list of units |
 | Arrows | Go to another day or week in the calendar of a date |
@@ -191,10 +199,12 @@ still used. The old text is kept in the same file under `abacus-unread-1` and so
 is copied to `app-unread-1.ron` beside it. There can be 20 of each. Only exchange rates that cannot be read are not
 kept, since Abacus can get them again.
 
-The TI calculator has two files beside it: `ti-rom` is the ROM as you opened it, and `ti-state` is everything in the
-calculator, 2 to 5 MB. A state that cannot be read, or not with this ROM, is copied to `ti-state-unread-1` and so on. In browsers, both are in
-IndexedDB, in the database `abacus`. If Abacus is open twice, the window that saved the calculator last goes on saving
-it, and the other one says that it no longer does.
+Each emulator model has its own ROM and state files, named for the model (for example, `ti-89-rom`
+and `hp-48gx-state`). A state that cannot be read, or not with that ROM, is kept under an unread
+name. The old one-calculator-per-brand files are moved into model-specific storage when first read.
+In browsers, the same model-specific slots are in IndexedDB, in the database `abacus`. If Abacus is
+open twice, the window that saved a model last goes on saving it, and the other one says that it no
+longer does.
 
 ## Tests
 

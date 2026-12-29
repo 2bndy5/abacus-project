@@ -1001,6 +1001,57 @@ fn only_digits_of_the_base_are_on() {
 }
 
 #[test]
+fn bracket_and_decimal_keys_are_on_when_an_operand_needs_them() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+    ] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        settle(&mut window);
+        if mode == Mode::Graphing {
+            click(&mut window, &["Keypad"]);
+        }
+        if mode != Mode::Standard {
+            assert!(is_disabled(&window, "Close bracket"), "{mode:?}");
+            type_in(&mut window, "(1");
+            assert!(!is_disabled(&window, "Close bracket"), "{mode:?}");
+            click(&mut window, &["Close bracket"]);
+            assert!(is_disabled(&window, "Close bracket"), "{mode:?}");
+            press(&mut window, Key::Escape);
+        }
+
+        type_in(&mut window, "1.2");
+        assert!(is_disabled(&window, "Decimal point"), "{mode:?}");
+        type_in(&mut window, "+3");
+        assert_eq!(
+            is_disabled(&window, "Decimal point"),
+            mode == Mode::Programmer,
+            "{mode:?}"
+        );
+        press(&mut window, Key::Home);
+        press(&mut window, Key::ArrowRight);
+        assert!(
+            is_disabled(&window, "Decimal point"),
+            "{mode:?}: old operand"
+        );
+        press(&mut window, Key::End);
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "1.2");
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        settle(&mut window);
+        assert_eq!(
+            is_disabled(&window, "Decimal point"),
+            mode == Mode::Programmer,
+            "{mode:?}: selection replaced"
+        );
+    }
+}
+
+#[test]
 fn every_base_is_shown_and_can_be_chosen() {
     let mut window = programmer();
     set_kind(&mut window, Size::Bits8, true);
@@ -1498,7 +1549,7 @@ fn units_are_chosen_from_menus() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num1);
     settle(&mut window);
     assert!(window.query_by_label("Quantity: Length").is_none());
-    window.key_press_modifiers(Modifiers::ALT, Key::Num5);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
     settle(&mut window);
     click(&mut window, &["Quantity: Length"]);
     for quantity in Quantity::ALL {
@@ -1661,6 +1712,7 @@ fn the_converter_works_without_a_mouse() {
     press(&mut window, Key::Enter);
     window.get_by_label("Quantity: Volume");
     assert_eq!(line(&window), "3");
+    type_in(&mut window, "×(");
     for key in keypad::CONVERTER.iter().flatten() {
         tab_to(&mut window, key.name);
     }
@@ -3185,7 +3237,7 @@ fn the_ti_calculator_is_a_mode() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num1);
     settle(&mut window);
     assert_eq!(line(&window), "1÷3");
-    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num7);
     settle(&mut window);
     assert_eq!(window.state().session().mode(), Mode::TiCalculator);
     let choice = "Start with the TI calculator";
@@ -3435,9 +3487,9 @@ fn dates_are_a_mode() {
         Key::Num2,
         Key::Num3,
         Key::Num4,
-        Key::Num5,
         Key::Num6,
         Key::Num7,
+        Key::Num5,
     ];
     for (mode, key) in modes.into_iter().zip(keys) {
         chord(&mut window, Modifiers::ALT, key);
@@ -3653,7 +3705,7 @@ fn typing_a_date_does_not_reach_other_lines() {
             type_in(&mut window, "7");
             assert_eq!(line(&window), "67");
             press(&mut window, Key::Escape);
-            chord(&mut window, Modifiers::ALT, Key::Num7);
+            chord(&mut window, Modifiers::ALT, Key::Num5);
         }
     }
     chord(&mut window, Modifiers::ALT, Key::Num1);

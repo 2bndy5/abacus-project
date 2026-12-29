@@ -119,6 +119,7 @@ fn keys_are_found_by_what_they_do() {
         let place = window.get_by_label(key.name()).rect();
         assert!(place.height() >= 29.0, "{}", key.name());
     }
+
     assert!(!is_chosen(&window, "2nd"));
     let ti = pedrom_with(Some(Modifier::Second));
     let window = window_with(ti, (340.0, 580.0), Theme::Dark);
@@ -126,6 +127,33 @@ fn keys_are_found_by_what_they_do() {
     assert!(window.query_by_label("F1").is_none());
     assert!(is_chosen(&window, "2nd"));
     assert!(!is_chosen(&window, "Diamond"));
+}
+
+#[test]
+fn the_title_switches_ti_models_and_restores_the_snapshot() {
+    let mut window = window_with(pedrom_with(None), (340.0, 580.0), Theme::Dark);
+    let clock = window.state().ti().unwrap().clock();
+
+    window.get_by_label("Calculator model: TI-89").click();
+    window.run_steps(2);
+    window.get_by_label("TI-89 Titanium").click();
+    window.run_steps(2);
+    assert!(window.state().ti().is_none());
+    assert_eq!(
+        window.state().session().settings().ti_model.as_deref(),
+        Some("ti-89ti")
+    );
+
+    window
+        .get_by_label("Calculator model: TI-89 Titanium")
+        .click();
+    window.run_steps(2);
+    window.get_by_label("TI-89").click();
+    window.run_steps(2);
+    let restored = window.state().ti().unwrap();
+    assert_eq!(restored.model(), CalculatorModel::Ti89);
+    assert!(restored.clock() >= clock);
+    assert!(restored.clock() < clock + 2_000_000);
 }
 
 #[test]
@@ -706,7 +734,7 @@ fn a_phone_never_shows_its_keyboard() {
     }
     // Also after a mode that asks for it, as it does without fingers.
     let mut window = upright(pedrom());
-    for (key, is_wanted) in [(Key::Num1, true), (Key::Num6, false)] {
+    for (key, is_wanted) in [(Key::Num1, true), (Key::Num7, false)] {
         window.key_press_modifiers(Modifiers::ALT, key);
         window.run_steps(5);
         assert_eq!(wants(&window), is_wanted);
@@ -1095,7 +1123,7 @@ fn files_can_be_dropped() {
     fs::write(&path, titanium()).unwrap();
     let mut window = folder.window_in(Mode::Standard, (340.0, 580.0));
     drop_file(&mut window, path.clone());
-    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num7);
     settle(&mut window);
     assert!(window.state().ti().is_none());
     drop_file(&mut window, folder.0.join("missing"));

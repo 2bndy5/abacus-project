@@ -271,7 +271,7 @@ fn only_the_mode_is_saved() {
     let mut keys = between("1 Jan 2000", "2 Jan 2000");
     keys.act(DatesAction::Form(Form::Add));
     let text = keys.0.to_text();
-    assert!(text.starts_with("(version:7,mode:Date,"), "{text}");
+    assert!(text.starts_with("(version:8,mode:Date,"), "{text}");
     let (session, is_whole) = Session::read(&text);
     assert!(is_whole);
     assert_eq!(session.mode(), Mode::Date);
