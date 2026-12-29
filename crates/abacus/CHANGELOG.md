@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.4](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.3...abacus-app/v0.1.4) - 2026-12-29
+
+### 🚀 Added
+
+- Add HP 38/39/40/48/49 calculators in [#59](https://github.com/2bndy5/abacus-project/pull/59)
+
 ## [0.1.3](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.2...abacus-app/v0.1.3) - 2026-12-27
 
 ### 🚀 Added
