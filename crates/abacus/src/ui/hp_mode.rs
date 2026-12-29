@@ -434,7 +434,7 @@ impl HpMode {
                     self.lose(format!("A calculator will not be kept. {why}"));
                 }
             }
-            Event::Wrote => {
+            Event::Migrated => {
                 if let (Some(at), Some((migrated, remaining))) = (at, self.migration.as_mut())
                     && *migrated == at
                 {
@@ -450,14 +450,20 @@ impl HpMode {
                     }
                 }
             }
-            Event::Failed(why) => {
-                if let Some(at) = at
-                    && self.migration.is_some_and(|(migration, _)| migration == at)
-                {
+            Event::MigrationFailed(why) => {
+                if let Some(at) = at {
                     self.migration = None;
                     self.slots[at].migration_failed = true;
                     self.slots[at].migration_retry_at = self.now + PAUSE;
                 }
+                if self.told.as_ref() != Some(&why) {
+                    self.message = Some(format!("The calculator could not be saved. {why}"));
+                    self.told = Some(why);
+                }
+                self.has_failed = true;
+            }
+            Event::Wrote => {}
+            Event::Failed(why) => {
                 if self.told.as_ref() != Some(&why) {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
                     self.told = Some(why);
@@ -522,7 +528,8 @@ impl HpMode {
             return;
         };
         let rom: Arc<[u8]> = rom.into();
-        let is_complete = self.slots[at].snapshot.as_ref().is_some_and(|snapshot| {
+        let snapshot = self.slots[at].snapshot.as_ref();
+        let is_complete = snapshot.is_some_and(|snapshot| {
             snapshot.rom.as_ref() == rom.as_ref() && snapshot.state == legacy.state
         });
         if is_complete && !self.slots[at].migration_failed {
@@ -531,14 +538,30 @@ impl HpMode {
                 store.remove();
             }
         } else {
+            let (rom, state) = if self.slots[at].migration_failed {
+                let Some(snapshot) = self.slots[at].snapshot.as_ref() else {
+                    return;
+                };
+                (snapshot.rom.clone(), snapshot.state.clone())
+            } else if self.slots[at].snapshot.is_none()
+                || snapshot.is_some_and(|snapshot| {
+                    snapshot.rom.as_ref() == rom.as_ref()
+                        && snapshot.state.is_none()
+                        && legacy.state.is_some()
+                })
+            {
+                (rom, legacy.state.clone())
+            } else {
+                return;
+            };
             if let Some(store) = &self.slots[at].store {
-                store.replace_with_state(rom.clone(), legacy.state.clone().unwrap_or_default());
+                store.migrate(rom.clone(), state.clone().unwrap_or_default());
                 self.migration = Some((at, 1));
                 self.slots[at].migration_failed = false;
             }
             self.slots[at].snapshot = Some(Snapshot {
                 rom,
-                state: legacy.state.clone(),
+                state,
                 is_damaged: legacy.is_damaged,
             });
             if self.slots[index(self.selected)].snapshot.is_none() {
@@ -1055,6 +1078,7 @@ mod tests {
         let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
         let mut mode = HpMode::kept();
         let at = index(HpModel::Hp48sx);
+        mode.slots[at].is_loaded = true;
         mode.legacy = Some(Kept {
             rom: Some(rom.to_vec()),
             state: Some(vec![1, 2, 3]),
@@ -1063,20 +1087,36 @@ mod tests {
         mode.migration = Some((at, 1));
 
         mode.follow_event(Event::Wrote, Some(at));
+        assert!(mode.legacy.is_some());
+        mode.follow_event(Event::Failed("old save failed".into()), Some(at));
+        assert!(mode.migration.is_some());
+        mode.follow_event(Event::Migrated, Some(at));
         assert!(mode.legacy.is_none());
+        assert!(!mode.has_failed);
 
         mode.legacy = Some(Kept {
             rom: Some(rom.to_vec()),
-            state: None,
+            state: Some(vec![1, 2, 3]),
             is_damaged: false,
         });
         mode.migration = Some((at, 1));
-        mode.slots[at].is_loaded = true;
-        mode.follow_event(Event::Failed("disk full".into()), Some(at));
+        mode.follow_event(Event::MigrationFailed("disk full".into()), Some(at));
         assert!(mode.legacy.is_some());
         assert!(mode.migration.is_none());
         assert!(mode.lost_slots[at].is_none());
         assert!(mode.slots[at].migration_failed);
+
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: rom.clone(),
+            state: Some(vec![4, 5, 6]),
+            is_damaged: false,
+        });
+        mode.now = mode.slots[at].migration_retry_at;
+        mode.migrate_legacy();
+        assert_eq!(
+            mode.slots[at].snapshot.as_ref().unwrap().state,
+            Some(vec![4, 5, 6])
+        );
     }
 
     #[test]

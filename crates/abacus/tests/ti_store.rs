@@ -117,6 +117,16 @@ fn rom_and_state_are_replaced_as_one_job() {
 }
 
 #[test]
+fn migration_has_its_own_completion_event() {
+    let folder = Folder::new();
+    let mut store = folder.open();
+    loaded(&store);
+    store.migrate(b"rom".as_slice().into(), b"state".to_vec());
+    assert_eq!(next(&store), Event::Migrated);
+    store.finish();
+}
+
+#[test]
 fn models_keep_independent_files() {
     let folder = Folder::new();
     for model in [CalculatorModel::Ti89, CalculatorModel::Ti89Ti] {

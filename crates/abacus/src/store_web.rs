@@ -2,6 +2,7 @@
 
 use super::{Event, HP, Job, Kept, MODELS, Mark, Spec, TI, is_lost, needed, state_in, sum};
 use crate::files::MOST_COPIES;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -50,13 +51,25 @@ impl Shared {
                 if !files.is_ours {
                     break;
                 }
+                let event = if matches!(&job, Job::Migrate(_, _)) {
+                    Event::Migrated
+                } else {
+                    Event::Wrote
+                };
                 match files.follow(job).await {
-                    Ok(()) => self.tell(Event::Wrote),
+                    Ok(()) => self.tell(event),
                     Err(Problem::Taken) => {
                         files.is_ours = false;
                         self.tell(Event::Taken);
                     }
-                    Err(Problem::Failed(why)) => self.tell(Event::Failed(why)),
+                    Err(Problem::Failed(why)) => {
+                        let event = if matches!(event, Event::Migrated) {
+                            Event::MigrationFailed(why)
+                        } else {
+                            Event::Failed(why)
+                        };
+                        self.tell(event);
+                    }
                 }
             }
         }
@@ -104,6 +117,11 @@ impl Store {
     /// Replaces the ROM and state in one transaction.
     pub fn replace_with_state(&self, rom: Arc<[u8]>, state: Vec<u8>) {
         self.send(Job::ReplaceWithState(rom, state));
+    }
+
+    /// Migrates a ROM and state and reports a dedicated completion event.
+    pub fn migrate(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.send(Job::Migrate(rom, state));
     }
 
     /// Writes the state of the calculator.
@@ -198,9 +216,28 @@ async fn answer(request: &IdbRequest) -> Result<JsValue, String> {
 
 async fn open_database(request: &IdbOpenDbRequest) -> Result<JsValue, String> {
     let promise = Promise::new(&mut |done, failed| {
-        request.set_onsuccess(Some(&done));
         request.set_onerror(Some(&failed));
+        let is_blocked = Rc::new(Cell::new(false));
+        let blocked = is_blocked.clone();
+        let opened = request.clone();
+        let success = Closure::once(move |_event: web_sys::Event| {
+            if blocked.get() {
+                if let Ok(database) = opened.result().and_then(|value| {
+                    value
+                        .dyn_into::<IdbDatabase>()
+                        .map_err(|_| JsValue::UNDEFINED)
+                }) {
+                    database.close();
+                }
+            } else {
+                let result = opened.result().unwrap_or(JsValue::UNDEFINED);
+                let _ = done.call1(&JsValue::NULL, &result);
+            }
+        });
+        request.set_onsuccess(Some(success.as_ref().unchecked_ref()));
+        success.forget();
         let blocked = Closure::once(move |_event: web_sys::Event| {
+            is_blocked.set(true);
             let why = JsValue::from_str("Close other Abacus tabs, then try again.");
             let _ = failed.call1(&JsValue::NULL, &why);
         });
@@ -326,6 +363,7 @@ impl Files {
         match &job {
             Job::Replace(rom) => self.pending = Some(rom.clone()),
             Job::ReplaceWithState(rom, _) => self.pending = Some(rom.clone()),
+            Job::Migrate(rom, _) => self.pending = Some(rom.clone()),
             Job::Refuse => self.is_refused = true,
             Job::Save(_) | Job::Remove => {}
         }
@@ -344,6 +382,7 @@ impl Files {
         let state = match job {
             Job::Replace(_) => Some(Vec::new()),
             Job::ReplaceWithState(_, state) => Some(state),
+            Job::Migrate(_, state) => Some(state),
             Job::Save(state) => Some(state),
             Job::Refuse => None,
             Job::Remove => {

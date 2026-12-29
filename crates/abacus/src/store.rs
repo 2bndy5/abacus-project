@@ -145,8 +145,12 @@ pub enum Event {
     Loaded(Option<Kept>),
     /// Another window has written since. This one no longer writes.
     Taken,
+    /// A legacy calculator's ROM and state were written together.
+    Migrated,
     /// Something cannot be read or written, and why.
     Failed(String),
+    /// A legacy migration could not be written, and why.
+    MigrationFailed(String),
     /// A queued write or removal finished successfully.
     Wrote,
 }
@@ -155,6 +159,7 @@ pub enum Event {
 enum Job {
     Replace(Arc<[u8]>),
     ReplaceWithState(Arc<[u8]>, Vec<u8>),
+    Migrate(Arc<[u8]>, Vec<u8>),
     Save(Vec<u8>),
     Refuse,
     Remove,
@@ -166,7 +171,11 @@ fn needed(jobs: Vec<Job>) -> Vec<Job> {
     for job in jobs {
         let replaces = matches!(
             job,
-            Job::Save(_) | Job::Replace(_) | Job::ReplaceWithState(_, _) | Job::Remove
+            Job::Save(_)
+                | Job::Replace(_)
+                | Job::ReplaceWithState(_, _)
+                | Job::Migrate(_, _)
+                | Job::Remove
         );
         if replaces && matches!(needed.last(), Some(Job::Save(_))) {
             needed.pop();
@@ -321,6 +330,11 @@ mod files {
             self.send(Job::ReplaceWithState(rom, state));
         }
 
+        /// Migrates a ROM and state and reports a dedicated completion event.
+        pub fn migrate(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+            self.send(Job::Migrate(rom, state));
+        }
+
         /// Writes the state of the calculator.
         pub fn save(&self, state: Vec<u8>) {
             self.send(Job::Save(state));
@@ -404,13 +418,25 @@ mod files {
                     if !self.is_ours {
                         break;
                     }
+                    let event = if matches!(&job, Job::Migrate(_, _)) {
+                        Event::Migrated
+                    } else {
+                        Event::Wrote
+                    };
                     match self.follow(job) {
-                        Ok(()) => tell(Event::Wrote),
+                        Ok(()) => tell(event),
                         Err(Problem::Taken) => {
                             self.is_ours = false;
                             tell(Event::Taken);
                         }
-                        Err(Problem::Failed(error)) => tell(Event::Failed(error.to_string())),
+                        Err(Problem::Failed(error)) => {
+                            let event = if matches!(event, Event::Migrated) {
+                                Event::MigrationFailed(error.to_string())
+                            } else {
+                                Event::Failed(error.to_string())
+                            };
+                            tell(event);
+                        }
                     }
                 }
             }
@@ -458,6 +484,7 @@ mod files {
             match &job {
                 Job::Replace(rom) => self.pending = Some(rom.clone()),
                 Job::ReplaceWithState(rom, _) => self.pending = Some(rom.clone()),
+                Job::Migrate(rom, _) => self.pending = Some(rom.clone()),
                 Job::Refuse => self.is_refused = true,
                 Job::Save(_) | Job::Remove => {}
             }
@@ -467,6 +494,7 @@ mod files {
             match job {
                 Job::Replace(_) => self.save(&[])?,
                 Job::ReplaceWithState(_, state) => self.save(&state)?,
+                Job::Migrate(_, state) => self.save(&state)?,
                 Job::Save(state) => self.save(&state)?,
                 Job::Refuse => self.refuse()?,
                 Job::Remove => {

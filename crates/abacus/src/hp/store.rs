@@ -45,6 +45,11 @@ impl Store {
         self.0.replace_with_state(rom, state);
     }
 
+    /// Migrates a ROM and state and reports when both are written.
+    pub fn migrate(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.0.migrate(rom, state);
+    }
+
     /// Writes the state of the calculator.
     pub fn save(&self, state: Vec<u8>) {
         self.0.save(state);
