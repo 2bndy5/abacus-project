@@ -1063,13 +1063,17 @@ impl eframe::App for App {
         let inside = window.shrink(MARGIN);
         if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
             self.hp.pause();
+            self.hp.maintain(&ctx);
             self.use_ti(&ctx, inside);
         } else if self.session.mode() == Mode::HpCalculator && !self.view.is_settings {
             self.ti.pause();
+            self.ti.maintain(&ctx);
             self.use_hp(&ctx, inside);
         } else {
             self.ti.pause();
             self.hp.pause();
+            self.ti.maintain(&ctx);
+            self.hp.maintain(&ctx);
             self.type_keys(&ctx);
         }
 

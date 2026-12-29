@@ -257,9 +257,7 @@ impl HpMode {
             };
         }
         ti_files::dropped(ctx, &self.files.0);
-        self.receive();
-        self.retry_failed_saves();
-        self.request_retries(ctx);
+        self.maintain(ctx);
         if self.is_legacy_loaded {
             self.activate();
         }
@@ -327,6 +325,14 @@ impl HpMode {
             }
             self.snapshot(true);
         }
+    }
+
+    /// Processes storage work and retries without running the calculator.
+    pub fn maintain(&mut self, ctx: &Context) {
+        self.now = ctx.input(|input| input.time);
+        self.receive();
+        self.retry_failed_saves();
+        self.request_retries(ctx);
     }
 
     /// Writes state to disk/IndexedDB if changed.
@@ -421,6 +427,9 @@ impl HpMode {
                     if self.migration.is_some_and(|(migration, _)| migration == at) {
                         self.migration = None;
                     }
+                    self.slots[at].migration_failed = false;
+                    self.slots[at].save_failed = false;
+                    self.slots[at].save_pending = false;
                     self.lost_slots[at] = Some(message.into());
                     self.message = Some(message.into());
                 } else {
@@ -614,6 +623,9 @@ impl HpMode {
     }
 
     fn activate(&mut self) {
+        if self.is_kept && !self.is_legacy_loaded {
+            return;
+        }
         if self
             .hp
             .as_ref()
@@ -729,20 +741,25 @@ impl HpMode {
     }
 
     fn request_retries(&self, ctx: &Context) {
-        let next = self
-            .slots
-            .iter()
-            .filter_map(|slot| {
-                let save = (slot.snapshot.is_some() && slot.save_failed && !slot.save_pending)
-                    .then_some(slot.save_retry_at);
-                let migration = (self.legacy.is_some() && slot.migration_failed)
-                    .then_some(slot.migration_retry_at);
-                save.into_iter().chain(migration).min_by(f64::total_cmp)
-            })
-            .reduce(f64::min);
-        if let Some(next) = next {
+        if let Some(next) = self.next_retry_at() {
             ctx.request_repaint_after(Duration::from_secs_f64((next - self.now).max(0.0)));
         }
+    }
+
+    fn next_retry_at(&self) -> Option<f64> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(at, slot)| {
+                let save = (slot.snapshot.is_some() && slot.save_failed && !slot.save_pending)
+                    .then_some(slot.save_retry_at);
+                let migration = (self.legacy.is_some()
+                    && slot.migration_failed
+                    && self.lost_slots[at].is_none())
+                .then_some(slot.migration_retry_at);
+                save.into_iter().chain(migration).min_by(f64::total_cmp)
+            })
+            .reduce(f64::min)
     }
 
     fn lose(&mut self, message: String) {
@@ -1179,6 +1196,7 @@ mod tests {
             is_damaged: false,
         });
         mode.migrate_legacy();
+        mode.is_legacy_loaded = true;
         mode.activate();
 
         assert_eq!(mode.selected, HpModel::Hp48sx);
@@ -1274,6 +1292,21 @@ mod tests {
         mode.follow_event(Event::SaveFailed("too late".into()), Some(at));
         assert!(!mode.slots[at].save_failed);
         assert_eq!(mode.told, None);
+    }
+
+    #[test]
+    fn a_lost_slot_has_no_retry_deadline() {
+        let mut mode = HpMode::kept();
+        let at = index(HpModel::Hp48gx);
+        mode.slots[at].migration_failed = true;
+        mode.slots[at].migration_retry_at = 1.0;
+        mode.legacy = Some(Kept {
+            rom: None,
+            state: None,
+            is_damaged: false,
+        });
+        mode.lost_slots[at] = Some("taken".into());
+        assert_eq!(mode.next_retry_at(), None);
     }
 
     #[test]
