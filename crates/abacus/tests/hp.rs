@@ -220,7 +220,7 @@ fn hp_store_uses_its_own_files() {
         store.replace(b"hp-rom-bytes".as_slice().into());
         assert_eq!(next(&store), Event::Wrote);
         store.save(b"hp-state-bytes".to_vec());
-        assert_eq!(next(&store), Event::Wrote);
+        assert_eq!(next(&store), Event::Saved);
         store.finish();
     }
     let mut names: Vec<_> = fs::read_dir(&folder)

@@ -153,6 +153,10 @@ pub enum Event {
     MigrationFailed(String),
     /// A queued write or removal finished successfully.
     Wrote,
+    /// A calculator state write finished successfully.
+    Saved,
+    /// A calculator state could not be written, and why.
+    SaveFailed(String),
 }
 
 /// Something to write.
@@ -418,10 +422,10 @@ mod files {
                     if !self.is_ours {
                         break;
                     }
-                    let event = if matches!(&job, Job::Migrate(_, _)) {
-                        Event::Migrated
-                    } else {
-                        Event::Wrote
+                    let event = match &job {
+                        Job::Migrate(_, _) => Event::Migrated,
+                        Job::Save(_) => Event::Saved,
+                        _ => Event::Wrote,
                     };
                     match self.follow(job) {
                         Ok(()) => tell(event),
@@ -430,10 +434,10 @@ mod files {
                             tell(Event::Taken);
                         }
                         Err(Problem::Failed(error)) => {
-                            let event = if matches!(event, Event::Migrated) {
-                                Event::MigrationFailed(error.to_string())
-                            } else {
-                                Event::Failed(error.to_string())
+                            let event = match event {
+                                Event::Migrated => Event::MigrationFailed(error.to_string()),
+                                Event::Saved => Event::SaveFailed(error.to_string()),
+                                _ => Event::Failed(error.to_string()),
                             };
                             tell(event);
                         }

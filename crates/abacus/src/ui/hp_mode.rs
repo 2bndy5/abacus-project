@@ -105,6 +105,9 @@ struct Slot {
     is_loaded: bool,
     migration_failed: bool,
     migration_retry_at: f64,
+    save_failed: bool,
+    save_pending: bool,
+    save_retry_at: f64,
 }
 
 /// A ROM waiting for the user to choose between matching models.
@@ -255,6 +258,7 @@ impl HpMode {
         }
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
+        self.retry_failed_saves();
         self.activate();
         let escape = |input: &egui::InputState| input.key_pressed(Key::Escape);
         let is_asked = self.question.is_some() || self.ambiguous.is_some();
@@ -441,7 +445,8 @@ impl HpMode {
                     *remaining = remaining.saturating_sub(1);
                     if *remaining == 0 {
                         self.slots[at].migration_failed = false;
-                        self.has_failed = false;
+                        self.slots[at].save_failed = false;
+                        self.slots[at].save_pending = false;
                         self.legacy = None;
                         self.migration = None;
                         if let Some(store) = &self.store {
@@ -460,15 +465,42 @@ impl HpMode {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
                     self.told = Some(why);
                 }
-                self.has_failed = true;
             }
             Event::Wrote => {}
-            Event::Failed(why) => {
+            Event::Saved => {
+                if let Some(at) = at {
+                    self.slots[at].save_failed = false;
+                    self.slots[at].save_pending = false;
+                } else {
+                    self.has_failed = false;
+                }
+                self.saved_at = self.now;
+            }
+            Event::SaveFailed(why) => {
+                if let Some(at) = at {
+                    self.slots[at].save_failed = true;
+                    self.slots[at].save_pending = false;
+                    self.slots[at].save_retry_at = self.now + PAUSE;
+                } else {
+                    self.has_failed = true;
+                }
                 if self.told.as_ref() != Some(&why) {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
                     self.told = Some(why);
                 }
-                self.has_failed = true;
+            }
+            Event::Failed(why) => {
+                if let Some(at) = at {
+                    self.slots[at].save_failed = true;
+                    self.slots[at].save_pending = false;
+                    self.slots[at].save_retry_at = self.now + PAUSE;
+                } else {
+                    self.has_failed = true;
+                }
+                if self.told.as_ref() != Some(&why) {
+                    self.message = Some(format!("The calculator could not be saved. {why}"));
+                    self.told = Some(why);
+                }
             }
         }
     }
@@ -570,6 +602,14 @@ impl HpMode {
         }
     }
 
+    fn legacy_model(&self) -> Option<HpModel> {
+        let rom = self.legacy.as_ref()?.rom.as_ref()?;
+        let identity = roms::identify(rom);
+        self.remembered_model
+            .filter(|model| identity.models().contains(model))
+            .or_else(|| identity.models().first().copied())
+    }
+
     fn activate(&mut self) {
         if self
             .hp
@@ -619,36 +659,70 @@ impl HpMode {
         let Some(hp) = &mut self.hp else {
             return;
         };
-        if !force && !hp.is_changed() && !self.has_failed {
+        let at = index(hp.model());
+        let save_failed = if self.is_kept {
+            self.slots[at].save_failed
+        } else {
+            self.has_failed
+        };
+        if !force && !hp.is_changed() && !save_failed {
             return;
         }
         let state = hp.state();
-        let model = hp.model();
-        self.slots[index(model)].snapshot = Some(Snapshot {
+        self.slots[at].snapshot = Some(Snapshot {
             rom: hp.rom().clone(),
             state: Some(state.clone()),
             is_damaged: false,
         });
         let store = if self.is_kept {
-            self.slots[index(model)].store.as_ref()
+            self.slots[at].store.as_ref()
         } else {
             self.store.as_ref()
         };
         let is_lost = if self.is_kept {
-            self.lost_slots[index(model)].is_some()
+            self.lost_slots[at].is_some()
         } else {
             self.lost.is_some()
         };
         if let (Some(store), false) = (store, is_lost) {
             store.save(state);
             hp.set_kept();
-            self.has_failed = false;
             self.saved_at = self.now;
+            if self.is_kept {
+                self.slots[at].save_pending = true;
+            } else {
+                self.has_failed = false;
+            }
         }
     }
 
     fn should_keep(&self, is_changed: bool, pace: Pace) -> bool {
-        (is_changed || self.has_failed) && pace != Pace::Busy && self.now - self.saved_at >= PAUSE
+        let has_failed = if self.is_kept {
+            self.slots[index(self.selected)].save_failed
+                && !self.slots[index(self.selected)].save_pending
+        } else {
+            self.has_failed
+        };
+        (is_changed || has_failed) && pace != Pace::Busy && self.now - self.saved_at >= PAUSE
+    }
+
+    fn retry_failed_saves(&mut self) {
+        if !self.is_kept {
+            return;
+        }
+        for slot in &mut self.slots {
+            if !slot.save_failed || slot.save_pending || self.now < slot.save_retry_at {
+                continue;
+            }
+            let Some((store, snapshot)) = slot.store.as_ref().zip(slot.snapshot.as_ref()) else {
+                continue;
+            };
+            let Some(state) = snapshot.state.as_ref() else {
+                continue;
+            };
+            store.save(state.clone());
+            slot.save_pending = true;
+        }
     }
 
     fn lose(&mut self, message: String) {
@@ -913,9 +987,25 @@ impl HpMode {
                 let model = self.selected;
                 self.hp = None;
                 self.ran_at = None;
-                self.slots[index(model)].snapshot = None;
+                let at = index(model);
+                self.slots[at].snapshot = None;
+                self.slots[at].save_failed = false;
+                self.slots[at].save_pending = false;
+                self.slots[at].migration_failed = false;
+                if self.migration.is_some_and(|(migration, _)| migration == at) {
+                    self.migration = None;
+                }
+                if self
+                    .legacy_model()
+                    .is_some_and(|legacy| index(legacy) == at)
+                {
+                    self.legacy = None;
+                    if let Some(store) = &self.store {
+                        store.remove();
+                    }
+                }
                 let store = if self.is_kept {
-                    self.slots[index(model)].store.as_ref()
+                    self.slots[at].store.as_ref()
                 } else {
                     self.store.as_ref()
                 };
@@ -1092,8 +1182,9 @@ mod tests {
 
         mode.follow_event(Event::Wrote, Some(at));
         assert!(mode.legacy.is_some());
-        mode.follow_event(Event::Failed("old save failed".into()), Some(at));
+        mode.follow_event(Event::SaveFailed("old save failed".into()), Some(at));
         assert!(mode.migration.is_some());
+        assert!(mode.slots[at].save_failed);
         mode.follow_event(Event::Migrated, Some(at));
         assert!(mode.legacy.is_none());
         assert!(!mode.has_failed);
@@ -1128,12 +1219,52 @@ mod tests {
         let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
         let hp = Hp::open(HpModel::Hp48sx, rom).unwrap();
         let mut mode = HpMode::with_hp(hp);
+        mode.is_kept = true;
         mode.hp.as_mut().unwrap().set_kept();
-        mode.has_failed = true;
+        mode.slots[index(HpModel::Hp48sx)].save_failed = true;
         mode.now = PAUSE;
         mode.saved_at = 0.0;
 
         assert!(mode.should_keep(false, Pace::Off));
+    }
+
+    #[test]
+    fn another_models_save_does_not_clear_a_failed_slot() {
+        let mut mode = HpMode::kept();
+        let first = index(HpModel::Hp48gx);
+        let second = index(HpModel::Hp49g);
+        mode.slots[first].save_failed = true;
+
+        mode.follow_event(Event::Saved, Some(second));
+
+        assert!(mode.slots[first].save_failed);
+        mode.follow_event(Event::Saved, Some(first));
+        assert!(!mode.slots[first].save_failed);
+    }
+
+    #[test]
+    fn removing_a_model_discards_only_its_legacy_state() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let mut mode = HpMode::kept();
+        mode.selected = HpModel::Hp48sx;
+        mode.legacy = Some(Kept {
+            rom: Some(rom.to_vec()),
+            state: Some(vec![1, 2, 3]),
+            is_damaged: false,
+        });
+        mode.question = Some(Question::Remove);
+        mode.answer(&Context::default(), true);
+        assert!(mode.legacy.is_none());
+
+        mode.selected = HpModel::Hp49g;
+        mode.legacy = Some(Kept {
+            rom: Some(rom.to_vec()),
+            state: Some(vec![1, 2, 3]),
+            is_damaged: false,
+        });
+        mode.question = Some(Question::Remove);
+        mode.answer(&Context::default(), true);
+        assert!(mode.legacy.is_some());
     }
 
     #[test]

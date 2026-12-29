@@ -70,7 +70,7 @@ fn with(folder: &Folder, does: impl FnOnce(&Store)) {
     does(&store);
     store.finish();
     while let Some(event) = store.receive() {
-        assert_eq!(event, Event::Wrote);
+        assert!(matches!(event, Event::Wrote | Event::Saved));
     }
 }
 
@@ -82,7 +82,7 @@ fn writes_report_completion() {
     store.replace(b"rom".as_slice().into());
     assert_eq!(next(&store), Event::Wrote);
     store.save(b"state".to_vec());
-    assert_eq!(next(&store), Event::Wrote);
+    assert_eq!(next(&store), Event::Saved);
     store.remove();
     assert_eq!(next(&store), Event::Wrote);
     store.finish();
@@ -306,7 +306,7 @@ fn a_state_waits_for_its_rom() {
     store.replace(b"new".as_slice().into());
     assert!(matches!(next(&store), Event::Failed(_)));
     store.save(b"new state".to_vec());
-    assert!(matches!(next(&store), Event::Failed(_)));
+    assert!(matches!(next(&store), Event::SaveFailed(_)));
     let kept = |folder: &Folder| loaded(&folder.open()).unwrap();
     assert_eq!(kept(&folder).0, b"old");
     assert_eq!(kept(&folder).1.unwrap(), b"old state");
@@ -366,7 +366,7 @@ fn a_new_rom_is_not_forgotten() {
     store.save(b"new state".to_vec());
     store.finish();
     while let Some(event) = store.receive() {
-        assert_eq!(event, Event::Wrote);
+        assert!(matches!(event, Event::Wrote | Event::Saved));
     }
     let kept = Some((b"new".to_vec(), Some(b"new state".to_vec())));
     assert_eq!(loaded(&folder.open()), kept);
@@ -413,7 +413,7 @@ fn a_refused_state_stays_until_it_is_copied() {
     store.refuse();
     assert!(matches!(next(&store), Event::Failed(_)));
     store.save(b"fresh".to_vec());
-    assert!(matches!(next(&store), Event::Failed(_)));
+    assert!(matches!(next(&store), Event::SaveFailed(_)));
     assert_eq!(folder.read("ti-state"), whole);
     fs::remove_dir(&blocked).unwrap();
     store.save(b"fresher".to_vec());

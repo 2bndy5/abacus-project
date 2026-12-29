@@ -51,10 +51,10 @@ impl Shared {
                 if !files.is_ours {
                     break;
                 }
-                let event = if matches!(&job, Job::Migrate(_, _)) {
-                    Event::Migrated
-                } else {
-                    Event::Wrote
+                let event = match &job {
+                    Job::Migrate(_, _) => Event::Migrated,
+                    Job::Save(_) => Event::Saved,
+                    _ => Event::Wrote,
                 };
                 match files.follow(job).await {
                     Ok(()) => self.tell(event),
@@ -63,10 +63,10 @@ impl Shared {
                         self.tell(Event::Taken);
                     }
                     Err(Problem::Failed(why)) => {
-                        let event = if matches!(event, Event::Migrated) {
-                            Event::MigrationFailed(why)
-                        } else {
-                            Event::Failed(why)
+                        let event = match event {
+                            Event::Migrated => Event::MigrationFailed(why),
+                            Event::Saved => Event::SaveFailed(why),
+                            _ => Event::Failed(why),
                         };
                         self.tell(event);
                     }
