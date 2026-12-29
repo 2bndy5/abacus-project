@@ -8,9 +8,7 @@ use crate::hp::HpModel;
 use crate::hp::roms;
 use crate::session::{Action, HP_SPEEDS, Settings};
 use abacus_icons::icons;
-use eframe::egui::{
-    Align, Align2, Layout, Popup, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, vec2,
-};
+use eframe::egui::{Popup, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, vec2};
 
 const MODELS: [(&str, HpModel); 5] = [
     ("HP 48GX", HpModel::Hp48gx),
@@ -116,13 +114,13 @@ pub fn start(
         (380.0, 8.0)
     };
     let width = (rect.width() - 24.0).min(most);
-    let place = Align2::CENTER_TOP.align_size_within_rect(vec2(width, rect.height()), rect);
     let mut command = None;
-
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        let layout = Layout::top_down(Align::Min);
-        let mut child = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-        let ui = &mut child;
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt("hp-start"));
+    ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(&mut child, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(width);
         let text = |ui: &mut Ui, text: &str, color| {
             ui.label(RichText::new(text).font(fonts::text(14.0)).color(color));
             ui.add_space(space);
@@ -215,7 +213,8 @@ pub fn start(
                 ui.hyperlink_to(RichText::new(label).font(fonts::text(13.0)), known.page);
             }
         }
-    });
+            });
+        });
     command.map(Command::Hp)
 }
 

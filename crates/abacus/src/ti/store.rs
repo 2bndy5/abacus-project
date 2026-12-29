@@ -40,6 +40,11 @@ impl Store {
         self.0.replace(rom);
     }
 
+    /// Replaces the ROM and state together.
+    pub fn replace_with_state(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.0.replace_with_state(rom, state);
+    }
+
     /// Writes the state of the calculator.
     pub fn save(&self, state: Vec<u8>) {
         self.0.save(state);

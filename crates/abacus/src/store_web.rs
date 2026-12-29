@@ -11,7 +11,8 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::js_sys::{Promise, Uint8Array};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    DomException, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransaction, IdbTransactionMode,
+    DomException, IdbDatabase, IdbObjectStore, IdbOpenDbRequest, IdbRequest, IdbTransaction,
+    IdbTransactionMode,
 };
 
 const DATABASE: &str = "abacus";
@@ -98,6 +99,11 @@ impl Store {
     /// Writes the ROM of a new calculator. The state of the old one is gone then.
     pub fn replace(&self, rom: Arc<[u8]>) {
         self.send(Job::Replace(rom));
+    }
+
+    /// Replaces the ROM and state in one transaction.
+    pub fn replace_with_state(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+        self.send(Job::ReplaceWithState(rom, state));
     }
 
     /// Writes the state of the calculator.
@@ -190,6 +196,23 @@ async fn answer(request: &IdbRequest) -> Result<JsValue, String> {
     }
 }
 
+async fn open_database(request: &IdbOpenDbRequest) -> Result<JsValue, String> {
+    let promise = Promise::new(&mut |done, failed| {
+        request.set_onsuccess(Some(&done));
+        request.set_onerror(Some(&failed));
+        let blocked = Closure::once(move |_event: web_sys::Event| {
+            let why = JsValue::from_str("Close other Abacus tabs, then try again.");
+            let _ = failed.call1(&JsValue::NULL, &why);
+        });
+        request.set_onblocked(Some(blocked.as_ref().unchecked_ref()));
+        blocked.forget();
+    });
+    match JsFuture::from(promise).await {
+        Ok(_) => request.result().map_err(thrown),
+        Err(why) => Err(why.as_string().unwrap_or_else(|| thrown(why))),
+    }
+}
+
 /// Waits until everything of a transaction is written. This has to be called before its first
 /// request, or the end could be missed.
 fn end(transaction: &IdbTransaction) -> JsFuture {
@@ -253,7 +276,7 @@ impl Files {
             }
         });
         request.set_onupgradeneeded(Some(make.as_ref().unchecked_ref()));
-        let database = answer(&request).await?;
+        let database = open_database(&request).await?;
         if let Ok(database) = database.dyn_into::<IdbDatabase>() {
             let close = database.clone();
             let versionchange = Closure::<dyn FnMut(web_sys::Event)>::once(move |_| close.close());
@@ -302,6 +325,7 @@ impl Files {
         // These are not forgotten if something fails. The next write makes up for them.
         match &job {
             Job::Replace(rom) => self.pending = Some(rom.clone()),
+            Job::ReplaceWithState(rom, _) => self.pending = Some(rom.clone()),
             Job::Refuse => self.is_refused = true,
             Job::Save(_) | Job::Remove => {}
         }
@@ -319,6 +343,7 @@ impl Files {
         let mut known = self.known;
         let state = match job {
             Job::Replace(_) => Some(Vec::new()),
+            Job::ReplaceWithState(_, state) => Some(state),
             Job::Save(state) => Some(state),
             Job::Refuse => None,
             Job::Remove => {

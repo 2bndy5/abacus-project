@@ -154,6 +154,7 @@ pub enum Event {
 /// Something to write.
 enum Job {
     Replace(Arc<[u8]>),
+    ReplaceWithState(Arc<[u8]>, Vec<u8>),
     Save(Vec<u8>),
     Refuse,
     Remove,
@@ -163,7 +164,10 @@ enum Job {
 fn needed(jobs: Vec<Job>) -> Vec<Job> {
     let mut needed: Vec<Job> = Vec::new();
     for job in jobs {
-        let replaces = matches!(job, Job::Save(_) | Job::Replace(_) | Job::Remove);
+        let replaces = matches!(
+            job,
+            Job::Save(_) | Job::Replace(_) | Job::ReplaceWithState(_, _) | Job::Remove
+        );
         if replaces && matches!(needed.last(), Some(Job::Save(_))) {
             needed.pop();
         }
@@ -312,6 +316,11 @@ mod files {
             self.send(Job::Replace(rom));
         }
 
+        /// Replaces the ROM and state together.
+        pub fn replace_with_state(&self, rom: Arc<[u8]>, state: Vec<u8>) {
+            self.send(Job::ReplaceWithState(rom, state));
+        }
+
         /// Writes the state of the calculator.
         pub fn save(&self, state: Vec<u8>) {
             self.send(Job::Save(state));
@@ -448,6 +457,7 @@ mod files {
             // These are not forgotten if something fails. The next write makes up for them.
             match &job {
                 Job::Replace(rom) => self.pending = Some(rom.clone()),
+                Job::ReplaceWithState(rom, _) => self.pending = Some(rom.clone()),
                 Job::Refuse => self.is_refused = true,
                 Job::Save(_) | Job::Remove => {}
             }
@@ -456,6 +466,7 @@ mod files {
             }
             match job {
                 Job::Replace(_) => self.save(&[])?,
+                Job::ReplaceWithState(_, state) => self.save(&state)?,
                 Job::Save(state) => self.save(&state)?,
                 Job::Refuse => self.refuse()?,
                 Job::Remove => {

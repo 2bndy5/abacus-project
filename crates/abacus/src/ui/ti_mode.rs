@@ -98,6 +98,8 @@ struct Slot {
     snapshot: Option<Snapshot>,
     store: Option<Store>,
     is_loaded: bool,
+    migration_failed: bool,
+    migration_retry_at: f64,
 }
 
 /// The TI calculator in the window.
@@ -417,6 +419,8 @@ impl TiMode {
                 {
                     *remaining = remaining.saturating_sub(1);
                     if *remaining == 0 {
+                        self.slots[at].migration_failed = false;
+                        self.has_failed = false;
                         self.legacy = None;
                         self.migration = None;
                         if let Some(store) = &self.store {
@@ -426,11 +430,12 @@ impl TiMode {
                 }
             }
             Event::Failed(why) => {
-                if let Some(at) = at {
-                    if self.migration.is_some_and(|(migration, _)| migration == at) {
-                        self.migration = None;
-                    }
-                    self.lost_slots[at] = Some(why.clone());
+                if let Some(at) = at
+                    && self.migration.is_some_and(|(migration, _)| migration == at)
+                {
+                    self.migration = None;
+                    self.slots[at].migration_failed = true;
+                    self.slots[at].migration_retry_at = self.now + PAUSE;
                 }
                 if self.told.as_ref() != Some(&why) {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
@@ -484,6 +489,9 @@ impl TiMode {
         if !self.slots[at].is_loaded || self.lost_slots[at].is_some() {
             return;
         }
+        if self.slots[at].migration_failed && self.now < self.slots[at].migration_retry_at {
+            return;
+        }
         let Some(legacy) = self.legacy.clone() else {
             return;
         };
@@ -491,21 +499,19 @@ impl TiMode {
             return;
         };
         let rom: Arc<[u8]> = rom.into();
-        if self.slots[at].snapshot.is_some() {
+        let is_complete = self.slots[at].snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.rom.as_ref() == rom.as_ref() && snapshot.state == legacy.state
+        });
+        if is_complete && !self.slots[at].migration_failed {
             self.legacy = None;
             if let Some(store) = &self.store {
                 store.remove();
             }
         } else {
             if let Some(store) = &self.slots[at].store {
-                store.replace(rom.clone());
-                let remaining = if let Some(state) = &legacy.state {
-                    store.save(state.clone());
-                    2
-                } else {
-                    1
-                };
-                self.migration = Some((at, remaining));
+                store.replace_with_state(rom.clone(), legacy.state.clone().unwrap_or_default());
+                self.migration = Some((at, 1));
+                self.slots[at].migration_failed = false;
             }
             self.slots[at].snapshot = Some(Snapshot {
                 rom,
@@ -692,7 +698,8 @@ impl TiMode {
             || self
                 .ti
                 .as_ref()
-                .is_some_and(|current| current.model() == model);
+                .is_some_and(|current| current.model() == model)
+            || self.lost_slots[index(model)].is_some();
         let is_loading = self.is_kept && !self.slots[index(model)].is_loaded;
         if has_model || is_loading || !self.is_kept && self.ti.is_some() {
             self.question = Some(Question::Replace(Box::new(ti)));
@@ -719,8 +726,7 @@ impl TiMode {
             self.store.as_ref()
         };
         if let Some(store) = store {
-            store.replace(ti.rom().clone());
-            store.save(state);
+            store.replace_with_state(ti.rom().clone(), state);
         }
         self.ti = Some(ti);
         self.input = TiInput::default();
@@ -896,6 +902,21 @@ mod tests {
     }
 
     #[test]
+    fn an_import_waits_for_the_models_saved_state() {
+        let mut mode = TiMode {
+            stage: Stage::Ready,
+            is_kept: true,
+            ..Default::default()
+        };
+        mode.offer(Ti::pedrom(CalculatorModel::Ti89Ti).unwrap());
+
+        assert!(matches!(mode.question, Some(Question::Replace(_))));
+        mode.answer(true);
+        assert!(matches!(mode.question, Some(Question::Replace(_))));
+        assert!(mode.ti.is_none());
+    }
+
+    #[test]
     fn migration_waits_for_writes_and_keeps_legacy_on_failure() {
         let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
         let mut mode = TiMode::kept();
@@ -905,10 +926,8 @@ mod tests {
             state: Some(ti.state()),
             is_damaged: false,
         });
-        mode.migration = Some((at, 2));
+        mode.migration = Some((at, 1));
 
-        mode.follow_event(Event::Wrote, Some(at));
-        assert!(mode.legacy.is_some());
         mode.follow_event(Event::Wrote, Some(at));
         assert!(mode.legacy.is_none());
 
@@ -918,9 +937,33 @@ mod tests {
             is_damaged: false,
         });
         mode.migration = Some((at, 1));
+        mode.slots[at].is_loaded = true;
         mode.follow_event(Event::Failed("disk full".into()), Some(at));
         assert!(mode.legacy.is_some());
         assert!(mode.migration.is_none());
-        assert!(mode.lost_slots[at].is_some());
+        assert!(mode.lost_slots[at].is_none());
+        assert!(mode.slots[at].migration_failed);
+    }
+
+    #[test]
+    fn a_rom_only_destination_does_not_complete_migration() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let mut mode = TiMode::kept();
+        let at = index(CalculatorModel::Ti89);
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: None,
+            is_damaged: false,
+        });
+        mode.legacy = Some(Kept {
+            rom: Some(ti.rom().to_vec()),
+            state: Some(ti.state()),
+            is_damaged: false,
+        });
+
+        mode.migrate_legacy();
+
+        assert!(mode.legacy.is_some());
     }
 }

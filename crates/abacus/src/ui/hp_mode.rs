@@ -103,6 +103,8 @@ struct Slot {
     snapshot: Option<Snapshot>,
     store: Option<Store>,
     is_loaded: bool,
+    migration_failed: bool,
+    migration_retry_at: f64,
 }
 
 /// A ROM waiting for the user to choose between matching models.
@@ -438,6 +440,8 @@ impl HpMode {
                 {
                     *remaining = remaining.saturating_sub(1);
                     if *remaining == 0 {
+                        self.slots[at].migration_failed = false;
+                        self.has_failed = false;
                         self.legacy = None;
                         self.migration = None;
                         if let Some(store) = &self.store {
@@ -447,11 +451,12 @@ impl HpMode {
                 }
             }
             Event::Failed(why) => {
-                if let Some(at) = at {
-                    if self.migration.is_some_and(|(migration, _)| migration == at) {
-                        self.migration = None;
-                    }
-                    self.lost_slots[at] = Some(why.clone());
+                if let Some(at) = at
+                    && self.migration.is_some_and(|(migration, _)| migration == at)
+                {
+                    self.migration = None;
+                    self.slots[at].migration_failed = true;
+                    self.slots[at].migration_retry_at = self.now + PAUSE;
                 }
                 if self.told.as_ref() != Some(&why) {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
@@ -507,6 +512,9 @@ impl HpMode {
         if !self.slots[at].is_loaded || self.lost_slots[at].is_some() {
             return;
         }
+        if self.slots[at].migration_failed && self.now < self.slots[at].migration_retry_at {
+            return;
+        }
         let Some(legacy) = self.legacy.clone() else {
             return;
         };
@@ -514,21 +522,19 @@ impl HpMode {
             return;
         };
         let rom: Arc<[u8]> = rom.into();
-        if self.slots[at].snapshot.is_some() {
+        let is_complete = self.slots[at].snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.rom.as_ref() == rom.as_ref() && snapshot.state == legacy.state
+        });
+        if is_complete && !self.slots[at].migration_failed {
             self.legacy = None;
             if let Some(store) = &self.store {
                 store.remove();
             }
         } else {
             if let Some(store) = &self.slots[at].store {
-                store.replace(rom.clone());
-                let remaining = if let Some(state) = &legacy.state {
-                    store.save(state.clone());
-                    2
-                } else {
-                    1
-                };
-                self.migration = Some((at, remaining));
+                store.replace_with_state(rom.clone(), legacy.state.clone().unwrap_or_default());
+                self.migration = Some((at, 1));
+                self.slots[at].migration_failed = false;
             }
             self.slots[at].snapshot = Some(Snapshot {
                 rom,
@@ -749,7 +755,8 @@ impl HpMode {
             || self
                 .hp
                 .as_ref()
-                .is_some_and(|current| current.model() == model);
+                .is_some_and(|current| current.model() == model)
+            || self.lost_slots[index(model)].is_some();
         let is_loading = self.is_kept && !self.slots[index(model)].is_loaded;
         if has_model || is_loading || !self.is_kept && self.hp.is_some() {
             self.question = Some(Question::Replace(Box::new(hp)));
@@ -776,8 +783,7 @@ impl HpMode {
             self.store.as_ref()
         };
         if let Some(store) = store {
-            store.replace(hp.rom().clone());
-            store.save(state);
+            store.replace_with_state(hp.rom().clone(), state);
         }
         self.hp = Some(hp);
         self.input = HpInput::default();
@@ -1054,10 +1060,8 @@ mod tests {
             state: Some(vec![1, 2, 3]),
             is_damaged: false,
         });
-        mode.migration = Some((at, 2));
+        mode.migration = Some((at, 1));
 
-        mode.follow_event(Event::Wrote, Some(at));
-        assert!(mode.legacy.is_some());
         mode.follow_event(Event::Wrote, Some(at));
         assert!(mode.legacy.is_none());
 
@@ -1067,10 +1071,34 @@ mod tests {
             is_damaged: false,
         });
         mode.migration = Some((at, 1));
+        mode.slots[at].is_loaded = true;
         mode.follow_event(Event::Failed("disk full".into()), Some(at));
         assert!(mode.legacy.is_some());
         assert!(mode.migration.is_none());
-        assert!(mode.lost_slots[at].is_some());
+        assert!(mode.lost_slots[at].is_none());
+        assert!(mode.slots[at].migration_failed);
+    }
+
+    #[test]
+    fn a_rom_only_destination_does_not_complete_migration() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let mut mode = HpMode::kept();
+        let at = index(HpModel::Hp48sx);
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: rom.clone(),
+            state: None,
+            is_damaged: false,
+        });
+        mode.legacy = Some(Kept {
+            rom: Some(rom.to_vec()),
+            state: Some(vec![1, 2, 3]),
+            is_damaged: false,
+        });
+
+        mode.migrate_legacy();
+
+        assert!(mode.legacy.is_some());
     }
 
     #[test]
@@ -1083,5 +1111,21 @@ mod tests {
 
         assert!(mode.ambiguous.is_none());
         assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp39g);
+    }
+
+    #[test]
+    fn an_import_waits_for_the_models_saved_state() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp49g.core().rom_bytes()].into();
+        let mut mode = HpMode {
+            stage: Stage::Ready,
+            is_kept: true,
+            ..Default::default()
+        };
+        mode.offer(Hp::open(HpModel::Hp49g, rom).unwrap());
+
+        assert!(matches!(mode.question, Some(Question::Replace(_))));
+        mode.answer(&Context::default(), true);
+        assert!(matches!(mode.question, Some(Question::Replace(_))));
+        assert!(mode.hp.is_none());
     }
 }
