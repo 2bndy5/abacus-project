@@ -12,18 +12,22 @@ use eframe::egui::{
     Align, Align2, Layout, Popup, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, vec2,
 };
 
-const MODELS: [(&str, HpModel); 6] = [
+const MODELS: [(&str, HpModel); 5] = [
     ("HP 48GX", HpModel::Hp48gx),
     ("HP 48SX", HpModel::Hp48sx),
     ("HP 38G", HpModel::Hp38g),
     ("HP 49G", HpModel::Hp49g),
-    ("HP 39G", HpModel::Hp39g),
-    ("HP 40G", HpModel::Hp40g),
+    ("HP 39G/40G", HpModel::Hp39g),
 ];
 
 /// Shows the selected HP model as a menu in the app bar.
 pub fn model(ui: &mut Ui, place: Rect, selected: HpModel, colors: &Colors) -> Option<Command> {
     let name = format!("Calculator model: {}", selected.title());
+    let selected = if selected == HpModel::Hp40g {
+        HpModel::Hp39g
+    } else {
+        selected
+    };
     let (choice, _) = super::units::menu(
         ui,
         place,
@@ -66,7 +70,7 @@ pub fn more(ui: &mut Ui, place: Rect, settings: &Settings, colors: &Colors) -> O
             let (place, _) = ui.allocate_exact_size(vec2(220.0, height), Sense::hover());
             let response = download.show(ui, place, colors);
             Popup::from_toggle_button_response(&response).show(|ui| {
-                for model in HpModel::ALL {
+                for model in HpModel::MENU {
                     if item(ui, model.title(), false, colors) {
                         command = Some(Command::Hp(HpCommand::AskDownload(model)));
                     }
@@ -169,7 +173,7 @@ pub fn start(
         }
         text(
             ui,
-            "This runs a real HP 48SX, 48GX, 38G, 49G, 39G or 40G. Open a ROM file or zip \
+            "This runs a real HP 48SX, 48GX, 38G, 49G or 39G/40G. Open a ROM file or zip \
                  archive, or drop it here.",
             colors.dim,
         );
@@ -193,7 +197,7 @@ pub fn start(
             let picker = button(ui, label, Kind::Other, !is_downloading);
             if !is_downloading {
                 Popup::from_toggle_button_response(&picker).show(|ui| {
-                    for model in HpModel::ALL {
+                    for model in HpModel::MENU {
                         let known = roms::known_for(model);
                         let name = format!("{} ({})", model.title(), known.revision);
                         if item(ui, &name, false, colors) {

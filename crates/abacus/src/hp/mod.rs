@@ -53,6 +53,15 @@ impl HpModel {
         Self::Hp40g,
     ];
 
+    /// One menu entry for the indistinguishable 39G and 40G ROMs.
+    pub const MENU: [HpModel; 5] = [
+        Self::Hp48gx,
+        Self::Hp48sx,
+        Self::Hp38g,
+        Self::Hp49g,
+        Self::Hp39g,
+    ];
+
     /// The corresponding `saturnus-core` model.
     pub const fn core(self) -> Model {
         match self {
@@ -104,8 +113,7 @@ impl HpModel {
             Self::Hp48gx => "HP 48GX",
             Self::Hp38g => "HP 38G",
             Self::Hp49g => "HP 49G",
-            Self::Hp39g => "HP 39G",
-            Self::Hp40g => "HP 40G",
+            Self::Hp39g | Self::Hp40g => "HP 39G/40G",
         }
     }
 

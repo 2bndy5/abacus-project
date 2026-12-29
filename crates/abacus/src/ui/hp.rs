@@ -263,8 +263,7 @@ fn place_hp49_upper(
     area: Rect,
 ) {
     let (left, right) = area.split_left_right_at_x(area.left() + (area.width() * 0.60).round());
-    let left = left.with_max_x(left.right() - 2.0);
-    let right = right.with_min_x(right.left() + 4.0);
+    let right = right.with_min_x(right.left() + 2.0);
     for (row, keys) in apps.iter().enumerate() {
         for (col, key) in keys.iter().enumerate() {
             all.push((key, cell(left, 3, 2, col, row)));
@@ -614,6 +613,18 @@ mod tests {
             assert!(up.right() < right.left());
             assert!(up.bottom() < down.top());
             assert_eq!(up.width(), down.width());
+            let last_app = if model == HpModel::Hp49g {
+                "TOOL"
+            } else {
+                "NUM"
+            };
+            let apps_right = place(last_app).right();
+            assert!(apps_right <= left.left(), "{apps_right} and {left}");
+            assert!(
+                (left.left() - apps_right - 2.0).abs() < 1.0,
+                "{} and {apps_right}",
+                left.left()
+            );
         }
     }
 }

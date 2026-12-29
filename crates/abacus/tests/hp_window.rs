@@ -192,6 +192,16 @@ fn the_title_switches_hp_models_and_restores_the_snapshot() {
     assert_eq!(window.state().hp().unwrap().model(), HpModel::Hp48gx);
 }
 
+#[test]
+fn the_39g_and_40g_share_one_model_choice() {
+    let mut window = with_hp(HpModel::Hp40g, [340.0, 620.0]);
+    window.get_by_label("Calculator model: HP 39G/40G").click();
+    window.run_steps(2);
+    window.get_by_label("HP 39G/40G");
+    assert!(window.query_by_label("HP 40G").is_none());
+    assert!(window.query_by_label("HP 39G").is_none());
+}
+
 /// Renders HP calculator pictures for visual inspection (skipped by CI like `window.rs`).
 #[test]
 fn pictures() {

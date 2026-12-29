@@ -80,6 +80,18 @@ mod tests {
         assert!(mode.slots[index(HpModel::Hp48sx)].snapshot.is_some());
         assert!(mode.legacy.is_none());
     }
+
+    #[test]
+    fn the_shared_39g_40g_rom_does_not_ask() {
+        let mut mode = HpMode {
+            stage: Stage::Ready,
+            ..Default::default()
+        };
+        mode.open(Ok(vec![0; 2 * 1024 * 1024]));
+
+        assert!(mode.ambiguous.is_none());
+        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp39g);
+    }
 }
 
 const MOST: f64 = 0.1;
@@ -708,11 +720,17 @@ impl HpMode {
         match identity {
             Identity::Unknown => {
                 self.message = Some(
-                    "This file is not a supported HP ROM (48SX, 48GX, 38G, 49G, 39G or 40G)."
-                        .into(),
+                    "This file is not a supported HP ROM (48SX, 48GX, 38G, 49G or 39G/40G).".into(),
                 );
             }
             Identity::Exact { models: [one], .. } => match Hp::open(*one, rom.into()) {
+                Ok(hp) => self.offer(hp),
+                Err(why) => self.message = Some(format!("{why}.")),
+            },
+            Identity::Exact {
+                models: [HpModel::Hp39g, HpModel::Hp40g],
+                ..
+            } => match Hp::open(HpModel::Hp39g, rom.into()) {
                 Ok(hp) => self.offer(hp),
                 Err(why) => self.message = Some(format!("{why}.")),
             },
@@ -726,6 +744,14 @@ impl HpMode {
                 Ok(hp) => self.offer(hp),
                 Err(why) => self.message = Some(format!("{why}.")),
             },
+            Identity::Fits(models)
+                if matches!(models.as_slice(), [HpModel::Hp39g, HpModel::Hp40g]) =>
+            {
+                match Hp::open(HpModel::Hp39g, rom.into()) {
+                    Ok(hp) => self.offer(hp),
+                    Err(why) => self.message = Some(format!("{why}.")),
+                }
+            }
             Identity::Fits(models) => {
                 self.ambiguous = Some(Ambiguous {
                     rom: rom.into(),
