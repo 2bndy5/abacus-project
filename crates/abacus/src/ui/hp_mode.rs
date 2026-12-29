@@ -664,6 +664,12 @@ impl HpMode {
                     .into(),
             );
         }
+        if !self.is_kept
+            && self.lost.is_none()
+            && let Some(store) = &self.store
+        {
+            store.replace_with_state(hp.rom().clone(), hp.state());
+        }
         self.hp = Some(hp);
         self.input = HpInput::default();
         self.picture = Picture::default();
@@ -1382,6 +1388,43 @@ mod tests {
         mode.answer(&Context::default(), true);
         assert!(matches!(mode.question, Some(Question::Replace(_))));
         assert!(mode.hp.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shared_store_switch_replaces_rom_and_state_together() {
+        use std::fs;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Instant;
+
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!(
+            "abacus-hp-switch-store-{}-{number}",
+            std::process::id()
+        ));
+        let store = Store::in_folder(folder.clone(), || {});
+        let mut mode = HpMode::with_store(store);
+        let rom = Arc::from(vec![0; HpModel::Hp48gx.core().rom_bytes()]);
+        mode.start(Hp::open(HpModel::Hp48gx, rom).unwrap());
+        let rom = Arc::from(vec![0; HpModel::Hp49g.core().rom_bytes()]);
+        mode.start(Hp::open(HpModel::Hp49g, rom).unwrap());
+        mode.follow(&Context::default(), HpCommand::Select(HpModel::Hp48gx));
+        mode.finish();
+
+        let store = Store::in_folder(folder.clone(), || {});
+        let start = Instant::now();
+        let kept = loop {
+            if let Some(Event::Loaded(kept)) = store.receive() {
+                break kept.unwrap();
+            }
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        let mut hp = Hp::open(HpModel::Hp48gx, kept.rom.unwrap().into()).unwrap();
+        assert_eq!(hp.model(), HpModel::Hp48gx);
+        assert!(hp.load(&kept.state.unwrap()).is_ok());
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[test]
