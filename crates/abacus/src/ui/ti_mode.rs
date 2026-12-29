@@ -245,7 +245,7 @@ impl TiMode {
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
         self.retry_failed_saves();
-        self.request_save_retry(ctx);
+        self.request_retries(ctx);
         if self.is_legacy_loaded {
             self.activate();
         }
@@ -460,9 +460,13 @@ impl TiMode {
             }
             Event::SaveFailed(why) => {
                 if let Some(at) = at {
-                    self.slots[at].save_failed = true;
-                    self.slots[at].save_pending = false;
-                    self.slots[at].save_retry_at = self.now + PAUSE;
+                    if self.slots[at].snapshot.is_some() {
+                        self.slots[at].save_failed = true;
+                        self.slots[at].save_pending = false;
+                        self.slots[at].save_retry_at = self.now + PAUSE;
+                    } else {
+                        return;
+                    }
                 } else {
                     self.has_failed = true;
                 }
@@ -472,11 +476,7 @@ impl TiMode {
                 }
             }
             Event::Failed(why) => {
-                if let Some(at) = at {
-                    self.slots[at].save_failed = true;
-                    self.slots[at].save_pending = false;
-                    self.slots[at].save_retry_at = self.now + PAUSE;
-                } else {
+                if at.is_none() {
                     self.has_failed = true;
                 }
                 if self.told.as_ref() != Some(&why) {
@@ -708,12 +708,17 @@ impl TiMode {
         }
     }
 
-    fn request_save_retry(&self, ctx: &Context) {
+    fn request_retries(&self, ctx: &Context) {
         let next = self
             .slots
             .iter()
-            .filter(|slot| slot.save_failed && !slot.save_pending)
-            .map(|slot| slot.save_retry_at)
+            .filter_map(|slot| {
+                let save = (slot.snapshot.is_some() && slot.save_failed && !slot.save_pending)
+                    .then_some(slot.save_retry_at);
+                let migration = (self.legacy.is_some() && slot.migration_failed)
+                    .then_some(slot.migration_retry_at);
+                save.into_iter().chain(migration).min_by(f64::total_cmp)
+            })
             .reduce(f64::min);
         if let Some(next) = next {
             ctx.request_repaint_after(Duration::from_secs_f64((next - self.now).max(0.0)));
@@ -1143,6 +1148,15 @@ mod tests {
         assert!(mode.slots[first].save_failed);
         mode.follow_event(Event::Saved, Some(first));
         assert!(!mode.slots[first].save_failed);
+    }
+
+    #[test]
+    fn a_removed_models_late_save_failure_does_not_retry() {
+        let mut mode = TiMode::kept();
+        let at = index(CalculatorModel::Ti89);
+        mode.follow_event(Event::SaveFailed("too late".into()), Some(at));
+        assert!(!mode.slots[at].save_failed);
+        assert_eq!(mode.told, None);
     }
 
     #[test]
