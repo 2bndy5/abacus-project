@@ -734,7 +734,7 @@ fn a_phone_never_shows_its_keyboard() {
     }
     // Also after a mode that asks for it, as it does without fingers.
     let mut window = upright(pedrom());
-    for (key, is_wanted) in [(Key::Num1, true), (Key::Num6, false)] {
+    for (key, is_wanted) in [(Key::Num1, true), (Key::Num7, false)] {
         window.key_press_modifiers(Modifiers::ALT, key);
         window.run_steps(5);
         assert_eq!(wants(&window), is_wanted);
@@ -1123,7 +1123,7 @@ fn files_can_be_dropped() {
     fs::write(&path, titanium()).unwrap();
     let mut window = folder.window_in(Mode::Standard, (340.0, 580.0));
     drop_file(&mut window, path.clone());
-    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num7);
     settle(&mut window);
     assert!(window.state().ti().is_none());
     drop_file(&mut window, folder.0.join("missing"));

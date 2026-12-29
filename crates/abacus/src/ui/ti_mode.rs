@@ -22,65 +22,6 @@ fn index(model: CalculatorModel) -> usize {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn switching_snapshots_and_unloads_the_previous_model() {
-        let mut mode = TiMode::with_ti(Ti::pedrom(CalculatorModel::Ti89).unwrap());
-        mode.ti.as_mut().unwrap().run(0.01, || true);
-        let first_clock = mode.ti.as_ref().unwrap().clock();
-        mode.ran_at = Some(0.0);
-
-        let ctx = Context::default();
-        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89Ti));
-        assert!(mode.ti.is_none());
-        let first_state = mode.slots[index(CalculatorModel::Ti89)]
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .state
-            .clone();
-
-        mode.start(Ti::pedrom(CalculatorModel::Ti89Ti).unwrap());
-        mode.ti.as_mut().unwrap().run(0.02, || true);
-        mode.ran_at = Some(0.0);
-        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89));
-        assert_eq!(
-            mode.slots[index(CalculatorModel::Ti89)]
-                .snapshot
-                .as_ref()
-                .unwrap()
-                .state,
-            first_state
-        );
-        assert_eq!(mode.ti.as_ref().unwrap().clock(), first_clock);
-    }
-
-    #[test]
-    fn a_legacy_rom_moves_to_its_model_slot() {
-        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
-        let kept = Kept {
-            rom: Some(ti.rom().to_vec()),
-            state: Some(ti.state()),
-            is_damaged: false,
-        };
-        let mut mode = TiMode::kept();
-        mode.selected = CalculatorModel::Ti89Ti;
-        mode.slots[index(CalculatorModel::Ti89)].is_loaded = true;
-        mode.legacy = Some(kept);
-        mode.migrate_legacy();
-        mode.activate();
-
-        assert_eq!(mode.selected, CalculatorModel::Ti89);
-        assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
-        assert!(mode.slots[index(CalculatorModel::Ti89)].snapshot.is_some());
-        assert!(mode.legacy.is_none());
-    }
-}
-
 /// The most time that is made up for in one frame, in seconds. A window that was not drawn for a
 /// while does not have to catch up.
 const MOST: f64 = 0.1;
@@ -819,5 +760,64 @@ impl TiMode {
             text.and_then(|text| ti_menu::card(ui, places.screen, text, &buttons, colors))
         };
         command.map(Command::Ti)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn switching_snapshots_and_unloads_the_previous_model() {
+        let mut mode = TiMode::with_ti(Ti::pedrom(CalculatorModel::Ti89).unwrap());
+        mode.ti.as_mut().unwrap().run(0.01, || true);
+        let first_clock = mode.ti.as_ref().unwrap().clock();
+        mode.ran_at = Some(0.0);
+
+        let ctx = Context::default();
+        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89Ti));
+        assert!(mode.ti.is_none());
+        let first_state = mode.slots[index(CalculatorModel::Ti89)]
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .state
+            .clone();
+
+        mode.start(Ti::pedrom(CalculatorModel::Ti89Ti).unwrap());
+        mode.ti.as_mut().unwrap().run(0.02, || true);
+        mode.ran_at = Some(0.0);
+        mode.follow(&ctx, TiCommand::Select(CalculatorModel::Ti89));
+        assert_eq!(
+            mode.slots[index(CalculatorModel::Ti89)]
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .state,
+            first_state
+        );
+        assert_eq!(mode.ti.as_ref().unwrap().clock(), first_clock);
+    }
+
+    #[test]
+    fn a_legacy_rom_moves_to_its_model_slot() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let kept = Kept {
+            rom: Some(ti.rom().to_vec()),
+            state: Some(ti.state()),
+            is_damaged: false,
+        };
+        let mut mode = TiMode::kept();
+        mode.selected = CalculatorModel::Ti89Ti;
+        mode.slots[index(CalculatorModel::Ti89)].is_loaded = true;
+        mode.legacy = Some(kept);
+        mode.migrate_legacy();
+        mode.activate();
+
+        assert_eq!(mode.selected, CalculatorModel::Ti89);
+        assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
+        assert!(mode.slots[index(CalculatorModel::Ti89)].snapshot.is_some());
+        assert!(mode.legacy.is_none());
     }
 }

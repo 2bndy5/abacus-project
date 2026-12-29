@@ -21,79 +21,6 @@ fn index(model: HpModel) -> usize {
         .unwrap_or(0)
 }
 
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn switching_snapshots_and_unloads_the_previous_model() {
-        let first_rom: Arc<[u8]> = vec![0; HpModel::Hp48gx.core().rom_bytes()].into();
-        let mut mode = HpMode::with_hp(Hp::open(HpModel::Hp48gx, first_rom).unwrap());
-        mode.hp.as_mut().unwrap().run(0.001, || true);
-        let first_cycles = mode.hp.as_ref().unwrap().cycles();
-        mode.ran_at = Some(0.0);
-
-        let ctx = Context::default();
-        mode.follow(&ctx, HpCommand::Select(HpModel::Hp49g));
-        assert!(mode.hp.is_none());
-        let first_state = mode.slots[index(HpModel::Hp48gx)]
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .state
-            .clone();
-
-        let second_rom: Arc<[u8]> = vec![0; HpModel::Hp49g.core().rom_bytes()].into();
-        mode.start(Hp::open(HpModel::Hp49g, second_rom).unwrap());
-        mode.hp.as_mut().unwrap().run(0.001, || true);
-        mode.ran_at = Some(0.0);
-        mode.follow(&ctx, HpCommand::Select(HpModel::Hp48gx));
-        assert_eq!(
-            mode.slots[index(HpModel::Hp48gx)]
-                .snapshot
-                .as_ref()
-                .unwrap()
-                .state,
-            first_state
-        );
-        assert_eq!(mode.hp.as_ref().unwrap().cycles(), first_cycles);
-    }
-
-    #[test]
-    fn a_legacy_rom_moves_to_its_model_slot() {
-        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
-        let hp = Hp::open(HpModel::Hp48sx, rom.clone()).unwrap();
-        let mut mode = HpMode::kept();
-        mode.selected = HpModel::Hp48gx;
-        mode.slots[index(HpModel::Hp48sx)].is_loaded = true;
-        mode.legacy = Some(Kept {
-            rom: Some(rom.to_vec()),
-            state: Some(hp.state()),
-            is_damaged: false,
-        });
-        mode.migrate_legacy();
-        mode.activate();
-
-        assert_eq!(mode.selected, HpModel::Hp48sx);
-        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp48sx);
-        assert!(mode.slots[index(HpModel::Hp48sx)].snapshot.is_some());
-        assert!(mode.legacy.is_none());
-    }
-
-    #[test]
-    fn the_shared_39g_40g_rom_does_not_ask() {
-        let mut mode = HpMode {
-            stage: Stage::Ready,
-            ..Default::default()
-        };
-        mode.open(Ok(vec![0; 2 * 1024 * 1024]));
-
-        assert!(mode.ambiguous.is_none());
-        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp39g);
-    }
-}
-
 const MOST: f64 = 0.1;
 const MOST_OFF: f64 = 2.0;
 const WORK: Duration = Duration::from_millis(10);
@@ -987,5 +914,78 @@ impl HpMode {
             }
         };
         command.map(Command::Hp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn switching_snapshots_and_unloads_the_previous_model() {
+        let first_rom: Arc<[u8]> = vec![0; HpModel::Hp48gx.core().rom_bytes()].into();
+        let mut mode = HpMode::with_hp(Hp::open(HpModel::Hp48gx, first_rom).unwrap());
+        mode.hp.as_mut().unwrap().run(0.001, || true);
+        let first_cycles = mode.hp.as_ref().unwrap().cycles();
+        mode.ran_at = Some(0.0);
+
+        let ctx = Context::default();
+        mode.follow(&ctx, HpCommand::Select(HpModel::Hp49g));
+        assert!(mode.hp.is_none());
+        let first_state = mode.slots[index(HpModel::Hp48gx)]
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .state
+            .clone();
+
+        let second_rom: Arc<[u8]> = vec![0; HpModel::Hp49g.core().rom_bytes()].into();
+        mode.start(Hp::open(HpModel::Hp49g, second_rom).unwrap());
+        mode.hp.as_mut().unwrap().run(0.001, || true);
+        mode.ran_at = Some(0.0);
+        mode.follow(&ctx, HpCommand::Select(HpModel::Hp48gx));
+        assert_eq!(
+            mode.slots[index(HpModel::Hp48gx)]
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .state,
+            first_state
+        );
+        assert_eq!(mode.hp.as_ref().unwrap().cycles(), first_cycles);
+    }
+
+    #[test]
+    fn a_legacy_rom_moves_to_its_model_slot() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let hp = Hp::open(HpModel::Hp48sx, rom.clone()).unwrap();
+        let mut mode = HpMode::kept();
+        mode.selected = HpModel::Hp48gx;
+        mode.slots[index(HpModel::Hp48sx)].is_loaded = true;
+        mode.legacy = Some(Kept {
+            rom: Some(rom.to_vec()),
+            state: Some(hp.state()),
+            is_damaged: false,
+        });
+        mode.migrate_legacy();
+        mode.activate();
+
+        assert_eq!(mode.selected, HpModel::Hp48sx);
+        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp48sx);
+        assert!(mode.slots[index(HpModel::Hp48sx)].snapshot.is_some());
+        assert!(mode.legacy.is_none());
+    }
+
+    #[test]
+    fn the_shared_39g_40g_rom_does_not_ask() {
+        let mut mode = HpMode {
+            stage: Stage::Ready,
+            ..Default::default()
+        };
+        mode.open(Ok(vec![0; 2 * 1024 * 1024]));
+
+        assert!(mode.ambiguous.is_none());
+        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp39g);
     }
 }

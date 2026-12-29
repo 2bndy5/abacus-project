@@ -164,7 +164,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
 | Ctrl+L | Clear the memory |
 | Ctrl+H | History |
-| Alt+1 to Alt+7 | Standard, scientific, graphing, programmer, converter, TI calculator, date |
+| Alt+1 to Alt+8 | Standard, scientific, graphing, programmer, date, converter, TI calculator, HP calculator |
 | Tab, then Space or Enter | Reach and press any key or menu |
 | Up, Down | Move in an open list of units |
 | Arrows | Go to another day or week in the calendar of a date |

@@ -1540,7 +1540,7 @@ fn units_are_chosen_from_menus() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num1);
     settle(&mut window);
     assert!(window.query_by_label("Quantity: Length").is_none());
-    window.key_press_modifiers(Modifiers::ALT, Key::Num5);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
     settle(&mut window);
     click(&mut window, &["Quantity: Length"]);
     for quantity in Quantity::ALL {
@@ -3228,7 +3228,7 @@ fn the_ti_calculator_is_a_mode() {
     window.key_press_modifiers(Modifiers::ALT, Key::Num1);
     settle(&mut window);
     assert_eq!(line(&window), "1÷3");
-    window.key_press_modifiers(Modifiers::ALT, Key::Num6);
+    window.key_press_modifiers(Modifiers::ALT, Key::Num7);
     settle(&mut window);
     assert_eq!(window.state().session().mode(), Mode::TiCalculator);
     let choice = "Start with the TI calculator";
@@ -3478,9 +3478,9 @@ fn dates_are_a_mode() {
         Key::Num2,
         Key::Num3,
         Key::Num4,
-        Key::Num5,
         Key::Num6,
         Key::Num7,
+        Key::Num5,
     ];
     for (mode, key) in modes.into_iter().zip(keys) {
         chord(&mut window, Modifiers::ALT, key);
@@ -3696,7 +3696,7 @@ fn typing_a_date_does_not_reach_other_lines() {
             type_in(&mut window, "7");
             assert_eq!(line(&window), "67");
             press(&mut window, Key::Escape);
-            chord(&mut window, Modifiers::ALT, Key::Num7);
+            chord(&mut window, Modifiers::ALT, Key::Num5);
         }
     }
     chord(&mut window, Modifiers::ALT, Key::Num1);
