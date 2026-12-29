@@ -245,7 +245,10 @@ impl TiMode {
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
         self.retry_failed_saves();
-        self.activate();
+        self.request_save_retry(ctx);
+        if self.is_legacy_loaded {
+            self.activate();
+        }
         if self.stage == Stage::Ready
             && let Some(contents) = self.start.take()
         {
@@ -705,6 +708,18 @@ impl TiMode {
         }
     }
 
+    fn request_save_retry(&self, ctx: &Context) {
+        let next = self
+            .slots
+            .iter()
+            .filter(|slot| slot.save_failed && !slot.save_pending)
+            .map(|slot| slot.save_retry_at)
+            .reduce(f64::min);
+        if let Some(next) = next {
+            ctx.request_repaint_after(Duration::from_secs_f64((next - self.now).max(0.0)));
+        }
+    }
+
     fn lose(&mut self, message: String) {
         self.message = Some(message.clone());
         self.lost = Some(message);
@@ -1030,6 +1045,31 @@ mod tests {
         mode.answer(true);
         assert!(matches!(mode.question, Some(Question::Replace(_))));
         assert!(mode.ti.is_none());
+    }
+
+    #[test]
+    fn a_kept_calculator_waits_for_legacy_loading() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let at = index(CalculatorModel::Ti89);
+        let mut mode = TiMode {
+            stage: Stage::Ready,
+            is_kept: true,
+            selected: CalculatorModel::Ti89,
+            ..Default::default()
+        };
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: None,
+            is_damaged: false,
+        });
+        let ctx = Context::default();
+
+        mode.update(&ctx, Rect::NOTHING, 1, None);
+        assert!(mode.ti.is_none());
+        mode.is_legacy_loaded = true;
+        mode.update(&ctx, Rect::NOTHING, 1, None);
+        assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
     }
 
     #[test]

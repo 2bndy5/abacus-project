@@ -259,7 +259,10 @@ impl HpMode {
         ti_files::dropped(ctx, &self.files.0);
         self.receive();
         self.retry_failed_saves();
-        self.activate();
+        self.request_save_retry(ctx);
+        if self.is_legacy_loaded {
+            self.activate();
+        }
         let escape = |input: &egui::InputState| input.key_pressed(Key::Escape);
         let is_asked = self.question.is_some() || self.ambiguous.is_some();
         if is_asked && !Popup::is_any_open(ctx) && ctx.input(escape) {
@@ -722,6 +725,18 @@ impl HpMode {
             };
             store.save(state.clone());
             slot.save_pending = true;
+        }
+    }
+
+    fn request_save_retry(&self, ctx: &Context) {
+        let next = self
+            .slots
+            .iter()
+            .filter(|slot| slot.save_failed && !slot.save_pending)
+            .map(|slot| slot.save_retry_at)
+            .reduce(f64::min);
+        if let Some(next) = next {
+            ctx.request_repaint_after(Duration::from_secs_f64((next - self.now).max(0.0)));
         }
     }
 
@@ -1315,5 +1330,30 @@ mod tests {
         mode.answer(&Context::default(), true);
         assert!(matches!(mode.question, Some(Question::Replace(_))));
         assert!(mode.hp.is_none());
+    }
+
+    #[test]
+    fn a_kept_calculator_waits_for_legacy_loading() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let at = index(HpModel::Hp48sx);
+        let mut mode = HpMode {
+            stage: Stage::Ready,
+            is_kept: true,
+            selected: HpModel::Hp48sx,
+            ..Default::default()
+        };
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom,
+            state: None,
+            is_damaged: false,
+        });
+        let ctx = Context::default();
+
+        mode.update(&ctx, Rect::NOTHING, 1, None);
+        assert!(mode.hp.is_none());
+        mode.is_legacy_loaded = true;
+        mode.update(&ctx, Rect::NOTHING, 1, None);
+        assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp48sx);
     }
 }
