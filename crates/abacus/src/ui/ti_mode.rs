@@ -1148,20 +1148,81 @@ mod tests {
     #[test]
     fn selection_waits_for_the_migration_write() {
         let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let state = ti.state();
         let mut mode = TiMode::kept();
         let at = index(CalculatorModel::Ti89);
-        mode.selected = CalculatorModel::Ti89;
-        mode.is_legacy_loaded = true;
+        mode.selected = CalculatorModel::Ti89Ti;
         mode.slots[at].is_loaded = true;
         mode.slots[at].snapshot = Some(Snapshot {
             rom: ti.rom().clone(),
-            state: None,
+            state: Some(state.clone()),
             is_damaged: false,
         });
         mode.migration = Some((at, 1));
 
-        mode.activate();
+        mode.follow(
+            &Context::default(),
+            TiCommand::Select(CalculatorModel::Ti89),
+        );
         assert!(mode.ti.is_none());
+        mode.is_legacy_loaded = true;
+        mode.follow_event(Event::Migrated, Some(at));
+        mode.activate();
+        assert_eq!(mode.ti.as_ref().unwrap().state(), state);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_inactive_failed_save_is_retried() {
+        use std::fs;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration as StdDuration, Instant};
+
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let folder =
+            std::env::temp_dir().join(format!("abacus-ti-retry-{}-{number}", std::process::id()));
+        let store = Store::model_in_folder(CalculatorModel::Ti89, folder.clone(), || {});
+        let start = Instant::now();
+        loop {
+            if matches!(store.receive(), Some(Event::Loaded(None))) {
+                break;
+            }
+            assert!(start.elapsed() < StdDuration::from_secs(10));
+            std::thread::sleep(StdDuration::from_millis(1));
+        }
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        store.replace_with_state(ti.rom().clone(), ti.state());
+        loop {
+            if matches!(store.receive(), Some(Event::Wrote)) {
+                break;
+            }
+            std::thread::sleep(StdDuration::from_millis(1));
+        }
+        let at = index(CalculatorModel::Ti89);
+        let mut mode = TiMode::kept();
+        mode.slots[at].store = Some(store);
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: Some(ti.state()),
+            is_damaged: false,
+        });
+        mode.slots[at].save_failed = true;
+        mode.slots[at].save_retry_at = 0.0;
+        mode.retry_failed_saves();
+        let start = Instant::now();
+        loop {
+            if matches!(
+                mode.slots[at].store.as_ref().and_then(Store::receive),
+                Some(Event::Saved)
+            ) {
+                break;
+            }
+            assert!(start.elapsed() < StdDuration::from_secs(10));
+            std::thread::sleep(StdDuration::from_millis(1));
+        }
+        assert!(mode.slots[at].save_pending);
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[test]
