@@ -1039,6 +1039,15 @@ fn bracket_and_decimal_keys_are_on_when_an_operand_needs_them() {
             "{mode:?}: old operand"
         );
         press(&mut window, Key::End);
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "1.2");
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        settle(&mut window);
+        assert_eq!(
+            is_disabled(&window, "Decimal point"),
+            mode == Mode::Programmer,
+            "{mode:?}: selection replaced"
+        );
     }
 }
 

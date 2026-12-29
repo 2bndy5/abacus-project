@@ -50,7 +50,7 @@ impl Shared {
                     break;
                 }
                 match files.follow(job).await {
-                    Ok(()) => {}
+                    Ok(()) => self.tell(Event::Wrote),
                     Err(Problem::Taken) => {
                         files.is_ours = false;
                         self.tell(Event::Taken);
@@ -127,6 +127,7 @@ impl Store {
 struct Files {
     spec: Spec,
     database: Option<IdbDatabase>,
+    _versionchange: Option<Closure<dyn FnMut(web_sys::Event)>>,
     rom: u64,
     /// What is there, as far as this page knows.
     known: Mark,
@@ -143,6 +144,7 @@ impl Files {
         Self {
             spec,
             database: None,
+            _versionchange: None,
             rom: 0,
             known: Mark::Missing,
             is_ours: true,
@@ -252,7 +254,13 @@ impl Files {
         });
         request.set_onupgradeneeded(Some(make.as_ref().unchecked_ref()));
         let database = answer(&request).await?;
-        self.database = database.dyn_into().ok();
+        if let Ok(database) = database.dyn_into::<IdbDatabase>() {
+            let close = database.clone();
+            let versionchange = Closure::<dyn FnMut(web_sys::Event)>::once(move |_| close.close());
+            database.set_onversionchange(Some(versionchange.as_ref().unchecked_ref()));
+            self._versionchange = Some(versionchange);
+            self.database = Some(database);
+        }
         Ok(())
     }
 

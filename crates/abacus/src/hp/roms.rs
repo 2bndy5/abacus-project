@@ -166,14 +166,26 @@ pub fn unpack_if_zip(bytes: Vec<u8>, preferred: Option<&str>) -> Result<Vec<u8>,
     {
         return extract_entry(&bytes, entry);
     }
+    const MOST_WORK: usize = 32 << 20;
+    const MOST_ENTRIES: usize = 256;
+    let mut worked = 0usize;
+    let mut checked = 0usize;
     for entry in &entries {
         if entry.name.ends_with('/') || entry.uncompressed == 0 || entry.uncompressed > Hp::MOST {
             continue;
         }
-        if let Ok(data) = extract_entry(&bytes, entry)
-            && !matches!(identify(&data), Identity::Unknown)
-        {
-            return Ok(data);
+        checked += 1;
+        if checked > MOST_ENTRIES {
+            break;
+        }
+        if let Ok(data) = extract_entry(&bytes, entry) {
+            worked = match worked.checked_add(data.len()) {
+                Some(worked) if worked <= MOST_WORK => worked,
+                _ => break,
+            };
+            if !matches!(identify(&data), Identity::Unknown) {
+                return Ok(data);
+            }
         }
     }
     Err("This zip file does not contain a supported HP ROM".into())

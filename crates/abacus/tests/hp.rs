@@ -62,6 +62,11 @@ fn typing_maps_digits_operators_letters_and_space() {
             assert!(key_for(model, ch).is_some(), "{model} missing '{ch}'");
         }
         assert!(key_for(model, ' ').is_some(), "{model} missing space");
+        if matches!(model, HpModel::Hp39g | HpModel::Hp40g) {
+            for ch in ['θ', ':', ';'] {
+                assert!(key_for(model, ch).is_some(), "{model} missing '{ch}'");
+            }
+        }
     }
 }
 
@@ -213,7 +218,9 @@ fn hp_store_uses_its_own_files() {
         let mut store = Store::in_folder(folder.clone(), || {});
         assert_eq!(next(&store), Event::Loaded(None));
         store.replace(b"hp-rom-bytes".as_slice().into());
+        assert_eq!(next(&store), Event::Wrote);
         store.save(b"hp-state-bytes".to_vec());
+        assert_eq!(next(&store), Event::Wrote);
         store.finish();
     }
     let mut names: Vec<_> = fs::read_dir(&folder)

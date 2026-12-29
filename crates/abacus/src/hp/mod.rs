@@ -349,6 +349,7 @@ impl Hp {
             }
             let ran = self.machine.cycles().saturating_sub(before).max(part);
             left = left.saturating_sub(ran);
+            self.framebuffer = self.machine.framebuffer();
             self.watch();
             if !go_on() {
                 break;

@@ -147,6 +147,8 @@ pub enum Event {
     Taken,
     /// Something cannot be read or written, and why.
     Failed(String),
+    /// A queued write or removal finished successfully.
+    Wrote,
 }
 
 /// Something to write.
@@ -394,7 +396,7 @@ mod files {
                         break;
                     }
                     match self.follow(job) {
-                        Ok(()) => {}
+                        Ok(()) => tell(Event::Wrote),
                         Err(Problem::Taken) => {
                             self.is_ours = false;
                             tell(Event::Taken);

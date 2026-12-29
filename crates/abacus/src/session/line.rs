@@ -101,12 +101,15 @@ impl Line {
 
     /// Whether the number at the cursor already has a decimal point.
     pub fn operand_has_decimal(&self) -> bool {
-        let at = self.selected().start;
-        tokens(&self.text).into_iter().any(|(kind, range)| {
+        let selected = self.selected();
+        let mut remaining = self.text.clone();
+        remaining.replace_range(selected.clone(), "");
+        let at = selected.start;
+        tokens(&remaining).into_iter().any(|(kind, range)| {
             kind == Kind::Number
                 && range.start <= at
                 && at <= range.end
-                && self.text[range].contains('.')
+                && remaining[range].contains('.')
         })
     }
 

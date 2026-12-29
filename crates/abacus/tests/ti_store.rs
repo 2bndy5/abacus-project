@@ -69,7 +69,23 @@ fn with(folder: &Folder, does: impl FnOnce(&Store)) {
     loaded(&store);
     does(&store);
     store.finish();
-    assert!(store.receive().is_none());
+    while let Some(event) = store.receive() {
+        assert_eq!(event, Event::Wrote);
+    }
+}
+
+#[test]
+fn writes_report_completion() {
+    let folder = Folder::new();
+    let mut store = folder.open();
+    loaded(&store);
+    store.replace(b"rom".as_slice().into());
+    assert_eq!(next(&store), Event::Wrote);
+    store.save(b"state".to_vec());
+    assert_eq!(next(&store), Event::Wrote);
+    store.remove();
+    assert_eq!(next(&store), Event::Wrote);
+    store.finish();
 }
 
 #[test]
@@ -327,7 +343,9 @@ fn a_new_rom_is_not_forgotten() {
     });
     store.save(b"new state".to_vec());
     store.finish();
-    assert_eq!(store.receive(), None);
+    while let Some(event) = store.receive() {
+        assert_eq!(event, Event::Wrote);
+    }
     let kept = Some((b"new".to_vec(), Some(b"new state".to_vec())));
     assert_eq!(loaded(&folder.open()), kept);
 }

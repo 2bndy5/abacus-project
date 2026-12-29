@@ -933,6 +933,11 @@ pub fn key_for(model: HpModel, character: char) -> Option<(Key, Option<Shift>)> 
             .find(|k| k.alpha == Some(capital))
             .map(|k| (k.key, Some(Shift::Alpha)));
     }
+    if matches!(character, 'θ' | ':' | ';')
+        && let Some(found) = keys.iter().find(|k| k.alpha == Some(character))
+    {
+        return Some((found.key, Some(Shift::Alpha)));
+    }
     let matches_char = |label: Option<Label>, ch: char| {
         matches!(
             label,

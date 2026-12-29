@@ -126,6 +126,10 @@ pub struct TiMode {
     /// Whether the last write failed, and what was said about it.
     has_failed: bool,
     told: Option<String>,
+    /// Storage-loss state for each model slot.
+    lost_slots: [Option<String>; MODELS.len()],
+    /// A legacy migration waiting for ROM and state writes to complete.
+    migration: Option<(usize, u8)>,
     /// The time of this frame, in seconds.
     now: f64,
     /// When the calculator ran last. `None` while it is paused.
@@ -157,6 +161,8 @@ impl Default for TiMode {
             lost: None,
             has_failed: false,
             told: None,
+            lost_slots: std::array::from_fn(|_| None),
+            migration: None,
             now: 0.0,
             ran_at: None,
             saved_at: f64::NEG_INFINITY,
@@ -378,20 +384,54 @@ impl TiMode {
                     }
                 }
             }
-            Event::Taken => self.lose(
-                "Abacus is open twice, and another window has saved this calculator. This one no \
-                 longer saves it."
-                    .into(),
-            ),
+            Event::Taken => {
+                let message = "Abacus is open twice, and another window has saved this calculator. This one no \
+                 longer saves it.";
+                if let Some(at) = at {
+                    if self.migration.is_some_and(|(migration, _)| migration == at) {
+                        self.migration = None;
+                    }
+                    self.lost_slots[at] = Some(message.into());
+                    self.message = Some(message.into());
+                } else {
+                    self.lose(message.into());
+                }
+            }
             Event::Failed(why) if is_first => {
                 if let Some(at) = at {
+                    if self.migration.is_some_and(|(migration, _)| migration == at) {
+                        self.migration = None;
+                    }
                     self.slots[at].is_loaded = true;
+                    let message = format!("A calculator will not be kept. {why}");
+                    self.lost_slots[at] = Some(message.clone());
+                    self.lose(message);
                 } else {
                     self.is_legacy_loaded = true;
+                    self.lose(format!("A calculator will not be kept. {why}"));
                 }
-                self.lose(format!("A calculator will not be kept. {why}"));
+            }
+            Event::Wrote => {
+                if let (Some(at), Some((migrated, remaining))) = (at, self.migration.as_mut())
+                    && *migrated == at
+                {
+                    *remaining = remaining.saturating_sub(1);
+                    if *remaining == 0 {
+                        self.legacy = None;
+                        self.migration = None;
+                        if let Some(store) = &self.store {
+                            store.remove();
+                        }
+                    }
+                }
             }
             Event::Failed(why) => {
+                if let Some(at) = at {
+                    if self.migration.is_some_and(|(migration, _)| migration == at) {
+                        self.migration = None;
+                    }
+                    self.lost_slots[at] = Some(why.clone());
+                }
                 if self.told.as_ref() != Some(&why) {
                     self.message = Some(format!("The calculator could not be saved. {why}"));
                     self.told = Some(why);
@@ -422,6 +462,9 @@ impl TiMode {
     }
 
     fn migrate_legacy(&mut self) {
+        if self.migration.is_some() {
+            return;
+        }
         let Some(kept) = self.legacy.as_ref() else {
             return;
         };
@@ -438,34 +481,40 @@ impl TiMode {
             }
         };
         let at = index(model);
-        if !self.slots[at].is_loaded {
+        if !self.slots[at].is_loaded || self.lost_slots[at].is_some() {
             return;
         }
-        let Some(legacy) = self.legacy.take() else {
+        let Some(legacy) = self.legacy.clone() else {
             return;
         };
-        let Some(rom) = legacy.rom else {
+        let Some(rom) = legacy.rom.clone() else {
             return;
         };
         let rom: Arc<[u8]> = rom.into();
-        if self.slots[at].snapshot.is_none() {
+        if self.slots[at].snapshot.is_some() {
+            self.legacy = None;
+            if let Some(store) = &self.store {
+                store.remove();
+            }
+        } else {
             if let Some(store) = &self.slots[at].store {
                 store.replace(rom.clone());
-                if let Some(state) = &legacy.state {
+                let remaining = if let Some(state) = &legacy.state {
                     store.save(state.clone());
-                }
+                    2
+                } else {
+                    1
+                };
+                self.migration = Some((at, remaining));
             }
             self.slots[at].snapshot = Some(Snapshot {
                 rom,
-                state: legacy.state,
+                state: legacy.state.clone(),
                 is_damaged: legacy.is_damaged,
             });
             if self.slots[index(self.selected)].snapshot.is_none() {
                 self.selected = model;
             }
-        }
-        if let Some(store) = &self.store {
-            store.remove();
         }
     }
 
@@ -537,7 +586,12 @@ impl TiMode {
         } else {
             self.store.as_ref()
         };
-        if let (Some(store), None) = (store, &self.lost) {
+        let is_lost = if self.is_kept {
+            self.lost_slots[index(model)].is_some()
+        } else {
+            self.lost.is_some()
+        };
+        if let (Some(store), false) = (store, is_lost) {
             store.save(state);
             ti.set_kept();
             self.has_failed = false;
@@ -639,7 +693,8 @@ impl TiMode {
                 .ti
                 .as_ref()
                 .is_some_and(|current| current.model() == model);
-        if has_model || !self.is_kept && self.ti.is_some() {
+        let is_loading = self.is_kept && !self.slots[index(model)].is_loaded;
+        if has_model || is_loading || !self.is_kept && self.ti.is_some() {
             self.question = Some(Question::Replace(Box::new(ti)));
         } else {
             self.start(ti);
@@ -707,7 +762,14 @@ impl TiMode {
         let question = self.question.take().filter(|_| is_yes);
         match question {
             None => {}
-            Some(Question::Replace(ti)) => self.start(*ti),
+            Some(Question::Replace(ti)) => {
+                let model = ti.model();
+                if self.is_kept && !self.slots[index(model)].is_loaded {
+                    self.question = Some(Question::Replace(ti));
+                } else {
+                    self.start(*ti);
+                }
+            }
             Some(Question::Reset) => {
                 if let Some(Err(why)) = self.ti.as_mut().map(Ti::reset) {
                     self.message = Some(format!("{why}."));
@@ -738,6 +800,18 @@ impl TiMode {
             let is_there = self.stage == Stage::Ready;
             let below = rect.with_min_y(rect.top() + ti::HEADER);
             let message = self.message.as_deref();
+            if let Some(Question::Replace(_)) = &self.question {
+                let [text, yes] = self
+                    .question
+                    .as_ref()
+                    .map(Question::texts)
+                    .unwrap_or(["Replace this calculator?", "Replace"]);
+                let buttons = [
+                    (yes, TiCommand::Answer(true)),
+                    ("Cancel", TiCommand::Answer(false)),
+                ];
+                return ti_menu::card(ui, below, text, &buttons, colors).map(Command::Ti);
+            }
             return is_there
                 .then(|| ti_menu::start(ui, below, message, colors))
                 .flatten();
@@ -818,6 +892,35 @@ mod tests {
         assert_eq!(mode.selected, CalculatorModel::Ti89);
         assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
         assert!(mode.slots[index(CalculatorModel::Ti89)].snapshot.is_some());
+        assert!(mode.legacy.is_some());
+    }
+
+    #[test]
+    fn migration_waits_for_writes_and_keeps_legacy_on_failure() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let mut mode = TiMode::kept();
+        let at = index(CalculatorModel::Ti89);
+        mode.legacy = Some(Kept {
+            rom: Some(ti.rom().to_vec()),
+            state: Some(ti.state()),
+            is_damaged: false,
+        });
+        mode.migration = Some((at, 2));
+
+        mode.follow_event(Event::Wrote, Some(at));
+        assert!(mode.legacy.is_some());
+        mode.follow_event(Event::Wrote, Some(at));
         assert!(mode.legacy.is_none());
+
+        mode.legacy = Some(Kept {
+            rom: Some(ti.rom().to_vec()),
+            state: None,
+            is_damaged: false,
+        });
+        mode.migration = Some((at, 1));
+        mode.follow_event(Event::Failed("disk full".into()), Some(at));
+        assert!(mode.legacy.is_some());
+        assert!(mode.migration.is_none());
+        assert!(mode.lost_slots[at].is_some());
     }
 }

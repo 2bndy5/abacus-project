@@ -430,7 +430,7 @@ impl Default for Session {
 fn is_apart(mode: Mode) -> bool {
     matches!(
         mode,
-        Mode::Programmer | Mode::Graphing | Mode::TiCalculator | Mode::Date
+        Mode::Programmer | Mode::Graphing | Mode::TiCalculator | Mode::HpCalculator | Mode::Date
     )
 }
 

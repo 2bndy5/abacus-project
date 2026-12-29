@@ -1598,11 +1598,14 @@ impl App {
             }
         } else if mode == Mode::HpCalculator {
             if !is_upright {
-                let Some(model) = self.hp.model() else {
-                    return command;
-                };
                 let place = rect.with_min_x(rect.left() + 38.0).with_max_x(right);
-                command = hp_menu::model(ui, place, model, colors).or(command);
+                command = hp_menu::model(
+                    ui,
+                    place,
+                    self.hp.model().unwrap_or(HpModel::Hp48gx),
+                    colors,
+                )
+                .or(command);
             }
         } else if !self.view.is_untitled {
             title(ui, rect, mode_name(mode), colors);
