@@ -627,6 +627,12 @@ impl HpMode {
             return;
         }
         if self
+            .migration
+            .is_some_and(|(at, _)| at == index(self.selected))
+        {
+            return;
+        }
+        if self
             .hp
             .as_ref()
             .is_some_and(|hp| hp.model() == self.selected)
@@ -1450,5 +1456,24 @@ mod tests {
         mode.is_legacy_loaded = true;
         mode.update(&ctx, Rect::NOTHING, 1, None);
         assert_eq!(mode.hp.as_ref().unwrap().model(), HpModel::Hp48sx);
+    }
+
+    #[test]
+    fn selection_waits_for_the_migration_write() {
+        let rom: Arc<[u8]> = vec![0; HpModel::Hp48sx.core().rom_bytes()].into();
+        let mut mode = HpMode::kept();
+        let at = index(HpModel::Hp48sx);
+        mode.selected = HpModel::Hp48sx;
+        mode.is_legacy_loaded = true;
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom,
+            state: None,
+            is_damaged: false,
+        });
+        mode.migration = Some((at, 1));
+
+        mode.activate();
+        assert!(mode.hp.is_none());
     }
 }

@@ -603,6 +603,12 @@ impl TiMode {
             return;
         }
         if self
+            .migration
+            .is_some_and(|(at, _)| at == index(self.selected))
+        {
+            return;
+        }
+        if self
             .ti
             .as_ref()
             .is_some_and(|ti| ti.model() == self.selected)
@@ -1137,6 +1143,25 @@ mod tests {
         mode.is_legacy_loaded = true;
         mode.update(&ctx, Rect::NOTHING, 1, None);
         assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
+    }
+
+    #[test]
+    fn selection_waits_for_the_migration_write() {
+        let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+        let mut mode = TiMode::kept();
+        let at = index(CalculatorModel::Ti89);
+        mode.selected = CalculatorModel::Ti89;
+        mode.is_legacy_loaded = true;
+        mode.slots[at].is_loaded = true;
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: None,
+            is_damaged: false,
+        });
+        mode.migration = Some((at, 1));
+
+        mode.activate();
+        assert!(mode.ti.is_none());
     }
 
     #[test]

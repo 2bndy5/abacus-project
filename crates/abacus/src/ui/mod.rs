@@ -1099,6 +1099,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
         self.use_address(ctx);
+        self.ti.maintain(ctx);
+        self.hp.maintain(ctx);
         if ctx.input(|input| input.viewport().visible()) == Some(false) {
             self.ti.pause();
             self.hp.pause();
