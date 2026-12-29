@@ -1088,6 +1088,11 @@ mod tests {
             state: Some(ti.state()),
             is_damaged: false,
         });
+        mode.slots[at].snapshot = Some(Snapshot {
+            rom: ti.rom().clone(),
+            state: Some(vec![0, 1]),
+            is_damaged: false,
+        });
         mode.migration = Some((at, 1));
 
         mode.follow_event(Event::Wrote, Some(at));
