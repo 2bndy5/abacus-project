@@ -3,9 +3,7 @@
 use super::keypad::{Button, Label, cell};
 use super::{Command, display, fonts, theme::Colors};
 use crate::session::{Action, DIGITS, Fetching, Mode, Settings, Source, Theme};
-use eframe::egui::{
-    CollapsingHeader, Margin, Rect, RichText, ScrollArea, Sense, Slider, Ui, UiBuilder, vec2,
-};
+use eframe::egui::{Margin, Rect, RichText, ScrollArea, Sense, Slider, Ui, UiBuilder, vec2};
 
 /// The accent colors, with their names.
 const ACCENTS: [(&str, [u8; 3]); 8] = [
@@ -18,14 +16,6 @@ const ACCENTS: [(&str, [u8; 3]); 8] = [
     ("Accent: purple", [116, 77, 169]),
     ("Accent: gray", [93, 90, 88]),
 ];
-
-const LIBRARIES: &str = include_str!("../../assets/libraries.txt");
-const TEXTS: &str = include_str!("../../assets/library-licenses.txt");
-const PEDROM: &str = include_str!("../../assets/pedrom/pedrom.txt");
-const PEDROM_SOURCE: &str = "\
-Its source comes with the source of Abacus: https://github.com/2bndy5/abacus-project, in the folder \
-crates/abacus/assets/pedrom, as pedrom-src.tar.bz2.\n\n";
-const SELAWIK: &str = include_str!("../../assets/selawik-license.txt");
 
 /// Draws the settings. Returns what was changed.
 pub fn show(ui: &mut Ui, rect: Rect, settings: &Settings, colors: &Colors) -> Option<Command> {
@@ -161,30 +151,6 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
     ui.label(text(
         "Rates are only for information, as the bank says itself.",
     ));
-
-    title(ui, "About");
-    let version = env!("CARGO_PKG_VERSION");
-    let license = env!("CARGO_PKG_LICENSE");
-    ui.label(text(&format!(
-        "Abacus {version}. Free software: {license}."
-    )));
-    ui.label(text(
-        "Icons and the signs −, √, π, θ, →, ′ and ″: drawn for Abacus, same license.",
-    ));
-    ui.label(text("Text: Selawik, SIL Open Font License 1.1."));
-    ui.label(text(
-        "PedroM, a system for TI calculators: GNU General Public License, version 2 or later.",
-    ));
-    let pedrom = [PEDROM_SOURCE, PEDROM].concat();
-    for (name, content) in [
-        ("License of Selawik", SELAWIK),
-        ("PedroM and its source", &pedrom),
-        ("Libraries and their licenses", LIBRARIES),
-        ("Full texts of their licenses", TEXTS),
-    ] {
-        let header = RichText::new(name).font(fonts::text(13.0));
-        CollapsingHeader::new(header).show(ui, |ui| ui.label(text(content)));
-    }
 }
 
 fn title(ui: &mut Ui, text: &str) {

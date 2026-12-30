@@ -4132,6 +4132,24 @@ fn an_open_window_gets_new_rates_on_the_next_day() {
 }
 
 #[test]
+fn the_about_page_links_the_project_and_funding() {
+    let mut window = window();
+    click(&mut window, &["Menu", "About"]);
+    for text in [
+        "Source code",
+        "GitHub Sponsors",
+        "PayPal",
+        "License of Selawik",
+        "PedroM and its source",
+        "Libraries and their licenses",
+        "Full texts of their licenses",
+    ] {
+        assert!(is_there(&window, text), "{text}");
+    }
+    click(&mut window, &["Back"]);
+}
+
+#[test]
 fn the_settings_say_where_rates_are_from() {
     let (mut window, network) = online();
     act(&mut window, Action::Quantity(Quantity::Currency));

@@ -1,5 +1,6 @@
 //! The window.
 
+mod about;
 mod curves;
 mod dates;
 mod display;
@@ -104,6 +105,8 @@ pub enum Command {
     Open(Panel),
     /// Opens the settings.
     Settings,
+    /// Opens the about page.
+    About,
     /// Closes what covers the keys.
     Close,
     /// Switches between the small window on top and the full one.
@@ -209,6 +212,7 @@ struct View {
     /// Whether the list covers the keys.
     is_open: bool,
     is_settings: bool,
+    is_about: bool,
     /// The size to go back to, while the window is small.
     full_size: Option<Vec2>,
     /// The mode to go back to then, if the small window has another one.
@@ -347,7 +351,10 @@ impl App {
 
     /// Asks for exchange rates if it is time for that. The settings cover the currencies.
     fn look_for_rates(&mut self, ctx: &Context) {
-        if self.view.is_settings || self.session.rates_note(self.now()).is_none() {
+        if self.view.is_settings
+            || self.view.is_about
+            || self.session.rates_note(self.now()).is_none()
+        {
             return;
         }
         if let Some(source) = self.session.rates_to_get(self.now()) {
@@ -391,7 +398,7 @@ impl App {
         match self.address.follow(hash, mode)? {
             Step::Go(mode) => {
                 // They would hide it.
-                self.view.is_settings = false;
+                (self.view.is_settings, self.view.is_about) = (false, false);
                 self.catch_up(ctx, vec![Command::Act(Action::Mode(mode))]);
                 None
             }
@@ -646,13 +653,19 @@ impl App {
                 view.is_open = !view.is_wide && !(view.is_open && view.panel == panel);
                 view.panel = panel;
             }
-            Command::Settings => view.is_settings = true,
+            Command::Settings => {
+                (view.is_settings, view.is_about) = (true, false);
+            }
+            Command::About => {
+                (view.is_settings, view.is_about) = (false, true);
+            }
             Command::Close if view.is_settings => view.is_settings = false,
+            Command::Close if view.is_about => view.is_about = false,
             Command::Close => view.is_open = false,
             Command::Small => {
                 self.set_field(ctx, None);
                 let view = &mut self.view;
-                (view.is_open, view.is_settings) = (false, false);
+                (view.is_open, view.is_settings, view.is_about) = (false, false, false);
                 let level = if let Some(size) = view.full_size.take() {
                     resize(ctx, size);
                     if let Some(mode) = view.full_mode.take() {
@@ -762,7 +775,7 @@ impl App {
     fn type_keys(&mut self, ctx: &Context) {
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
-        let is_settings = self.view.is_settings;
+        let is_settings = self.view.is_settings || self.view.is_about;
         if !self.has_line() {
             ctx.memory_mut(|memory| memory.surrender_focus(line));
         } else if focused.is_none() && !is_settings {
@@ -1061,11 +1074,17 @@ impl eframe::App for App {
         self.receive(&ctx);
         let window = ui.max_rect();
         let inside = window.shrink(MARGIN);
-        if self.session.mode() == Mode::TiCalculator && !self.view.is_settings {
+        if self.session.mode() == Mode::TiCalculator
+            && !self.view.is_settings
+            && !self.view.is_about
+        {
             self.hp.pause();
             self.hp.maintain(&ctx);
             self.use_ti(&ctx, inside);
-        } else if self.session.mode() == Mode::HpCalculator && !self.view.is_settings {
+        } else if self.session.mode() == Mode::HpCalculator
+            && !self.view.is_settings
+            && !self.view.is_about
+        {
             self.ti.pause();
             self.ti.maintain(&ctx);
             self.use_hp(&ctx, inside);
@@ -1159,6 +1178,19 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let is_small = self.view.full_size.is_some();
         let mut commands = Vec::new();
+        if self.view.is_about {
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
+            let back = Button::new(Label::Icon(icons::BACK), "Back");
+            if back
+                .show(ui, square(header.left_center()), colors)
+                .clicked()
+            {
+                commands.push(Command::Close);
+            }
+            title(ui, header, "About", colors);
+            about::show(ui, below, colors);
+            return commands;
+        }
         if self.view.is_settings {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             let back = Button::new(Label::Icon(icons::BACK), "Back");
@@ -1625,10 +1657,11 @@ impl App {
         };
         let menu = menu.show(ui, square(place), colors);
         Popup::from_toggle_button_response(&menu).show(|ui| {
-            let size = vec2(200.0, item_height(ui, MODES.len() + 1));
+            let size = vec2(200.0, item_height(ui, MODES.len() + 2));
             let modes = MODES.map(|mode| ("", mode_name(mode), Command::Act(Action::Mode(mode))));
             let settings = (icons::SETTINGS, "Settings", Command::Settings);
-            for (icon, name, item) in modes.into_iter().chain([settings]) {
+            let about = (icons::ABOUT, "About", Command::About);
+            for (icon, name, item) in modes.into_iter().chain([settings, about]) {
                 let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let button = Button::new(Label::Item(icon, name), name);
                 if button.show(ui, place, colors).clicked() {
