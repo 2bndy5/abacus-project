@@ -1415,10 +1415,10 @@ fn frames_come_as_often_as_needed() {
 }
 
 #[test]
-fn the_settings_tell_about_pedrom() {
+fn the_about_page_tells_about_pedrom() {
     let mut window = upright(pedrom());
     click(&mut window, "Menu");
-    click(&mut window, "Settings");
+    click(&mut window, "About");
     window
         .get_by_label("PedroM and its source")
         .click_accesskit();

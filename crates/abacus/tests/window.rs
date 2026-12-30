@@ -879,7 +879,8 @@ fn settings_change_what_they_name() {
     settle(&mut window);
     press(&mut window, Key::ArrowRight);
     assert_eq!(settings(&window).digits, 17);
-    window.get_by_label_contains("Text: Selawik");
+    press(&mut window, Key::Escape);
+    click(&mut window, &["Menu", "About"]);
     window
         .get_by_label("Full texts of their licenses")
         .scroll_to_me();
@@ -4129,6 +4130,24 @@ fn an_open_window_gets_new_rates_on_the_next_day() {
     window.run_steps(5);
     assert_eq!(delay(&window), Duration::MAX);
     assert_eq!(network.count(), 2);
+}
+
+#[test]
+fn the_about_page_links_the_project_and_funding() {
+    let mut window = window();
+    click(&mut window, &["Menu", "About"]);
+    for text in [
+        "Source code",
+        "GitHub Sponsors",
+        "PayPal",
+        "License of Selawik",
+        "PedroM and its source",
+        "Libraries and their licenses",
+        "Full texts of their licenses",
+    ] {
+        assert!(is_there(&window, text), "{text}");
+    }
+    click(&mut window, &["Back"]);
 }
 
 #[test]
