@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.5](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.4...abacus-app/v0.1.5) - 2026-12-30
+
+### 🚀 Added
+
+- Add about page in [#61](https://github.com/2bndy5/abacus-project/pull/61)
+
 ## [0.1.4](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.3...abacus-app/v0.1.4) - 2026-12-29
 
 ### 🚀 Added

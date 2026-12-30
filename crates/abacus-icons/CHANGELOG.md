@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.3](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.2...abacus-icons/v0.1.3) - 2026-12-30
+
+### 🚀 Added
+
+- Add about page in [#61](https://github.com/2bndy5/abacus-project/pull/61)
+
 ## [0.1.2](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.1...abacus-icons/v0.1.2) - 2026-12-27
 
 ### 🚀 Added
