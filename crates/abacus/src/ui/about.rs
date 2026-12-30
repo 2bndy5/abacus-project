@@ -57,7 +57,7 @@ fn fill(ui: &mut Ui, colors: &Colors) {
         "https://github.com/2bndy5/abacus-project",
     );
 
-    title(ui, "Fund");
+    title(ui, "Funding/Donation");
     for (name, url) in funding() {
         ui.hyperlink_to(RichText::new(name).font(fonts::text(13.0)), url);
     }
