@@ -36,6 +36,10 @@ ti-emu-m68k = "0.1.0"
 saturnus-core = "0.13.0"
 miniz_oxide = "0.9"
 
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3.2"
+
 # Only for the date of today.
 [dependencies.jiff]
 version = "1.1"

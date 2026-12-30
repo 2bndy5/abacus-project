@@ -10,7 +10,8 @@ const PEDROM_SOURCE: &str = "\
 Its source comes with the source of Abacus: https://github.com/2bndy5/abacus-project, in the folder \
 crates/abacus/assets/pedrom, as pedrom-src.tar.bz2.\n\n";
 const SELAWIK: &str = include_str!("../../assets/selawik-license.txt");
-const FUNDING: &str = include_str!("../../../../.github/FUNDING.yml");
+const GITHUB_FUNDING: &str = env!("ABACUS_FUNDING_GITHUB");
+const PAYPAL_FUNDING: &str = env!("ABACUS_FUNDING_PAYPAL");
 
 /// Draws the about page.
 pub fn show(ui: &mut Ui, rect: Rect, colors: &Colors) {
@@ -82,43 +83,11 @@ fn title(ui: &mut Ui, text: &str) {
 
 fn funding() -> Vec<(&'static str, String)> {
     let mut links = Vec::new();
-    for line in FUNDING.lines() {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        let value = value.split('#').next().unwrap_or("").trim();
-        if value.is_empty() {
-            continue;
-        }
-        match name {
-            "github" => links.push((
-                "GitHub Sponsors",
-                format!("https://github.com/sponsors/{value}"),
-            )),
-            "custom" => {
-                for url in custom_urls(value) {
-                    let name = if url.contains("paypal") {
-                        "PayPal"
-                    } else {
-                        "Sponsor"
-                    };
-                    links.push((name, url));
-                }
-            }
-            _ => {}
-        }
+    if !GITHUB_FUNDING.is_empty() {
+        links.push(("GitHub Sponsors", GITHUB_FUNDING.to_owned()));
+    }
+    if !PAYPAL_FUNDING.is_empty() {
+        links.push(("PayPal", PAYPAL_FUNDING.to_owned()));
     }
     links
-}
-
-fn custom_urls(value: &str) -> Vec<String> {
-    let value = value.trim().trim_start_matches('[').trim_end_matches(']');
-    value
-        .split(',')
-        .filter_map(|url| {
-            let url = url.trim().trim_matches('"').trim_matches('\'');
-            (!url.is_empty()).then(|| url.to_owned())
-        })
-        .collect()
 }
