@@ -862,6 +862,11 @@ fn settings_change_what_they_name() {
     assert_eq!(window.ctx.theme(), eframe::egui::Theme::Light);
     click(
         &mut window,
+        &["Use classic LCD colors for emulator screens"],
+    );
+    assert!(settings(&window).lcd);
+    click(
+        &mut window,
         &[
             "Accent: green",
             "Start in scientific mode",

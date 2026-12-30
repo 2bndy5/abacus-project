@@ -48,6 +48,13 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
     ];
     choices(ui, &mut new.theme, &themes, themes.len(), colors);
 
+    title(ui, "LCD decoration");
+    let lcd = [
+        ("Off", "Use the theme colors for emulator screens", false),
+        ("On", "Use classic LCD colors for emulator screens", true),
+    ];
+    choices(ui, &mut new.lcd, &lcd, lcd.len(), colors);
+
     title(ui, "Accent color");
     let (place, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     for (column, (name, accent)) in ACCENTS.into_iter().enumerate() {
