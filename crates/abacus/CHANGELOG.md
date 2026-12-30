@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.6](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.5...abacus-app/v0.1.6) - 2026-12-30
+
+### 🚀 Added
+
+- Use theme colors for emulator screens in [#63](https://github.com/2bndy5/abacus-project/pull/63)
+
 ## [0.1.5](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.4...abacus-app/v0.1.5) - 2026-12-30
 
 ### 🚀 Added
