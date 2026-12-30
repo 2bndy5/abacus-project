@@ -1222,7 +1222,7 @@ impl App {
                 None => rect.with_max_y(rect.top() + ti::HEADER),
             };
             commands.extend(self.header(ui, header, colors));
-            commands.extend(self.ti.draw(ui, rect, colors));
+            commands.extend(self.ti.draw(ui, rect, colors, self.session.settings().lcd));
             return commands;
         }
         if !is_small && self.session.mode() == Mode::HpCalculator {
@@ -1232,7 +1232,7 @@ impl App {
                 None => rect.with_max_y(rect.top() + hp::HEADER),
             };
             commands.extend(self.header(ui, header, colors));
-            commands.extend(self.hp.draw(ui, rect, colors));
+            commands.extend(self.hp.draw(ui, rect, colors, self.session.settings().lcd));
             return commands;
         }
         if !is_small && self.session.mode() == Mode::Date {

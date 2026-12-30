@@ -1071,7 +1071,7 @@ impl HpMode {
     }
 
     /// Draws the HP calculator (or start page when no ROM is loaded).
-    pub fn draw(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+    pub fn draw(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors, lcd: bool) -> Option<Command> {
         let Some(hp) = &mut self.hp else {
             let is_there = self.stage == Stage::Ready;
             let below = rect.with_min_y(rect.top() + hp::HEADER);
@@ -1118,7 +1118,7 @@ impl HpMode {
                 .flatten();
         };
         let places = hp::places(rect, hp.model());
-        hp::screen(ui, places.screen, hp, &mut self.picture);
+        hp::screen(ui, places.screen, hp, &mut self.picture, lcd, colors);
         let pressed = hp::keys(ui, &places, hp, &self.input.down(), colors);
         let command = if let Some(ambiguous) = &self.ambiguous {
             let buttons: Vec<(&str, HpCommand)> = ambiguous

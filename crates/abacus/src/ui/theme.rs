@@ -156,6 +156,11 @@ pub fn apply(ctx: &Context, settings: &Settings) -> Colors {
 mod tests {
     use super::*;
 
+    #[test]
+    fn lcd_decoration_is_off_by_default() {
+        assert!(!Settings::default().lcd);
+    }
+
     /// How bright a color is, and what tells it from others, both as the eye sees them.
     fn seen(color: Color32) -> (f32, [f32; 3]) {
         let [r, g, b, _] = egui::Rgba::from(color).to_array();

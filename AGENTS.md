@@ -9,7 +9,8 @@ before you change the crate.
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test                    # all crates, about a minute
+cargo test --no-fail-fast -- --color=always --skip pictures # the CI test command
+cargo test                    # all crates, including pictures
 cargo test -p abacus-cas      # one crate
 cargo run --release -p abacus-app
 ```

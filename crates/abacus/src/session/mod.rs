@@ -87,6 +87,8 @@ pub enum Theme {
 pub struct Settings {
     /// Which colors the window has.
     pub theme: Theme,
+    /// Whether emulator screens use their classic LCD decoration.
+    pub lcd: bool,
     /// The color of the equals key, in red, green and blue.
     pub accent: [u8; 3],
     /// The mode at the start. `None` is the one used last.
@@ -113,6 +115,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            lcd: false,
             accent: [0, 95, 184],
             start_mode: None,
             digits: 16,

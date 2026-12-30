@@ -278,6 +278,9 @@ pub struct Picture {
     texture: Option<TextureHandle>,
     pixels: Vec<bool>,
     is_sharp: bool,
+    lcd: bool,
+    on: Color32,
+    off: Color32,
 }
 
 fn picture_size(room: Vec2, pixels: [usize; 2], pixels_per_point: f32) -> (Vec2, bool) {
@@ -291,7 +294,7 @@ fn picture_size(room: Vec2, pixels: [usize; 2], pixels_per_point: f32) -> (Vec2,
 }
 
 /// Draws the HP calculator's LCD screen and its 6 hardware annunciators.
-pub fn screen(ui: &mut Ui, rect: Rect, hp: &Hp, picture: &mut Picture) {
+pub fn screen(ui: &mut Ui, rect: Rect, hp: &Hp, picture: &mut Picture, lcd: bool, colors: &Colors) {
     let fb = hp.screen();
     let width = fb.pixels.width();
     let height = fb.pixels.height();
@@ -299,10 +302,21 @@ pub fn screen(ui: &mut Ui, rect: Rect, hp: &Hp, picture: &mut Picture) {
     let pixels_per_point = ui.ctx().pixels_per_point();
     let lcd_room = rect.size() - BORDER - vec2(0.0, ANNUNCIATOR_HEIGHT);
     let (points, is_sharp) = picture_size(lcd_room, [width, height], pixels_per_point);
-    if picture.texture.is_none() || picture.is_sharp != is_sharp || picture.pixels != flat {
+    let (off, on) = if lcd {
+        (LIGHT, DARK)
+    } else {
+        (colors.background, colors.text)
+    };
+    if picture.texture.is_none()
+        || picture.is_sharp != is_sharp
+        || picture.pixels != flat
+        || picture.lcd != lcd
+        || picture.off != off
+        || picture.on != on
+    {
         let colors: Vec<Color32> = flat
             .iter()
-            .map(|&on| if on { DARK } else { LIGHT })
+            .map(|&is_on| if is_on { on } else { off })
             .collect();
         let image = ColorImage::new([width, height], colors);
         let options = if is_sharp {
@@ -318,19 +332,55 @@ pub fn screen(ui: &mut Ui, rect: Rect, hp: &Hp, picture: &mut Picture) {
             }
         }
         picture.is_sharp = is_sharp;
+        picture.lcd = lcd;
+        picture.off = off;
+        picture.on = on;
         picture.pixels = flat;
     }
     let response = ui.interact(rect, ui.scope_id().with("hp-screen"), Sense::hover());
     response
         .widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, "Screen of the calculator"));
-    blank(ui, rect);
+    blank(ui, rect, lcd, colors);
 
     let inner = rect.shrink2(BORDER / 2.0);
     let (ann_row, pixel_area) = inner.split_top_bottom_at_y(inner.top() + ANNUNCIATOR_HEIGHT);
     // Align annunciators to the rendered LCD width.
     let ann_width = points.x.max(120.0).min(ann_row.width());
     let ann_rect = Rect::from_center_size(ann_row.center(), vec2(ann_width, ANNUNCIATOR_HEIGHT));
-    draw_annunciators(ui, ann_rect, hp.model(), fb.annunciators);
+    if lcd {
+        draw_annunciators(ui, ann_rect, hp.model(), fb.annunciators);
+    } else {
+        let font = super::fonts::semibold(9.5);
+        let items: &[(&str, bool)] = if hp.model().is_single_shift() {
+            &[
+                ("⇧", fb.annunciators.left_shift),
+                ("α", fb.annunciators.alpha),
+                ("!", fb.annunciators.alert),
+                ("BUSY", fb.annunciators.busy),
+                ("⇆", fb.annunciators.transmitting),
+            ]
+        } else {
+            &[
+                ("L⇧", fb.annunciators.left_shift),
+                ("R⇧", fb.annunciators.right_shift),
+                ("α", fb.annunciators.alpha),
+                ("!", fb.annunciators.alert),
+                ("BUSY", fb.annunciators.busy),
+                ("⇆", fb.annunciators.transmitting),
+            ]
+        };
+        let width = ann_rect.width() / items.len() as f32;
+        for (index, &(glyph, is_on)) in items.iter().enumerate() {
+            let x = ann_rect.left() + (index as f32 + 0.5) * width;
+            ui.painter().text(
+                pos2(x, ann_rect.center().y),
+                Align2::CENTER_CENTER,
+                glyph,
+                font.clone(),
+                if is_on { colors.text } else { colors.dim },
+            );
+        }
+    }
 
     if let Some(texture) = &picture.texture {
         let corner = pixel_area.center() - points / 2.0;
@@ -378,8 +428,9 @@ fn draw_annunciators(ui: &Ui, rect: Rect, model: HpModel, ann: saturnus_core::An
 }
 
 /// Draws a blank LCD bezel.
-pub fn blank(ui: &Ui, rect: Rect) {
-    ui.painter().rect_filled(rect, 6.0, LIGHT);
+pub fn blank(ui: &Ui, rect: Rect, lcd: bool, colors: &Colors) {
+    ui.painter()
+        .rect_filled(rect, 6.0, if lcd { LIGHT } else { colors.background });
 }
 
 /// Shift colors tailored to each model while keeping strong Fluent contrast.

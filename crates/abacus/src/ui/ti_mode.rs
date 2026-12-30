@@ -964,7 +964,7 @@ impl TiMode {
     }
 
     /// Draws everything below the title. Returns what was pressed there.
-    pub fn draw(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+    pub fn draw(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors, lcd: bool) -> Option<Command> {
         let places = ti::places(rect);
         let Some(ti) = &mut self.ti else {
             // Loading takes a moment. A page that goes away at once would only flicker.
@@ -987,7 +987,7 @@ impl TiMode {
                 .then(|| ti_menu::start(ui, below, message, colors))
                 .flatten();
         };
-        ti::screen(ui, places.screen, ti, &mut self.picture);
+        ti::screen(ui, places.screen, ti, &mut self.picture, lcd, colors);
         let pressed = ti::keys(ui, &places, ti, self.input.down(), colors);
         let command = if let Some(question) = &self.question {
             let [text, yes] = question.texts();

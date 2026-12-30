@@ -124,6 +124,9 @@ pub struct Picture {
     texture: Option<TextureHandle>,
     pixels: Vec<u8>,
     is_sharp: bool,
+    lcd: bool,
+    on: Color32,
+    off: Color32,
 }
 
 /// The size of the picture in a screen, and whether its pixels are whole pixels of the monitor.
@@ -139,18 +142,26 @@ fn picture_size(screen: Vec2, pixels: [usize; 2], pixels_per_point: f32) -> (Vec
 }
 
 /// Draws the calculator's screen.
-pub fn screen(ui: &mut Ui, rect: Rect, ti: &Ti, picture: &mut Picture) {
+pub fn screen(ui: &mut Ui, rect: Rect, ti: &Ti, picture: &mut Picture, lcd: bool, colors: &Colors) {
     let display = ti.screen();
     let geometry = display.geometry();
     let size = [geometry.width, geometry.height];
     let pixels_per_point = ui.ctx().pixels_per_point();
     let (points, is_sharp) = picture_size(rect.size(), size, pixels_per_point);
+    let (off, on) = if lcd {
+        (LIGHT, DARK)
+    } else {
+        (colors.background, colors.text)
+    };
     if picture.texture.is_none()
         || picture.is_sharp != is_sharp
         || picture.pixels != display.pixels()
+        || picture.lcd != lcd
+        || picture.off != off
+        || picture.on != on
     {
         let colors = display.pixels().iter();
-        let colors = colors.map(|&pixel| if pixel == 0 { LIGHT } else { DARK });
+        let colors = colors.map(|&pixel| if pixel == 0 { off } else { on });
         let image = ColorImage::new(size, colors.collect());
         let options = if is_sharp {
             TextureOptions::NEAREST
@@ -165,13 +176,16 @@ pub fn screen(ui: &mut Ui, rect: Rect, ti: &Ti, picture: &mut Picture) {
             }
         }
         picture.is_sharp = is_sharp;
+        picture.lcd = lcd;
+        picture.off = off;
+        picture.on = on;
         picture.pixels.clear();
         picture.pixels.extend(display.pixels());
     }
     let response = ui.interact(rect, ui.scope_id().with("ti-screen"), Sense::hover());
     let name = "Screen of the calculator";
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, name));
-    blank(ui, rect);
+    blank(ui, rect, lcd, colors);
     if let Some(texture) = &picture.texture {
         let corner = rect.center() - points / 2.0;
         let corner = (corner.to_vec2() * pixels_per_point).round() / pixels_per_point;
@@ -183,8 +197,9 @@ pub fn screen(ui: &mut Ui, rect: Rect, ti: &Ti, picture: &mut Picture) {
 }
 
 /// Draws a screen that shows nothing.
-pub fn blank(ui: &Ui, rect: Rect) {
-    ui.painter().rect_filled(rect, 6.0, LIGHT);
+pub fn blank(ui: &Ui, rect: Rect, lcd: bool, colors: &Colors) {
+    ui.painter()
+        .rect_filled(rect, 6.0, if lcd { LIGHT } else { colors.background });
 }
 
 /// The modifier that a key gives, with its color.
