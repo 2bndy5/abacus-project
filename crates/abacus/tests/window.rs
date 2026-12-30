@@ -879,7 +879,8 @@ fn settings_change_what_they_name() {
     settle(&mut window);
     press(&mut window, Key::ArrowRight);
     assert_eq!(settings(&window).digits, 17);
-    window.get_by_label_contains("Text: Selawik");
+    press(&mut window, Key::Escape);
+    click(&mut window, &["Menu", "About"]);
     window
         .get_by_label("Full texts of their licenses")
         .scroll_to_me();

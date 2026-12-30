@@ -10,8 +10,8 @@ const PEDROM_SOURCE: &str = "\
 Its source comes with the source of Abacus: https://github.com/2bndy5/abacus-project, in the folder \
 crates/abacus/assets/pedrom, as pedrom-src.tar.bz2.\n\n";
 const SELAWIK: &str = include_str!("../../assets/selawik-license.txt");
-const GITHUB_FUNDING: &str = env!("ABACUS_FUNDING_GITHUB");
-const PAYPAL_FUNDING: &str = env!("ABACUS_FUNDING_PAYPAL");
+const GITHUB_FUNDING: &str = "https://github.com/sponsors/2bndy5";
+const PAYPAL_FUNDING: &str = "https://www.paypal.me/Brendan884";
 
 /// Draws the about page.
 pub fn show(ui: &mut Ui, rect: Rect, colors: &Colors) {

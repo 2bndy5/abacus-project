@@ -7,12 +7,6 @@ use std::{env, error::Error, fs, path::Path};
 #[path = "src/logo.rs"]
 mod logo;
 
-#[derive(serde::Deserialize)]
-struct Funding {
-    github: Option<String>,
-    custom: Option<Vec<String>>,
-}
-
 /// The sizes that Windows shows, from lists to large tiles.
 const SIZES: [i32; 7] = [16, 20, 24, 32, 48, 64, 256];
 
@@ -22,23 +16,6 @@ const GROUP_OF_ICONS: u16 = 14;
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=src/logo.rs");
-    let funding = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../.github/FUNDING.yml");
-    println!("cargo::rerun-if-changed={}", funding.display());
-    let funding = fs::read_to_string(funding)?;
-    let funding: Funding = serde_saphyr::from_str(&funding)?;
-    let github = funding
-        .github
-        .filter(|name| !name.is_empty())
-        .map(|name| format!("https://github.com/sponsors/{name}"))
-        .unwrap_or_default();
-    let paypal = funding
-        .custom
-        .unwrap_or_default()
-        .into_iter()
-        .find(|url| url.contains("paypal"))
-        .unwrap_or_default();
-    println!("cargo::rustc-env=ABACUS_FUNDING_GITHUB={github}");
-    println!("cargo::rustc-env=ABACUS_FUNDING_PAYPAL={paypal}");
     let target = |name: &str| env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
     if target("OS") == "windows" && target("ENV") == "msvc" {
         let file = Path::new(&env::var("OUT_DIR")?).join("abacus.res");

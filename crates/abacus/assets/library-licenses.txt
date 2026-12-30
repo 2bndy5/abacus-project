@@ -1790,6 +1790,8 @@ MIT License
 
 Copyright (c) 2026 James Bergamin
 
+This repository contains code generated in whole or in part by AI systems
+under human supervision. See AI_NOTICE for details.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
