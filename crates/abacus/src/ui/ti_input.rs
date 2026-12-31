@@ -3,7 +3,7 @@
 use super::ti::Places;
 use super::{Command, shortcut};
 use crate::session::Mode;
-use crate::ti::Ti;
+use crate::ti::{Ti, keys::is_wide};
 use eframe::egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase,
 };
@@ -201,15 +201,11 @@ impl TiInput {
             self.use_shift();
             return None;
         }
-        let further = [
-            (Key::F6, KeyMask::F1),
-            (Key::F7, KeyMask::F2),
-            (Key::F8, KeyMask::F3),
-        ];
-        if let Some((_, key)) = further.into_iter().find(|&(other, _)| other == key) {
+        let is_wide = is_wide(ti.model());
+        if let Some((key, modifier)) = with_modifier(key, is_wide) {
             self.use_shift();
-            ti.type_key(key, Some(Modifier::Second));
-        } else if let Some(mask) = named(key) {
+            ti.type_key(key, Some(modifier));
+        } else if let Some(mask) = named(key, is_wide) {
             if modifiers.shift {
                 self.shift = Shift::Held;
                 ti.hold(self.down());
@@ -226,8 +222,19 @@ fn key_at(places: &Places, pos: Pos2) -> KeyMask {
     key.map_or(KeyMask::empty(), |(key, _)| key.mask)
 }
 
+/// The calculator's key for one that needs a modifier there.
+fn with_modifier(key: Key, is_wide: bool) -> Option<(KeyMask, Modifier)> {
+    Some(match key {
+        Key::Home if is_wide => (KeyMask::Q, Modifier::Diamond),
+        Key::F6 if !is_wide => (KeyMask::F1, Modifier::Second),
+        Key::F7 if !is_wide => (KeyMask::F2, Modifier::Second),
+        Key::F8 if !is_wide => (KeyMask::F3, Modifier::Second),
+        _ => return None,
+    })
+}
+
 /// The calculator's key for one that types no character.
-fn named(key: Key) -> Option<KeyMask> {
+fn named(key: Key, is_wide: bool) -> Option<KeyMask> {
     Some(match key {
         Key::Enter => KeyMask::ENTER,
         Key::Escape => KeyMask::ESC,
@@ -244,8 +251,12 @@ fn named(key: Key) -> Option<KeyMask> {
         Key::F3 => KeyMask::F3,
         Key::F4 => KeyMask::F4,
         Key::F5 => KeyMask::F5,
+        Key::F6 if is_wide => KeyMask::F6,
+        Key::F7 if is_wide => KeyMask::F7,
+        Key::F8 if is_wide => KeyMask::F8,
         Key::PageUp => KeyMask::SECOND,
         Key::PageDown => KeyMask::DIAMOND,
+        Key::Insert if is_wide => KeyMask::HAND,
         Key::Insert => KeyMask::ALPHA,
         _ => return None,
     })

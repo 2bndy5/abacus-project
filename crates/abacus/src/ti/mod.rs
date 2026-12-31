@@ -57,11 +57,12 @@ pub fn model_from_id(id: &str) -> Option<CalculatorModel> {
 }
 
 /// The keys that change what the next key does.
-const MODIFIERS: [(KeyMask, Modifier); 4] = [
+const MODIFIERS: [(KeyMask, Modifier); 5] = [
     (KeyMask::SECOND, Modifier::Second),
     (KeyMask::DIAMOND, Modifier::Diamond),
     (KeyMask::SHIFT, Modifier::Shift),
     (KeyMask::ALPHA, Modifier::Alpha),
+    (KeyMask::HAND, Modifier::Hand),
 ];
 
 /// How often the window has to be drawn.
@@ -485,10 +486,18 @@ impl Ti {
                     (Some(Modifier::Alpha), Some(Modifier::AlphaLock))
                         | (Some(Modifier::Shift), Some(Modifier::CapitalLock))
                 );
-            let key_of = |modifier: Modifier| {
-                let found = MODIFIERS.iter().find(|(_, other)| *other == modifier);
-                // Both locks end with alpha too.
-                found.map_or(KeyMask::ALPHA, |&(key, _)| key)
+            // Both locks end with alpha too. PedroM takes the hand for alpha where there is none.
+            let alpha = if keys::is_wide(self.model()) {
+                KeyMask::HAND
+            } else {
+                KeyMask::ALPHA
+            };
+            let key_of = |modifier: Modifier| match modifier {
+                Modifier::Second => KeyMask::SECOND,
+                Modifier::Diamond => KeyMask::DIAMOND,
+                Modifier::Shift => KeyMask::SHIFT,
+                Modifier::Hand => KeyMask::HAND,
+                Modifier::Alpha | Modifier::AlphaLock | Modifier::CapitalLock => alpha,
             };
             match (active, needed) {
                 _ if is_right => {}

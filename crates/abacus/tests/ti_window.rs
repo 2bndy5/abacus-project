@@ -4,7 +4,7 @@
 use abacus::session::{Action, Mode, Session, Settings, Theme};
 use abacus::start::Start;
 use abacus::ti::store::Store;
-use abacus::ti::{Pace, Ti, keys};
+use abacus::ti::{MODELS, Pace, Ti, keys};
 use abacus::ui::App;
 use eframe::egui::{
     Context, DroppedFile, Event, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, Rect,
@@ -24,9 +24,14 @@ type Window = Harness<'static, App>;
 
 /// PedroM, started and waiting.
 fn pedrom() -> Ti {
-    static STATE: OnceLock<Vec<u8>> = OnceLock::new();
-    let state = STATE.get_or_init(|| {
-        let mut ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+    pedrom_as(CalculatorModel::Ti89)
+}
+
+fn pedrom_as(model: CalculatorModel) -> Ti {
+    static STATES: [OnceLock<Vec<u8>>; 4] = [const { OnceLock::new() }; 4];
+    let index = MODELS.iter().position(|&other| other == model).unwrap();
+    let state = STATES[index].get_or_init(|| {
+        let mut ti = Ti::pedrom(model).unwrap();
         ti.run(5.0, || true);
         for character in "12+34*5".chars() {
             ti.type_character(character);
@@ -35,7 +40,7 @@ fn pedrom() -> Ti {
         ti.run(3.0, || true);
         ti.state()
     });
-    let mut ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+    let mut ti = Ti::pedrom(model).unwrap();
     ti.load(state).unwrap();
     ti.run(0.1, || true);
     ti
@@ -370,17 +375,30 @@ fn ti(window: &Window) -> &Ti {
 
 /// The screen above the status line, without the cursor, which blinks.
 fn still(ti: &Ti) -> Vec<Vec<bool>> {
-    let rows = ti.screen().pixels().chunks(160).take(90);
+    let width = ti.screen().geometry().width;
+    let rows = ti.screen().pixels().chunks(width).take(90);
     let rows = rows.map(|row| row.iter().map(|&pixel| pixel != 0).collect::<Vec<_>>());
     let is_cursor = |row: &Vec<bool>| row.iter().filter(|&&is_dark| is_dark).count() == 6;
     let rows = rows.map(|row| {
         if is_cursor(&row) {
-            vec![false; 160]
+            vec![false; width]
         } else {
             row
         }
     });
     rows.collect()
+}
+
+/// Waits until the window shows the same as this calculator, whose cursor stands still.
+fn comes_to(window: &mut Window, expected: &Ti) {
+    let expected = still(expected);
+    for _ in 0..20 {
+        if still(ti(window)) == expected {
+            return;
+        }
+        wait(window, 0.1);
+    }
+    panic!("the screens differ");
 }
 
 /// What the screen shows after these keys. A letter comes with alpha before it.
@@ -638,6 +656,51 @@ fn further_function_keys_need_second() {
     expected.run(1.0, || true);
     wait(&mut window, 1.0);
     assert!(still(ti(&window)) == still(&expected));
+}
+
+#[test]
+fn computer_keys_of_the_wide_models() {
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        let mut window = upright(pedrom_as(model));
+        for (key, mask) in [
+            (Key::F1, KeyMask::F1),
+            (Key::F6, KeyMask::F6),
+            (Key::F7, KeyMask::F7),
+            (Key::F8, KeyMask::F8),
+            (Key::Insert, KeyMask::HAND),
+            (Key::Enter, KeyMask::ENTER),
+        ] {
+            window.event(key_event(key, true, false, Modifiers::NONE));
+            window.step();
+            assert_eq!(ti(&window).held(), mask, "{key:?}");
+            window.event(key_event(key, false, false, Modifiers::NONE));
+            window.step();
+            assert_eq!(ti(&window).held(), KeyMask::empty(), "{key:?}");
+        }
+        let mut window = upright(pedrom_as(model));
+        press(&mut window, Key::Home);
+        wait(&mut window, 1.0);
+        let mut expected = pedrom_as(model);
+        expected.type_key(KeyMask::Q, Some(Modifier::Diamond));
+        expected.run(1.0, || true);
+        comes_to(&mut window, &expected);
+        // Letters need no page.
+        let mut window = upright(pedrom_as(model));
+        window.event(Event::Text("q Q7".into()));
+        wait(&mut window, 2.0);
+        let mut expected = pedrom_as(model);
+        for key in [
+            KeyMask::Q,
+            KeyMask::SPACE,
+            KeyMask::SHIFT,
+            KeyMask::Q,
+            KeyMask::D7,
+        ] {
+            expected.tap(key);
+            expected.run(0.3, || true);
+        }
+        comes_to(&mut window, &expected);
+    }
 }
 
 #[test]

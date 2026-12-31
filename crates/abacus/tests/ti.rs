@@ -435,6 +435,126 @@ fn typed_text_arrives_as_it_was_typed() {
     }
 }
 
+/// The screen while the cursor, which can stand beside text, is not there.
+fn without_cursor(ti: &mut Ti) -> String {
+    let screens = (0..12).map(|_| {
+        ti.run(0.1, || true);
+        still(ti)
+    });
+    let dark = |screen: &String| screen.matches('#').count();
+    screens.min_by_key(dark).unwrap()
+}
+
+const WIDE: [CalculatorModel; 2] = [CalculatorModel::Ti92Plus, CalculatorModel::TiV200];
+
+#[test]
+fn wide_models_type_what_is_typed() {
+    // PedroM has none of the signs on letters.
+    let texts = [
+        "abcdefghijklmnopqrstuvwxyz",
+        "ABC xYz Qq",
+        "0123.,()=+-*/^{}[]\\<>",
+    ];
+    for (model, name) in WIDE.into_iter().zip(["ti92plus", "v200"]) {
+        for (number, text) in texts.into_iter().enumerate() {
+            let mut plain = started(model);
+            type_in(&mut plain, text);
+            assert_screen(&plain, &format!("typed-{name}-{number}"));
+            let expected = without_cursor(&mut plain);
+            for before in [
+                KeyMask::HAND,
+                KeyMask::SECOND,
+                KeyMask::DIAMOND,
+                KeyMask::SHIFT,
+            ] {
+                let mut ti = started(model);
+                ti.tap(before);
+                ti.run(0.3, || true);
+                assert!(ti.active().is_some());
+                type_in(&mut ti, text);
+                assert_eq!(
+                    without_cursor(&mut ti),
+                    expected,
+                    "{model} {text} {before:?}"
+                );
+                assert_eq!(ti.active(), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_held_hand_is_active() {
+    let mut ti = started(CalculatorModel::TiV200);
+    ti.hold(KeyMask::HAND);
+    ti.run(0.2, || true);
+    assert_eq!(ti.active(), Some(Modifier::Hand));
+}
+
+/// The systems of `TI_92_PLUS_ROM` and `TI_V200_ROM`, at rest on the home screen.
+fn wide_systems_of_ti() -> impl Iterator<Item = Ti> {
+    ["TI_92_PLUS_ROM", "TI_V200_ROM"].into_iter().map(|name| {
+        let file = std::env::var_os(name).unwrap();
+        let mut ti = Ti::open(std::fs::read(file).unwrap().into()).unwrap();
+        ti.run(45.0, || true);
+        ti.type_key(KeyMask::ESC, None);
+        ti.type_key(KeyMask::Q, Some(Modifier::Diamond));
+        ti.run(3.0, || true);
+        ti.tap(KeyMask::CLEAR);
+        ti.run(0.5, || true);
+        assert_eq!(ti.pace(), Pace::Waiting);
+        ti
+    })
+}
+
+/// The rows of the entry line, while the cursor is not there.
+fn entry(ti: &mut Ti) -> String {
+    let screens = (0..12).map(|_| {
+        ti.run(0.1, || true);
+        let screen = picture(ti);
+        let lines = screen.lines().skip(108).take(13);
+        lines.collect::<Vec<_>>().join("\n")
+    });
+    let dark = |screen: &String| screen.matches('#').count();
+    screens.min_by_key(dark).unwrap()
+}
+
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn the_wide_systems_of_ti_type_too() {
+    for mut ti in wide_systems_of_ti() {
+        let model = ti.model();
+        let start = ti.state();
+        type_in(&mut ti, "aQ7(,[|\"b");
+        let plain = entry(&mut ti);
+        for before in [
+            KeyMask::HAND,
+            KeyMask::SECOND,
+            KeyMask::DIAMOND,
+            KeyMask::SHIFT,
+        ] {
+            ti.load(&start).unwrap();
+            ti.tap(before);
+            ti.run(0.3, || true);
+            assert!(ti.active().is_some(), "{model} {before:?}");
+            type_in(&mut ti, "aQ7(,[|\"b");
+            assert_eq!(entry(&mut ti), plain, "{model} {before:?}");
+        }
+        // Each character writes something of its own.
+        let mut all = std::collections::HashMap::new();
+        let characters = ('!'..='~').filter(|&other| !"$%`~'*/-".contains(other));
+        let characters: Vec<_> = characters.chain("π∞°θ∠≠≤≥√∫×÷−′Σ▸©ß".chars()).collect();
+        for &character in &characters {
+            ti.load(&start).unwrap();
+            // Between letters, no sign starts with the last answer.
+            type_in(&mut ti, &format!("a{character}b"));
+            let same = all.insert(entry(&mut ti), character);
+            assert_eq!(same, None, "{model} {character}\n{}", entry(&mut ti));
+        }
+        assert_eq!(all.len(), characters.len());
+    }
+}
+
 #[test]
 fn only_so_much_text_waits() {
     let mut ti = ti89();
@@ -758,9 +878,9 @@ enum Doing {
 
 fn doing() -> impl Strategy<Value = Doing> {
     prop_oneof![
-        3 => (0..50usize).prop_map(Doing::Hold),
+        3 => (0..77usize).prop_map(Doing::Hold),
         2 => Just(Doing::LetGo),
-        3 => (0..50usize).prop_map(Doing::Tap),
+        3 => (0..77usize).prop_map(Doing::Tap),
         4 => any::<char>().prop_map(Doing::Type),
         4 => proptest::char::range(' ', '~').prop_map(Doing::Type),
         6 => (0.0..0.2).prop_map(Doing::Run),
@@ -774,10 +894,11 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, cases: 48, ..ProptestConfig::default() })]
 
     #[test]
-    fn nothing_crashes_it(all in proptest::collection::vec(doing(), 1..40)) {
-        let mut ti = ti89();
+    fn nothing_crashes_it(model in 0..MODELS.len(), all in proptest::collection::vec(doing(), 1..40)) {
+        let model = MODELS[model];
+        let mut ti = started(model);
         let state = ti.state();
-        let key = |index: usize| keys::all(CalculatorModel::Ti89).nth(index).unwrap().mask;
+        let key = |index: usize| keys::all(model).nth(index % keys::all(model).count()).unwrap().mask;
         let mut held = KeyMask::empty();
         for doing in all {
             match doing {
