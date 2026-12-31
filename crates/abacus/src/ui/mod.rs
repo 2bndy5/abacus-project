@@ -998,7 +998,8 @@ fn typed(text: &str, mode: Mode) -> Command {
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
-        ")" => Action::Edit(Edit::Close),
+        // The REPL explains one without a partner.
+        ")" if mode != Mode::Repl => Action::Edit(Edit::Close),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
     })
 }
@@ -1760,6 +1761,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Converter => "Converter",
         Mode::TiCalculator => "TI calculator",
         Mode::HpCalculator => "HP calculator",
+        Mode::Repl => "REPL",
     }
 }
 

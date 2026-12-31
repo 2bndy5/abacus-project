@@ -4674,3 +4674,40 @@ fn pictures_of_currencies() {
         all.extend_harness(&mut window);
     }
 }
+
+/// A window in the REPL, after something was typed. `=` is the equals key.
+fn repl(text: &str) -> Window {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, text);
+    window
+}
+
+#[test]
+fn an_extra_bracket_can_be_typed_in_the_repl() {
+    let mut window = repl("2)=");
+    assert_eq!(line(&window), "2)");
+    let Shown::Mistake(mistake) = window.state().session().shown() else {
+        panic!("{:?}", window.state().session().shown());
+    };
+    assert_eq!(mistake.message, "This bracket has no partner");
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "1=)");
+    assert_eq!(line(&window), ")");
+    // The other modes keep their rule.
+    act(&mut window, Action::Mode(Mode::Standard));
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "2)");
+    assert_eq!(line(&window), "2");
+}
+
+#[test]
+fn keys_wait_for_the_answer_in_the_repl() {
+    let window = repl("5!=*2=");
+    let session = window.state().session();
+    let lines: Vec<_> = (session.pairs().into_iter())
+        .map(|(_, entry)| entry.line.as_str())
+        .collect();
+    assert_eq!(lines, ["5!", "ans×2"]);
+    assert_eq!((line(&window), answer(&window)), ("".into(), "240".into()));
+}

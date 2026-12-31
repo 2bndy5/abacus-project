@@ -1262,3 +1262,189 @@ fn the_speed_of_the_ti_calculator_is_kept() {
     let text = text.replacen("ti_speed:1", "ti_speed:7", 1);
     assert_eq!(Session::from_text(&text).settings().ti_speed, 1);
 }
+
+/// Types something in the REPL.
+fn repl(typed: &str) -> Keys {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Repl));
+    keys.type_in(typed);
+    keys
+}
+
+/// The lines that the REPL shows, and their answers.
+fn pairs(keys: &Keys) -> Vec<(String, String)> {
+    let pairs = keys.0.pairs().into_iter();
+    pairs
+        .map(|(_, entry)| (entry.line.clone(), entry.answer.text().unwrap().clone()))
+        .collect()
+}
+
+fn pair(line: &str, answer: &str) -> (String, String) {
+    (line.into(), answer.into())
+}
+
+#[test]
+fn the_repl_empties_the_line_after_an_answer() {
+    let keys = repl("1÷3+1÷6=");
+    assert_eq!(keys.line(), "");
+    assert_eq!(pairs(&keys), [pair("1÷3+1÷6", "1/2")]);
+    assert_eq!(keys.0.copy().as_deref(), Some("1/2"));
+}
+
+#[test]
+fn an_operator_goes_on_from_the_answer() {
+    for (typed, line) in [
+        ("×2", "ans×2"),
+        ("-1", "ans-1"),
+        ("!", "ans!"),
+        ("^2", "ans^2"),
+        ("2", "2"),
+        ("(", "("),
+    ] {
+        assert_eq!(repl("5!=").type_in(typed).line(), line, "{typed}");
+    }
+    let mut keys = repl("5!=");
+    keys.act(Action::Edit(Call("sin")));
+    assert_eq!(keys.line(), "sin(ans)");
+    assert_eq!(repl("5!=×2=").forms().0, "240");
+}
+
+#[test]
+fn after_escape_a_minus_is_a_sign() {
+    for clear in [Clear, ClearEntry] {
+        let mut keys = repl("5!=");
+        keys.act(Action::Edit(clear));
+        assert_eq!(*keys.0.shown(), Shown::Nothing);
+        assert_eq!(keys.type_in("-1").line(), "-1");
+        // The answer still has its name.
+        keys.type_in("+ans=");
+        assert_eq!(pairs(&keys)[1], pair("-1+ans", "119"));
+    }
+}
+
+#[test]
+fn a_mistake_stays_in_the_repl() {
+    let typed = "1÷(2-2)+5=";
+    let mut repl = repl(typed);
+    let standard = keys(typed);
+    assert_eq!(repl.line(), "1÷(2-2)+5");
+    assert_eq!(repl.mistake(), standard.mistake());
+    assert_eq!(repl.0.line().selection(), standard.0.line().selection());
+    assert_eq!(pairs(&repl), []);
+    repl.act(Action::Edit(Clear));
+    repl.type_in("1+1=");
+    assert_eq!(pairs(&repl), [pair("1+1", "2")]);
+}
+
+#[test]
+fn the_repl_shares_what_it_knows() {
+    for (first, second) in [
+        (Mode::Scientific, Mode::Repl),
+        (Mode::Repl, Mode::Scientific),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Mode(first));
+        keys.type_in("2+3=");
+        keys.act(Action::Memory(MemoryKey::Store));
+        keys.act(Action::Mode(second));
+        keys.type_in("×2=");
+        let expected = [pair("2+3", "5"), pair("ans×2", "10")];
+        assert_eq!(pairs(&keys), expected, "{second:?}");
+        keys.act(Action::Memory(MemoryKey::Recall(0)));
+        keys.type_in("+1=");
+        assert_eq!(pairs(&keys)[2], pair("m1+1", "6"), "{second:?}");
+    }
+}
+
+#[test]
+fn the_repl_leaves_out_other_lines() {
+    let mut keys = keys("1+2=");
+    for mode in [Mode::Programmer, Mode::Converter] {
+        keys.act(Action::Mode(mode));
+        keys.type_in("7=");
+    }
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.0.history().len(), 3);
+    assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+}
+
+#[test]
+fn without_a_history_the_latest_pair_stays() {
+    for remove in [Action::ClearHistory, Action::Change(Settings::default())] {
+        let mut keys = repl("");
+        keys.act(Action::Change(Settings {
+            history_limit: 0,
+            ..Settings::default()
+        }));
+        keys.type_in("1+1=2+2=");
+        assert_eq!(pairs(&keys), [pair("2+2", "4")]);
+        assert_eq!(keys.0.pairs()[0].0, None);
+        // From now on there may be a history again, but this one is not in it.
+        keys.act(remove);
+        assert_eq!(pairs(&keys), []);
+    }
+}
+
+#[test]
+fn leaving_the_repl_shows_the_last_line() {
+    let mut keys = repl("1+2=");
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.line(), "1+2");
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "");
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.type_in("+1").line(), "ans+1");
+    // What is being typed goes along.
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "ans+1");
+
+    let mut keys = repl("1+2=");
+    keys.act(Action::ClearHistory);
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!((keys.line(), keys.0.shown()), ("", &Shown::Nothing));
+}
+
+#[test]
+fn a_finished_line_is_not_in_the_input_too() {
+    let mut keys = keys("1+2=");
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "");
+    assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+}
+
+#[test]
+fn a_finished_line_of_the_converter_stays() {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Converter));
+    keys.type_in("5=");
+    for mode in [Mode::Repl, Mode::Standard, Mode::Repl] {
+        keys.act(Action::Mode(mode));
+        assert_eq!(keys.line(), "5", "{mode:?}");
+        assert_eq!(pairs(&keys), []);
+    }
+}
+
+#[test]
+fn changing_the_mode_during_a_calculation_loses_nothing() {
+    for (from, to, line) in [
+        (Mode::Standard, Mode::Repl, ""),
+        (Mode::Repl, Mode::Standard, "1+2"),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Mode(from));
+        keys.type_in("1+2");
+        let job = keys.0.act(Action::Equals).unwrap();
+        keys.act(Action::Mode(to));
+        assert_eq!(keys.line(), "1+2");
+        keys.0.finish(calculate(&job));
+        assert_eq!(keys.line(), line, "{to:?}");
+        assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+        assert_eq!(keys.0.history().len(), 1);
+        // Also with a third mode in between.
+        for mode in [Mode::Programmer, Mode::Repl] {
+            keys.act(Action::Mode(mode));
+        }
+        assert_eq!(keys.line(), "", "{to:?}");
+    }
+}

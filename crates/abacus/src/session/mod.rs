@@ -67,6 +67,8 @@ pub enum Mode {
     HpCalculator,
     /// The time between dates, in a form.
     Date,
+    /// The finished lines, with the next one below them.
+    Repl,
 }
 
 /// Which colors the window has.
@@ -247,6 +249,16 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// The main form, as text that can be typed back.
+    pub fn text(&self) -> Option<&String> {
+        let decimal = self.decimal.as_ref().map(|decimal| &decimal.text);
+        if self.decimal_first {
+            decimal.or(self.exact.as_ref())
+        } else {
+            self.exact.as_ref().or(decimal)
+        }
+    }
+
     /// The exact value.
     pub fn value(&self) -> Value {
         Value {
@@ -277,16 +289,7 @@ impl Entry {
     /// Whether both are the same calculation.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Exact(a), Self::Exact(b)) => {
-                // The unit of the answer makes no difference, but that of the line does.
-                let from =
-                    |entry: &ExactEntry| entry.converted.as_ref().map(|converted| converted.0.from);
-                a.line == b.line
-                    && a.known == b.known
-                    && a.answer.angle == b.answer.angle
-                    && from(a) == from(b)
-                    && a.rates == b.rates
-            }
+            (Self::Exact(a), Self::Exact(b)) => a.is_same(b),
             (Self::Word(a), Self::Word(b)) => a == b,
             _ => false,
         }
@@ -306,6 +309,23 @@ pub struct ExactEntry {
     pub converted: Option<Box<(Pair, Answer)>>,
     /// The rates that were used, if these are currencies.
     pub rates: Option<RatesFrom>,
+}
+
+impl ExactEntry {
+    fn is_same(&self, other: &Self) -> bool {
+        // The unit of the answer makes no difference, but that of the line does.
+        let from = |entry: &Self| entry.converted.as_ref().map(|converted| converted.0.from);
+        self.line == other.line
+            && self.known == other.known
+            && self.answer.angle == other.answer.angle
+            && from(self) == from(other)
+            && self.rates == other.rates
+    }
+
+    /// Whether the REPL shows it. It has no place for units.
+    fn is_pair(&self) -> bool {
+        self.converted.is_none()
+    }
 }
 
 /// A decimal number as text.
@@ -399,6 +419,8 @@ pub struct Session {
     settings: Settings,
     /// The oldest is first.
     history: Vec<Entry>,
+    /// The latest finished line, also if no history is kept.
+    finished: Option<ExactEntry>,
     /// The newest is first.
     memory: Vec<Answer>,
     /// What is still to be added to it. The oldest is first.
@@ -438,6 +460,7 @@ impl Default for Session {
             exchange: Exchange::default(),
             settings: Settings::default(),
             history: Vec::new(),
+            finished: None,
             memory: Vec::new(),
             additions: VecDeque::new(),
             adding_to: None,
@@ -577,6 +600,20 @@ impl Session {
         &self.settings
     }
 
+    /// The finished lines that the REPL shows, oldest first, with their place in the history. The
+    /// latest one is there even if no history is kept.
+    pub fn pairs(&self) -> Vec<(Option<usize>, &ExactEntry)> {
+        let entries = self.history.iter().enumerate();
+        let kept = entries.filter_map(|(index, entry)| match entry {
+            Entry::Exact(entry) => Some((Some(index), entry)),
+            Entry::Word(_) => None,
+        });
+        let has_history = self.settings.history_limit > 0;
+        let latest = self.finished.iter().filter(|_| !has_history);
+        let entries = kept.chain(latest.map(|entry| (None, entry)));
+        entries.filter(|(_, entry)| entry.is_pair()).collect()
+    }
+
     /// The finished lines, oldest first.
     pub fn history(&self) -> &[Entry] {
         &self.history
@@ -644,14 +681,7 @@ impl Session {
         if self.is_apart() {
             return None;
         }
-        let answer = self.main_answer()?;
-        let decimal = answer.decimal.as_ref().map(|decimal| &decimal.text);
-        let (first, second) = if answer.decimal_first {
-            (decimal, answer.exact.as_ref())
-        } else {
-            (answer.exact.as_ref(), decimal)
-        };
-        first.or(second).cloned()
+        self.main_answer()?.text().cloned()
     }
 
     /// Does what a key or a menu says. Returns a job if something must be calculated. Give its
@@ -784,7 +814,7 @@ impl Session {
                 if let Some(converted) = &entry.converted {
                     self.units.set(converted.0);
                     self.set_mode(Mode::Converter);
-                } else if !matches!(self.mode, Mode::Standard | Mode::Scientific) {
+                } else if !matches!(self.mode, Mode::Standard | Mode::Scientific | Mode::Repl) {
                     self.set_mode(self.exact_mode);
                 }
                 self.line = Line::new(&entry.line);
@@ -821,12 +851,17 @@ impl Session {
             }
             Action::Forget(index) => {
                 if index < self.history.len() {
+                    let is_exact = |entry: &Entry| matches!(entry, Entry::Exact(_));
+                    if self.history.iter().rposition(is_exact) == Some(index) {
+                        self.finished = None;
+                    }
                     self.history.remove(index);
                 }
                 None
             }
             Action::ClearHistory => {
                 self.history.clear();
+                self.finished = None;
                 None
             }
         }
@@ -840,7 +875,39 @@ impl Session {
         if matches!(mode, Mode::Standard | Mode::Scientific) {
             self.exact_mode = mode;
         }
-        self.mode = mode;
+        let was_repl = std::mem::replace(&mut self.mode, mode) == Mode::Repl;
+        if mode == Mode::Repl {
+            self.empty_line();
+        } else if was_repl && self.is_done && self.is_empty() {
+            self.bring_back();
+        }
+    }
+
+    /// The REPL shows a finished line in its list, so the next one can be typed. An operator still
+    /// goes on from the answer.
+    fn empty_line(&mut self) {
+        let is_pair = self.finished.as_ref().is_some_and(ExactEntry::is_pair);
+        if !self.is_done || !is_pair || self.is_empty() {
+            return;
+        }
+        self.line = Line::default();
+        self.forget_known();
+        // Only a change of the digits can still be under way.
+        self.newest += 1;
+        self.is_waiting = false;
+    }
+
+    /// The other modes show a finished line until the next one is typed.
+    fn bring_back(&mut self) {
+        let Some(entry) = self.finished.clone() else {
+            self.is_done = false;
+            self.preview();
+            return;
+        };
+        self.line = Line::new(&entry.line);
+        self.line_angle = entry.answer.angle;
+        self.set_known(entry.known);
+        self.shown = Shown::Final(entry.answer);
     }
 
     fn is_empty(&self) -> bool {
@@ -1035,14 +1102,18 @@ impl Session {
         let known = self.known.iter().filter(is_used).cloned().collect();
         let answer = answer.clone();
         let converted = self.converted.as_ref();
-        let entry = Entry::Exact(ExactEntry {
+        let entry = ExactEntry {
             line,
             known,
             answer,
             converted: converted
                 .map(|converted| Box::new((converted.pair, converted.answer.clone()))),
             rates: converted.and_then(|converted| converted.rates),
-        });
+        };
+        if is_new || (self.finished.as_ref()).is_some_and(|last| last.is_same(&entry)) {
+            self.finished = Some(entry.clone());
+        }
+        let entry = Entry::Exact(entry);
         if is_new || self.history.last().is_some_and(|last| last.is_same(&entry)) {
             self.push(entry);
         }
@@ -1056,6 +1127,11 @@ impl Session {
                 return None;
             }
             self.start_line(edit);
+            if before.text().is_empty() && matches!(edit, Edit::Clear | Edit::ClearEntry) {
+                // Nothing goes on from the answer any more.
+                self.is_done = false;
+                return self.preview();
+            }
         }
         if let Edit::Insert(text) = edit
             && text.starts_with(|c: char| c.is_ascii_digit() || c == '.')
@@ -1181,5 +1257,8 @@ impl Session {
             }
             Err(_) => Shown::Nothing,
         };
+        if is_new && self.mode == Mode::Repl {
+            self.empty_line();
+        }
     }
 }
