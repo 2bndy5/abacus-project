@@ -3359,7 +3359,6 @@ fn a_held_handle_goes_with_the_finger() {
     let mut window = touched("1234567890");
     let place = window.get_by_label("Calculation").rect();
     drag_handle(&mut window, place.left_center());
-    // A handle that was not grabbed at its center does not jump.
     let from = handle(&window).center();
     let mut before = 0;
     for x in [20.0, 40.0, 60.0] {
@@ -3370,6 +3369,36 @@ fn a_held_handle_goes_with_the_finger() {
         drag_handle(&mut window, place.left_center());
         assert_eq!(cursor(&window), (0, 0));
     }
+}
+
+#[test]
+fn a_handle_grabbed_at_its_side_does_not_jump() {
+    let mut window = touched("1234567890");
+    let before = cursor(&window);
+    // More than a digit away from the cursor.
+    let side = handle(&window).center() + vec2(18.0, 0.0);
+    let button = Event::PointerButton {
+        pos: side,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [button, finger(TouchPhase::Start, side)] {
+        window.event(event);
+        window.step();
+    }
+    let slightly = side + vec2(1.0, 0.0);
+    window.event(Event::PointerMoved(slightly));
+    window.event(finger(TouchPhase::Move, slightly));
+    window.step();
+    window.step();
+    assert_eq!(cursor(&window), before);
+    let far = side + vec2(40.0, 0.0);
+    window.event(Event::PointerMoved(far));
+    window.event(finger(TouchPhase::Move, far));
+    window.step();
+    window.step();
+    assert!(cursor(&window).1 > before.1);
 }
 
 #[test]

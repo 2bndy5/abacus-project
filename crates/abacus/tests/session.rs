@@ -251,6 +251,7 @@ fn functions_go_around_the_item_before_the_cursor() {
         ("e[(1+2)]", "e×sin((1+2))|"),
         // This is a function's name, not a value.
         ("ln|(30)", "ln×sin(|(30)"),
+        ("ln| (30)", "ln×sin(| (30)"),
     ] {
         assert_eq!(after_edit(before, &Call("sin")), after, "{before}");
     }

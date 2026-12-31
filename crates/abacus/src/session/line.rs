@@ -289,8 +289,8 @@ impl Line {
         }
         let items = Items::before(self);
         // The name of a function is no value without its bracket.
-        let is_function = matches!(items.tokens.last(), Some((Kind::Name, _)))
-            && self.text[items.end()..].starts_with('(');
+        let is_function =
+            matches!(items.tokens.last(), Some((Kind::Name, _))) && items.after == Some(Kind::Open);
         let Some((item, _)) = items.power().filter(|_| !is_function) else {
             let name = self.name_at(name, selected.start);
             self.replace(selected, &format!("{name}("));
