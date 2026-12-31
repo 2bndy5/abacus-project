@@ -483,6 +483,25 @@ fn wide_models_type_what_is_typed() {
     }
 }
 
+/// PedroM keeps the mark of 2nd while capitals are locked.
+#[test]
+fn text_after_the_lock_of_capitals_stays_text() {
+    for model in WIDE {
+        let mut capitals = started(model);
+        type_in(&mut capitals, "ABCDEFGH");
+        let mut ti = started(model);
+        ti.type_key(KeyMask::Z, Some(Modifier::Second));
+        ti.run(0.5, || true);
+        type_in(&mut ti, "abcdefgh");
+        let line = |ti: &mut Ti| -> Vec<String> {
+            let screen = without_cursor(ti);
+            // Without the line of the marks.
+            screen.lines().take(110).map(Into::into).collect()
+        };
+        assert_eq!(line(&mut ti), line(&mut capitals), "{model}");
+    }
+}
+
 #[test]
 fn a_held_hand_is_active() {
     let mut ti = started(CalculatorModel::TiV200);

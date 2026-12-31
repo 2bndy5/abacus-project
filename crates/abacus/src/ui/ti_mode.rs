@@ -61,12 +61,16 @@ enum Question {
 
 impl Question {
     /// The question, and what the button for yes says.
-    fn texts(&self) -> [&'static str; 2] {
-        match self {
-            Self::Replace(_) => [
-                "Replace this calculator? Everything in its memory will be lost.",
-                "Replace",
-            ],
+    fn texts(&self) -> [String; 2] {
+        let [text, yes] = match self {
+            // It may not be the one that is shown.
+            Self::Replace(ti) => {
+                let model = ti.model();
+                return [
+                    format!("Replace the {model}? Everything in its memory will be lost."),
+                    "Replace".into(),
+                ];
+            }
             Self::Reset => [
                 "Reset the calculator? Everything that is not in its archive will be lost.",
                 "Reset",
@@ -75,7 +79,8 @@ impl Question {
                 "Remove this calculator? Everything in its memory will be lost.",
                 "Remove",
             ],
-        }
+        };
+        [text.into(), yes.into()]
     }
 }
 
@@ -777,7 +782,7 @@ impl TiMode {
             ));
             return;
         };
-        let mut ti = match Ti::open(rom.into()) {
+        let mut ti = match Ti::open_as(rom.into(), self.unnamed()) {
             Ok(ti) => ti,
             Err(why) => {
                 let mut message = format!("The ROM that was kept cannot be used. {why}.");
@@ -815,13 +820,23 @@ impl TiMode {
         self.ti = Some(ti);
     }
 
+    /// The model of a ROM that does not name one. Only the systems for the TI-89 and the Voyage 200
+    /// can lack the name.
+    fn unnamed(&self) -> CalculatorModel {
+        if self.selected == CalculatorModel::TiV200 {
+            CalculatorModel::TiV200
+        } else {
+            CalculatorModel::Ti89
+        }
+    }
+
     /// Opens a ROM, or says why not. Asks before it replaces another one.
     pub fn open(&mut self, contents: Contents) {
         if self.stage != Stage::Ready {
             self.early = Some(contents);
             return;
         }
-        match contents.and_then(|bytes| Ti::open(bytes.into())) {
+        match contents.and_then(|bytes| Ti::open_as(bytes.into(), self.unnamed())) {
             Ok(ti) => self.offer(ti),
             Err(why) => self.message = Some(format!("{why}.")),
         }
@@ -979,17 +994,13 @@ impl TiMode {
             let is_there = self.stage == Stage::Ready;
             let below = rect.with_min_y(rect.top() + ti::HEADER);
             let message = self.message.as_deref();
-            if let Some(Question::Replace(_)) = &self.question {
-                let [text, yes] = self
-                    .question
-                    .as_ref()
-                    .map(Question::texts)
-                    .unwrap_or(["Replace this calculator?", "Replace"]);
+            if let Some(question @ Question::Replace(_)) = &self.question {
+                let [text, yes] = question.texts();
                 let buttons = [
-                    (yes, TiCommand::Answer(true)),
+                    (&*yes, TiCommand::Answer(true)),
                     ("Cancel", TiCommand::Answer(false)),
                 ];
-                return ti_menu::card(ui, below, text, &buttons, colors).map(Command::Ti);
+                return ti_menu::card(ui, below, &text, &buttons, colors).map(Command::Ti);
             }
             return is_there
                 .then(|| ti_menu::start(ui, below, message, colors))
@@ -1011,10 +1022,10 @@ impl TiMode {
         let command = if let Some(question) = &self.question {
             let [text, yes] = question.texts();
             let buttons = [
-                (yes, TiCommand::Answer(true)),
+                (&*yes, TiCommand::Answer(true)),
                 ("Cancel", TiCommand::Answer(false)),
             ];
-            ti_menu::card(ui, places.screen, text, &buttons, colors)
+            ti_menu::card(ui, places.screen, &text, &buttons, colors)
         } else {
             if !pressed.is_empty() {
                 ti.tap(pressed);
@@ -1091,6 +1102,44 @@ mod tests {
             let there = mode.ti.as_ref().unwrap();
             assert_eq!(there.model(), model);
             assert_eq!(there.clock(), ti.clock());
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_name_is_for_the_voyage_200_if_that_is_chosen() {
+        for has_ti89 in [false, true] {
+            let mut mode = TiMode {
+                stage: Stage::Ready,
+                ..Default::default()
+            };
+            if has_ti89 {
+                mode.start(Ti::pedrom(CalculatorModel::Ti89).unwrap());
+            }
+            mode.follow(
+                &Context::default(),
+                TiCommand::Select(CalculatorModel::TiV200),
+            );
+            let rom = Ti::pedrom(CalculatorModel::TiV200).unwrap().rom().to_vec();
+            mode.open(Ok(rom.clone()));
+            assert!(mode.question.is_none(), "{has_ti89}");
+            let there = mode.ti.as_ref().unwrap();
+            assert_eq!(there.model(), CalculatorModel::TiV200);
+
+            // Which calculator would be lost is not a secret.
+            mode.open(Ok(rom));
+            let text = &mode.question.as_ref().unwrap().texts()[0];
+            assert!(text.contains("Voyage 200"), "{text}");
+        }
+        // A TI-89 stays what it is taken for elsewhere.
+        for model in [CalculatorModel::Ti89Ti, CalculatorModel::Ti92Plus] {
+            let mut mode = TiMode {
+                stage: Stage::Ready,
+                selected: model,
+                ..Default::default()
+            };
+            let ti = Ti::pedrom(CalculatorModel::Ti89).unwrap();
+            mode.open(Ok(ti.rom().to_vec()));
+            assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
         }
     }
 

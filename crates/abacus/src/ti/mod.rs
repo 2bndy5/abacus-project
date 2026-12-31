@@ -17,8 +17,9 @@ const UP: f64 = 0.05;
 const PATIENCE: f64 = 1.0;
 /// How many typed keys can wait.
 const MOST_TYPED: usize = 500;
-/// How many keys may be pressed to end a modifier. Alpha needs two.
-const MOST_ENDS: u8 = 3;
+/// How many keys may be pressed to end a modifier. Alpha needs two. PedroM shows 2nd for as long as
+/// capitals are locked, so an even number leaves it off.
+const MOST_ENDS: u8 = 4;
 /// From this long on, work is worth keeping, in seconds. A blinking cursor takes much less.
 const LONG_WORK: f64 = 0.5;
 /// How long the window stays quick after a key, in seconds.
