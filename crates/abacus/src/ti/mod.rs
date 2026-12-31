@@ -84,6 +84,8 @@ enum Needs {
     Anything,
     /// This modifier, or none.
     Exactly(Option<Modifier>),
+    /// The same, for a key that is held and not only tapped.
+    Held,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -372,7 +374,7 @@ impl Ti {
         let new = keys & !self.held;
         if self.has_to_wait(new) {
             for key in new.iter() {
-                self.enqueue(key, Needs::Anything);
+                self.enqueue(key, Needs::Held);
             }
         } else {
             self.press(new);
@@ -388,7 +390,9 @@ impl Ti {
 
     /// The held keys that the calculator has. Others still wait behind typed text.
     fn down(&self) -> KeyMask {
-        let waiting = self.typed.iter().map(|typed| typed.key);
+        // The same key can also wait as text, while it is down.
+        let held = |typed: &&Typed| matches!(typed.needs, Needs::Held);
+        let waiting = self.typed.iter().filter(held).map(|typed| typed.key);
         self.held & !waiting.fold(KeyMask::empty(), |all, key| all | key)
     }
 

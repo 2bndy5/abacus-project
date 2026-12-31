@@ -740,6 +740,47 @@ fn a_modifier_held_behind_text_does_not_change_it() {
     }
 }
 
+/// Letting go of it in between would press it once more.
+#[test]
+fn a_held_key_stays_down_while_it_is_typed_too() {
+    for model in MODELS {
+        let [held, both] = [0, 2].map(|taps| {
+            let mut ti = started(model);
+            ti.hold(KeyMask::D1);
+            ti.run(0.1, || true);
+            for _ in 0..taps {
+                assert!(ti.type_key(KeyMask::D1, None));
+            }
+            ti.run(1.0, || true);
+            assert!(!ti.is_typing());
+            without_cursor(&mut ti)
+        });
+        assert_eq!(both, held, "{model}");
+    }
+}
+
+/// It is pressed, let go and pressed again before the text is through.
+#[test]
+fn a_modifier_held_twice_behind_text_does_not_change_it() {
+    for model in MODELS {
+        let mut plain = started(model);
+        type_in(&mut plain, "a7");
+        let expected = without_cursor(&mut plain);
+        let mut ti = started(model);
+        assert!(ti.type_character('a'));
+        ti.hold(KeyMask::SHIFT);
+        ti.hold(KeyMask::empty());
+        assert!(ti.type_character('7'));
+        ti.hold(KeyMask::SHIFT);
+        while ti.is_typing() {
+            ti.run(0.1, || true);
+        }
+        ti.hold(KeyMask::empty());
+        ti.run(0.5, || true);
+        assert_eq!(without_cursor(&mut ti), expected, "{model}");
+    }
+}
+
 #[test]
 fn held_modifiers_are_active() {
     let mut ti = ti89();
