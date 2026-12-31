@@ -2,7 +2,9 @@
 
 use super::{fonts, theme::Colors};
 use crate::math::{Item, Layout, group_digits, layout, shorten};
-use crate::session::{Action, Answer, Edit, Line, Mistake, Mode, Session, Shown, WordShown};
+use crate::session::{
+    Action, Answer, DecimalText, Edit, Line, Mistake, Mode, Session, Shown, WordShown,
+};
 use abacus_cas::Typed;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{
@@ -36,9 +38,15 @@ pub fn line(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> Opti
         (_, _, Shown::Mistake(mistake)) => Some(mistake),
         _ => None,
     };
+    let is_repl = session.mode() == Mode::Repl;
     let look = Look {
         name: "Calculation",
-        align: Align2::RIGHT_CENTER,
+        align: if is_repl {
+            Align2::LEFT_CENTER
+        } else {
+            Align2::RIGHT_CENTER
+        },
+        keeps_focus: is_repl,
         size: 20.0,
         mistake: mistake.and_then(|mistake| mistake.span.clone()),
         closed: session.closed(),
@@ -53,6 +61,8 @@ pub struct Look<'a> {
     pub name: &'a str,
     /// The side it starts from.
     pub align: Align2,
+    /// Whether it keeps the focus while something else is pressed.
+    pub keeps_focus: bool,
     /// The size of the text, if the line is not too long.
     pub size: f32,
     /// What is wrong, if that should be marked.
@@ -134,7 +144,7 @@ pub fn edit(
     };
     let mut place = ui.new_child(UiBuilder::new().max_rect(rect));
     // A tap on the handle would take the focus from the line, and close the keyboard of a phone.
-    let is_held = is_handle_held(ui.ctx());
+    let is_held = look.keeps_focus || is_handle_held(ui.ctx());
     let usual = ui.options(|options| options.input_options.surrender_focus_on);
     if is_held {
         let never = SurrenderFocusOn::Never;
@@ -413,23 +423,91 @@ pub fn main_name(answer: &Answer) -> String {
 /// Draws the main form of an answer in a list. If it is too long, a shorter decimal stands for it.
 /// Without a decimal, what does not fit is cut off.
 pub fn in_list(ui: &Ui, place: Rect, answer: &Answer, color: Color32) {
-    const SMALLEST: f32 = 12.0;
-    let (Some(form), _) = forms(answer) else {
+    let Some((layout, _)) = main_in(ui.ctx(), place, answer) else {
         return;
     };
-    let mut layout = form.fit(ui.ctx(), place, 20.0, SMALLEST, fonts::semibold);
-    if let Some(decimal) = answer.decimal.as_ref()
-        && layout.size.0 > place.width()
-    {
-        let font = fonts::semibold(SMALLEST);
-        let fits = |text: &str| width(ui.ctx(), text, font.clone()) <= place.width();
-        let short = Form::Text(shorten(&decimal.marked(), fits));
-        layout = short.arrange(ui.ctx(), SMALLEST, fonts::semibold);
-    }
     let x = place.left().max(place.right() - layout.size.0);
     let corner = pos2(x, place.center().y - layout.size.1 / 2.0);
     let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
     draw(&painter, corner, &layout, fonts::semibold, color);
+}
+
+/// The main form of an answer as large as it fits a place in a list. Also says whether a shorter
+/// decimal stands for it.
+fn main_in(ctx: &Context, place: Rect, answer: &Answer) -> Option<(Layout, bool)> {
+    const SMALLEST: f32 = 12.0;
+    let form = forms(answer).0?;
+    let layout = form.fit(ctx, place, 20.0, SMALLEST, fonts::semibold);
+    if let Some(decimal) = answer.decimal.as_ref()
+        && layout.size.0 > place.width()
+    {
+        let short = shortened(ctx, decimal, place.width(), fonts::semibold(SMALLEST));
+        return Some((short.arrange(ctx, SMALLEST, fonts::semibold), true));
+    }
+    Some((layout, false))
+}
+
+/// A decimal with as many digits as fit.
+fn shortened(ctx: &Context, decimal: &DecimalText, room: f32, font: FontId) -> Form<'static> {
+    let fits = |text: &str| width(ctx, text, font.clone()) <= room;
+    Form::Text(shorten(&decimal.marked(), fits))
+}
+
+/// The space between both forms of an answer, in the REPL.
+const BETWEEN_FORMS: f32 = 4.0;
+
+/// Both forms of an answer below its line, in the REPL.
+pub struct PairAnswer {
+    main: Option<Layout>,
+    other: Option<Layout>,
+}
+
+impl PairAnswer {
+    /// Arranges an answer for a width.
+    pub fn new(ctx: &Context, width: f32, answer: &Answer) -> Self {
+        const HIGHEST: f32 = 72.0;
+        const SMALLEST: f32 = 11.0;
+        let place = |height| Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        let (main, is_short) = main_in(ctx, place(HIGHEST), answer).unzip();
+        // A short decimal in place of the exact form is the other one already.
+        let is_there = is_short == Some(true) && !answer.decimal_first;
+        let other = forms(answer).1.filter(|_| !is_there);
+        let other = other.and_then(|form| {
+            let layout = form.fit(ctx, place(HIGHEST / 2.0), 13.0, SMALLEST, fonts::text);
+            if layout.size.0 <= width {
+                return Some(layout);
+            }
+            // An exact form is not cut.
+            let decimal = answer.decimal.as_ref().filter(|_| !answer.decimal_first)?;
+            let short = shortened(ctx, decimal, width, fonts::text(SMALLEST));
+            Some(short.arrange(ctx, SMALLEST, fonts::text))
+        });
+        Self { main, other }
+    }
+
+    /// How much room both need.
+    pub fn height(&self) -> f32 {
+        let height = |form: &Option<Layout>| form.as_ref().map_or(0.0, |form| form.size.1);
+        height(&self.main)
+            + self.other.as_ref().map_or(0.0, |_| BETWEEN_FORMS)
+            + height(&self.other)
+    }
+
+    /// Draws them at the right of a place, from its top.
+    pub fn draw(&self, ui: &Ui, place: Rect, colors: &Colors) {
+        let mut top = place.top();
+        let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
+        let forms = [
+            (&self.main, fonts::semibold as Font, colors.text),
+            (&self.other, fonts::text as Font, colors.dim),
+        ];
+        for (form, font, color) in forms {
+            let Some(layout) = form else { continue };
+            let x = place.left().max(place.right() - layout.size.0);
+            draw(&painter, pos2(x, top), layout, font, color);
+            top += layout.size.1 + BETWEEN_FORMS;
+        }
+    }
 }
 
 /// Shows the answer of the converter. If that is rounded, its exact
@@ -476,13 +554,20 @@ pub fn converted(
 
 /// Shows the answer, or what is wrong.
 pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors: &Colors) {
-    let (above, below) = rect.split_top_bottom_at_y((rect.bottom() - 34.0).max(rect.top()));
+    // The REPL has less room, and nothing stands for its empty line.
+    let is_repl = session.mode() == Mode::Repl;
+    let is_empty = session.line().text().is_empty();
+    if is_repl && is_empty {
+        return;
+    }
+    let (height, largest) = if is_repl { (22.0, 24.0) } else { (34.0, 40.0) };
+    let (above, below) = rect.split_top_bottom_at_y((rect.bottom() - height).max(rect.top()));
     if is_slow {
         let form = Form::Text("Working…".into());
         show(ui, below, &form, 15.0, 15.0, colors.dim, "Working");
     }
     match session.shown() {
-        Shown::Nothing if session.line().text().is_empty() => {
+        Shown::Nothing if is_empty => {
             show(
                 ui,
                 above,
@@ -506,7 +591,7 @@ pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors:
                     ui,
                     above,
                     form,
-                    40.0,
+                    largest,
                     18.0,
                     color,
                     &answer_name(session, &name(answer, form)),

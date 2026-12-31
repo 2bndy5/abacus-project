@@ -455,6 +455,8 @@ pub struct Session {
     /// The latest finished line, also if no history is kept.
     finished: Option<ExactEntry>,
     stepped: Option<Stepped>,
+    /// How often the finished lines changed.
+    revision: u64,
     /// The newest is first.
     memory: Vec<Answer>,
     /// What is still to be added to it. The oldest is first.
@@ -496,6 +498,7 @@ impl Default for Session {
             history: Vec::new(),
             finished: None,
             stepped: None,
+            revision: 0,
             memory: Vec::new(),
             additions: VecDeque::new(),
             adding_to: None,
@@ -647,6 +650,11 @@ impl Session {
         let latest = self.finished.iter().filter(|_| !has_history);
         let entries = kept.chain(latest.map(|entry| (None, entry)));
         entries.filter(|(_, entry)| entry.is_pair()).collect()
+    }
+
+    /// Changes whenever [`Session::pairs`] does.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Which of [`Session::pairs`] was brought back to the input.
@@ -831,6 +839,7 @@ impl Session {
                 self.settings = settings.in_range();
                 self.check_asked();
                 self.trim_history();
+                self.revision += 1;
                 self.follow_pairs(0..before.saturating_sub(self.pairs().len()));
                 if self.settings.digits == digits {
                     return None;
@@ -875,6 +884,7 @@ impl Session {
                     }
                     let place = self.pairs().iter().position(|(at, _)| *at == Some(index));
                     self.history.remove(index);
+                    self.revision += 1;
                     if let Some(place) = place {
                         self.follow_pairs(place..place + 1);
                     }
@@ -882,6 +892,7 @@ impl Session {
                 None
             }
             Action::ClearHistory => {
+                self.revision += 1;
                 self.follow_pairs(0..self.pairs().len());
                 self.history.clear();
                 self.finished = None;
@@ -1224,6 +1235,7 @@ impl Session {
             self.history.pop();
         }
         self.history.push(entry);
+        self.revision += 1;
         self.trim_history();
     }
 
@@ -1247,6 +1259,7 @@ impl Session {
         if is_new || (self.finished.as_ref()).is_some_and(|last| last.is_same(&entry)) {
             self.finished = Some(entry.clone());
         }
+        self.revision += 1;
         let entry = Entry::Exact(entry);
         if is_new || self.history.last().is_some_and(|last| last.is_same(&entry)) {
             self.push(entry);

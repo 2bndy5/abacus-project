@@ -13,6 +13,7 @@ mod hp_menu;
 mod hp_mode;
 pub mod keypad;
 mod panel;
+mod repl;
 mod settings;
 mod shade;
 mod theme;
@@ -42,13 +43,14 @@ use crate::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
-    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response, Ui,
-    Vec2, ViewportCommand, WindowLevel, pos2, vec2,
+    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response,
+    Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
 pub use hp_mode::HpCommand;
 use hp_mode::HpMode;
 use keypad::{Button, Label, cell};
 pub use panel::Panel;
+use repl::Repl;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
@@ -225,6 +227,7 @@ struct View {
     is_typing: bool,
     /// Whether a finger touched the line, and nothing was typed since.
     has_handle: bool,
+    repl: Repl,
 }
 
 /// The calculator's window.
@@ -935,7 +938,12 @@ impl App {
         if is_finger || is_moved {
             view.is_touch = is_finger;
         }
-        if is_pressed {
+        // The list of the REPL is there with the keyboard or without it.
+        let pressed = ctx.input(|input| input.pointer.interact_pos());
+        let is_on_list = self.session.mode() == Mode::Repl
+            && pressed.is_some_and(|at| view.repl.has(at))
+            && !display::is_handle_held(ctx);
+        if is_pressed && !is_on_list {
             let line = ctx.read_response(display::line_id());
             let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
             view.is_typing = line.is_some_and(is_on_line) || display::is_handle_held(ctx);
@@ -1044,6 +1052,8 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::P => Action::Memory(MemoryKey::Add(0)),
             Key::Q => Action::Memory(MemoryKey::Subtract(0)),
             Key::L => Action::Memory(MemoryKey::Clear),
+            // They are there already. The text field would take it for Backspace.
+            Key::H if mode == Mode::Repl => return Some(Command::Close),
             Key::H => return Some(Command::Open(Panel::History)),
             _ => return None,
         }
@@ -1209,6 +1219,9 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let is_small = self.view.full_size.is_some();
         let mut commands = Vec::new();
+        if is_small || self.session.mode() != Mode::Repl {
+            self.view.repl.leave();
+        }
         if self.view.is_about {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             let back = Button::new(Label::Icon(icons::BACK), "Back");
@@ -1274,6 +1287,13 @@ impl App {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.dates(ui, below, is_low(rect), colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::Repl {
+            self.view.is_open = false;
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.repl(ui, below, colors));
             return commands;
         }
         let mut side = None;
@@ -1408,6 +1428,37 @@ impl App {
                 colors,
             )
         });
+        commands
+    }
+
+    /// Everything below the title of the REPL.
+    fn repl(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let height = (rect.height() / 4.0).min(64.0).round();
+        let (rest, below) = rect.split_top_bottom_at_y(rect.bottom() - height);
+        let (list, line) = rest.split_top_bottom_at_y(rest.bottom() - LINE);
+        let edge = Stroke::new(1.0, colors.edge);
+        commands.extend((self.view.repl).list(
+            ui,
+            list.with_max_y(list.bottom() - 6.0),
+            &self.session,
+            colors,
+        ));
+        ui.painter().hline(rect.x_range(), list.bottom(), edge);
+        let prompt = line.left_center() + vec2(12.0, 0.0);
+        let font = fonts::semibold(20.0);
+        let painter = ui.painter();
+        let prompt = painter.text(prompt, Align2::LEFT_CENTER, ">", font, colors.dim);
+        let line = line
+            .with_min_x(prompt.right() + 8.0)
+            .with_max_x(line.right() - 12.0);
+        commands.extend(self.edit_line(ui, line, colors));
+        self.answer_area = below.shrink2(vec2(12.0, 2.0));
+        let is_slow = self.is_slow(ui);
+        display::answer(ui, self.answer_area, &self.session, is_slow, colors);
+        if !self.session.line().text().is_empty() {
+            commands.extend(self.copy_menu(ui, colors));
+        }
         commands
     }
 
@@ -1644,7 +1695,8 @@ impl App {
             }
             return command;
         }
-        if !self.view.is_wide && has_lists(mode) && button(ui, icons::HISTORY, "History") {
+        let has_list = has_lists(mode) && mode != Mode::Repl;
+        if !self.view.is_wide && has_list && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
         // A page in a browser cannot stay on top.
@@ -1680,6 +1732,12 @@ impl App {
                 .or(command);
             }
         } else if !self.view.is_untitled {
+            if mode == Mode::Repl {
+                // Its text is wider than an icon.
+                let place = next();
+                let place = place.with_min_x(place.left() - 16.0);
+                command = self.angle_unit(ui, place, colors).or(command);
+            }
             title(ui, rect, mode_name(mode), colors);
         }
 
@@ -1710,18 +1768,21 @@ impl App {
         command
     }
 
-    /// The row above the scientific keys.
-    fn functions(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
-        let mut command = None;
+    /// The key for the angle unit.
+    fn angle_unit(&self, ui: &mut Ui, place: Rect, colors: &Colors) -> Option<Command> {
         let (label, name, next) = match self.session.angle() {
             AngleUnit::Degrees => ("DEG", "Angle unit: degrees", AngleUnit::Radians),
             AngleUnit::Radians => ("RAD", "Angle unit: radians", AngleUnit::Gradians),
             AngleUnit::Gradians => ("GRAD", "Angle unit: gradians", AngleUnit::Degrees),
         };
         let button = Button::new(Label::Text(label), name).size(13.0);
-        if button.show(ui, cell(rect, 5, 1, 0, 0), colors).clicked() {
-            command = Some(Command::Act(Action::Angle(next)));
-        }
+        let is_pressed = button.show(ui, place, colors).clicked();
+        is_pressed.then_some(Command::Act(Action::Angle(next)))
+    }
+
+    /// The row above the scientific keys.
+    fn functions(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+        let command = self.angle_unit(ui, cell(rect, 5, 1, 0, 0), colors);
         let place = |column| cell(rect, 5, 1, column, 0).union(cell(rect, 5, 1, column + 1, 0));
         self.function_menus(ui, [place(1), place(3)], colors)
             .or(command)

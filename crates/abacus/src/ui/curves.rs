@@ -159,6 +159,7 @@ fn line(
         let look = display::Look {
             name: &name,
             align: Align2::LEFT_CENTER,
+            keeps_focus: false,
             size: 17.0,
             mistake,
             closed: None,
@@ -281,6 +282,7 @@ fn value(
         let look = display::Look {
             name,
             align: Align2::LEFT_CENTER,
+            keeps_focus: false,
             size: 14.0,
             mistake: (is_wrong && !line.text().is_empty()).then(|| 0..line.text().len()),
             closed: None,
