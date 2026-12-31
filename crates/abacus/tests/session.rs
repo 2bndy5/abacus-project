@@ -797,6 +797,7 @@ fn used() -> Keys {
         start_mode: None,
         digits: 20,
         history_limit: 50,
+        suggests: false,
         ti_speed: 1,
         hp_speed: 1,
         ti_page: TiPage::Letters,

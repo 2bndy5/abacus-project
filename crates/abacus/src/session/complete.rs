@@ -42,7 +42,8 @@ pub(super) fn suggestions(
         };
         constant(one.name(), Some(value.into()), one.help())
     });
-    let ans = known.iter().filter(|known| known.name == "ans");
+    let is_ans = |known: &&Known| known.name == "ans" && "ans".contains(&letters);
+    let ans = known.iter().filter(is_ans);
     let ans = ans.map(|known| constant("ans", value_of(known), "The last answer"));
     let functions = Builtin::ALL.iter().map(|function| Suggestion {
         forms: function.forms(),

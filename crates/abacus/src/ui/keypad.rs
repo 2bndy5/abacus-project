@@ -617,6 +617,7 @@ pub struct Button<'a> {
     is_strong: bool,
     /// Whether it is down, if that is not up to the pointer.
     is_down: Option<bool>,
+    can_focus: bool,
 }
 
 /// A small label and its color.
@@ -639,6 +640,7 @@ impl<'a> Button<'a> {
             color: None,
             is_strong: false,
             is_down: None,
+            can_focus: true,
         }
     }
 
@@ -646,6 +648,14 @@ impl<'a> Button<'a> {
         Self {
             kind: key.kind,
             ..Self::new(key.label, key.name)
+        }
+    }
+
+    /// Leaves the focus where it is, also when it is pressed.
+    pub fn without_focus(self) -> Self {
+        Self {
+            can_focus: false,
+            ..self
         }
     }
 
@@ -739,7 +749,9 @@ impl<'a> Button<'a> {
 
     /// Draws it.
     pub fn show(mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Response {
-        let sense = if self.is_on {
+        let sense = if self.is_on && !self.can_focus {
+            Sense::CLICK
+        } else if self.is_on {
             Sense::click()
         } else {
             Sense::hover()

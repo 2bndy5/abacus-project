@@ -118,6 +118,13 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
     ];
     choices(ui, &mut new.history_limit, &limits, limits.len(), colors);
 
+    title(ui, "Suggest names in the REPL");
+    let suggests = [
+        ("On", "Show a list of names in the REPL", true),
+        ("Off", "Show no list of names in the REPL", false),
+    ];
+    choices(ui, &mut new.suggests, &suggests, suggests.len(), colors);
+
     let text = |text: &str| {
         RichText::new(text)
             .font(fonts::text(13.0))

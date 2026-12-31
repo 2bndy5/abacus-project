@@ -9,7 +9,7 @@ use abacus_cas::Typed;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{
     self, Align, Align2, Area, Color32, Context, FontId, Frame, Galley, Id, Margin, Order, Painter,
-    Pos2, Rect, Role, ScrollArea, Shape, Stroke, SurrenderFocusOn, TextBuffer, TextEdit, Ui,
+    Popup, Pos2, Rect, Role, ScrollArea, Shape, Stroke, SurrenderFocusOn, TextBuffer, TextEdit, Ui,
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use std::ops::Range;
@@ -47,6 +47,8 @@ pub fn line(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> Opti
             Align2::RIGHT_CENTER
         },
         keeps_focus: is_repl,
+        // A menu can be reached with it.
+        keeps_tab: is_repl && !Popup::is_any_open(ui.ctx()),
         size: 20.0,
         mistake: mistake.and_then(|mistake| mistake.span.clone()),
         closed: session.closed(),
@@ -63,6 +65,8 @@ pub struct Look<'a> {
     pub align: Align2,
     /// Whether it keeps the focus while something else is pressed.
     pub keeps_focus: bool,
+    /// Whether the Tab key does not move the focus by itself.
+    pub keeps_tab: bool,
     /// The size of the text, if the line is not too long.
     pub size: f32,
     /// What is wrong, if that should be marked.
@@ -158,6 +162,7 @@ pub fn edit(
         .min_size(rect.size())
         .align(look.align)
         .return_key(None)
+        .lock_focus(look.keeps_tab)
         .layouter(&mut layouter)
         .show(&mut place);
     if is_held {

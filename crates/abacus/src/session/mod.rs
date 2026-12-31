@@ -111,6 +111,8 @@ pub struct Settings {
     pub digits: usize,
     /// How many entries the history keeps, within [`HISTORY`].
     pub history_limit: usize,
+    /// Whether the REPL shows a list of names that complete what is typed.
+    pub suggests: bool,
     /// How many times as fast as the real one the TI calculator is, one of [`TI_SPEEDS`].
     pub ti_speed: u32,
     /// How many times as fast as the real one the HP calculator is, one of [`HP_SPEEDS`].
@@ -136,6 +138,7 @@ impl Default for Settings {
             start_mode: None,
             digits: 16,
             history_limit: 200,
+            suggests: true,
             ti_speed: 1,
             hp_speed: 1,
             ti_page: TiPage::Numbers,

@@ -1,6 +1,7 @@
 //! The window.
 
 mod about;
+mod complete;
 mod curves;
 mod dates;
 mod display;
@@ -42,9 +43,10 @@ use crate::ti::store::Store;
 use crate::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
+use complete::Complete;
 use eframe::egui::{
-    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rangef, Rect,
-    Response, Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
+    self, Align2, Context, Event, FocusDirection, Key, Modifiers, Popup, PopupCloseBehavior,
+    Rangef, Rect, Response, Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
 pub use hp_mode::HpCommand;
 use hp_mode::HpMode;
@@ -134,6 +136,13 @@ pub enum Command {
     Today(DateField),
     /// Gets new exchange rates.
     GetRates,
+    /// Completes the name in the REPL. Moves the focus if there is none to complete.
+    Accept,
+    /// Chooses another name, or else goes to another line of the REPL.
+    Choose {
+        /// Whether that is the next one.
+        is_next: bool,
+    },
 }
 
 /// A field beside the lines of a graph, or in a form.
@@ -189,7 +198,9 @@ impl Command {
                 | Action::Size(_)
                 | Action::Signed(_)
                 | Action::Flip(_),
-            ) => WaitsFor::Finished,
+            )
+            | Self::Accept
+            | Self::Choose { .. } => WaitsFor::Finished,
             _ => WaitsFor::Nothing,
         }
     }
@@ -228,6 +239,7 @@ struct View {
     /// Whether a finger touched the line, and nothing was typed since.
     has_handle: bool,
     repl: Repl,
+    complete: Complete,
     /// The part of the height that is not behind the keyboard of a phone.
     visible: Option<Rangef>,
     /// Whether the browser tells when that changes.
@@ -592,6 +604,20 @@ impl App {
                 }
                 self.act(ctx, action);
             }
+            Command::Accept => match view.complete.accepted(&self.session) {
+                Some(name) => self.follow(ctx, Command::Act(Action::Edit(Edit::Complete(name)))),
+                None => ctx.memory_mut(|memory| memory.move_focus(FocusDirection::Next)),
+            },
+            Command::Choose { is_next } => {
+                if !view.complete.choose(&self.session, is_next) {
+                    let step = if is_next {
+                        session::Step::Newer
+                    } else {
+                        session::Step::Older
+                    };
+                    self.follow(ctx, Command::Act(Action::Step(step)));
+                }
+            }
             Command::Keypad => view.is_keypad ^= true,
             Command::Field(field @ (Field::Date(_) | Field::Amount(_))) => {
                 let dates = self.session.dates();
@@ -827,6 +853,10 @@ impl App {
         let is_menu = Popup::is_any_open(ctx);
         let is_covered = is_settings || self.view.is_open;
         let mode = self.session.mode();
+        let has_list = mode == Mode::Repl && self.view.complete.is_open();
+        // The text field keeps this key from moving the focus.
+        let has_tab = mode == Mode::Repl && focused == Some(line) && !is_menu && !is_settings;
+        let mut is_back = false;
         let mut commands = Vec::new();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
@@ -851,6 +881,26 @@ impl App {
                         ..
                     } if mode == Mode::Date => Some(Command::Act(Action::Equals)),
                     _ if is_settings => None,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } if has_list => Some(Command::Act(Action::CloseSuggestions)),
+                    Event::Key {
+                        key: Key::Tab,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if has_tab && modifiers.is_none() => Some(Command::Accept),
+                    Event::Key {
+                        key: Key::Tab,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if has_tab && modifiers.shift_only() => {
+                        is_back = true;
+                        return false;
+                    }
                     Event::Text(text) if is_on_graph && matches!(&**text, "+" | "-" | "−") => {
                         Some(graph::zoom(view, text == "+"))
                     }
@@ -891,6 +941,9 @@ impl App {
                 is_left
             });
         });
+        if is_back {
+            ctx.memory_mut(|memory| memory.move_focus(FocusDirection::Previous));
+        }
         let is_edit = |command: &Command| matches!(command, Command::Act(Action::Edit(_)));
         if is_on_graph && commands.iter().any(is_edit) {
             // The rest of it goes there too.
@@ -970,7 +1023,7 @@ impl App {
         // The list of the REPL is there with the keyboard or without it.
         let pressed = ctx.input(|input| input.pointer.interact_pos());
         let is_on_list = self.session.mode() == Mode::Repl
-            && pressed.is_some_and(|at| view.repl.has(at))
+            && pressed.is_some_and(|at| view.repl.has(at) || view.complete.has(at))
             && !display::is_handle_held(ctx);
         if is_pressed && !is_on_list {
             let line = ctx.read_response(display::line_id());
@@ -1109,8 +1162,10 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Backspace => Action::Edit(Edit::Backspace),
             Key::Delete => Action::Edit(Edit::Delete),
             _ if mode == Mode::Date => return None,
-            Key::ArrowUp if mode == Mode::Repl => Action::Step(session::Step::Older),
-            Key::ArrowDown if mode == Mode::Repl => Action::Step(session::Step::Newer),
+            Key::ArrowUp | Key::ArrowDown if mode == Mode::Repl => {
+                let is_next = key == Key::ArrowDown;
+                return Some(Command::Choose { is_next });
+            }
             Key::F9 => Action::Edit(Edit::Negate),
             _ if mode == Mode::Programmer => match key {
                 Key::F5 => Action::Base(Base::Hex),
@@ -1286,6 +1341,7 @@ impl App {
         let mut commands = Vec::new();
         if is_small || self.session.mode() != Mode::Repl {
             self.view.repl.leave();
+            self.view.complete.leave();
         }
         if self.view.is_about {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
@@ -1524,6 +1580,9 @@ impl App {
             .with_min_x(prompt.right() + 8.0)
             .with_max_x(line.right() - 12.0);
         commands.extend(self.edit_line(ui, line, colors));
+        let is_touch = self.view.is_touch;
+        let names = &mut self.view.complete;
+        commands.extend(names.show(ui, list, &self.session, is_touch, colors));
         self.answer_area = below.shrink2(vec2(12.0, 2.0));
         let is_slow = self.is_slow(ui);
         display::answer(ui, self.answer_area, &self.session, is_slow, colors);
