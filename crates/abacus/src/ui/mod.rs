@@ -978,7 +978,7 @@ fn typed(text: &str, mode: Mode) -> Command {
     }
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
-        "@" if mode != Mode::Programmer => Action::Edit(Edit::Root("√")),
+        "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
         ")" => Action::Edit(Edit::Close),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
     })

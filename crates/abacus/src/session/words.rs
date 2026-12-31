@@ -296,7 +296,6 @@ impl Words {
             // They belong to the other modes.
             Edit::Call(_)
             | Edit::CallWith(_)
-            | Edit::Root(_)
             | Edit::Square
             | Edit::Cube
             | Edit::Reciprocal

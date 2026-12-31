@@ -20,12 +20,11 @@ pub enum Edit {
     Name(String),
     /// Types a closing bracket, if one is open. Pasted text is inserted instead, and stays as it is.
     Close,
-    /// Types a function's name and an opening bracket, or puts them around the selection.
+    /// Puts a function around the selection, or around the item before the cursor. Without one, it
+    /// types the name and an opening bracket.
     Call(&'static str),
-    /// The same for a function of two values. It takes the item before the cursor as the first.
+    /// The same for a function of two values, which takes the item before the cursor as the first.
     CallWith(&'static str),
-    /// Puts a root around the item before the cursor. Without one, it opens the root's bracket.
-    Root(&'static str),
     /// Squares the item before the cursor.
     Square,
     /// Cubes the item before the cursor.
@@ -168,12 +167,7 @@ impl Line {
                     self.text.insert(self.cursor, '×');
                 }
             }
-            Edit::Call(name) if selected.is_empty() => {
-                let joins = name.is_ascii() && self.name_before().is_some();
-                let times = if joins { "×" } else { "" };
-                self.replace(selected, &format!("{times}{name}("));
-            }
-            Edit::Call(name) => self.wrap(selected, &format!("{name}("), ")"),
+            Edit::Call(name) => self.call(name),
             Edit::CallWith(name) => {
                 let start = format!("{name}(");
                 if !selected.is_empty() {
@@ -184,7 +178,6 @@ impl Line {
                     self.replace(selected, &start);
                 }
             }
-            Edit::Root(name) => self.root(name),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -268,11 +261,20 @@ impl Line {
         }
     }
 
-    fn root(&mut self, name: &'static str) {
+    fn call(&mut self, name: &str) {
+        let selected = self.selected();
+        if !selected.is_empty() {
+            self.wrap(selected, &format!("{name}("), ")");
+            return;
+        }
         let items = Items::before(self);
-        let item = items.power().filter(|_| self.selected().is_empty());
-        let Some((item, _)) = item else {
-            self.edit(&Edit::Call(name));
+        // The name of a function is no value without its bracket.
+        let is_function = matches!(items.tokens.last(), Some((Kind::Name, _)))
+            && self.text[items.end()..].starts_with('(');
+        let Some((item, _)) = items.power().filter(|_| !is_function) else {
+            let joins = name.is_ascii() && self.name_before().is_some();
+            let times = if joins { "×" } else { "" };
+            self.replace(selected, &format!("{times}{name}("));
             return;
         };
         if items.ends_with_group(item.start) {
@@ -332,7 +334,7 @@ enum Kind {
     Number,
     /// A variable or a function.
     Name,
-    /// `pi`, `π` or `e`.
+    /// `pi`, `π`, `e` or `θ`.
     Constant,
     Open,
     Close,
@@ -502,7 +504,7 @@ fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
             }
             _ => {
                 let kind = match first {
-                    'π' => Kind::Constant,
+                    'π' | 'θ' => Kind::Constant,
                     '(' => Kind::Open,
                     ')' => Kind::Close,
                     ',' => Kind::Comma,

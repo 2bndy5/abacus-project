@@ -1087,13 +1087,13 @@ impl Session {
                     ""
                 }
             }
-            Edit::Root(_)
+            Edit::Call(_)
             | Edit::Square
             | Edit::Cube
             | Edit::Reciprocal
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
-            Edit::Name(_) | Edit::Close | Edit::Call(_) | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Name(_) | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
             Edit::Exponent
             | Edit::Backspace
             | Edit::Delete

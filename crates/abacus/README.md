@@ -14,6 +14,9 @@ When you close a bracket, its value takes the place of the answer until you go o
 meanwhile. The same goes for functions such as `sin(30)`. The key `(` counts the brackets that
 are still open. While there are none, `)` does nothing.
 
+A function key such as `sin` takes the number, name or bracket before the cursor: `30` and then `sin` gives `sin(30)`.
+To multiply, type `×` first.
+
 Programmer mode calculates with whole numbers of 8 to 64 bits, as a chip does. It shows the answer in four
 bases, and says so when a step did not fit. Bits can be seen and flipped. See
 [`abacus-words`](../abacus-words/README.md#what-a-line-can-have) for all operators.

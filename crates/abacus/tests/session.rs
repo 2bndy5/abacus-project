@@ -182,9 +182,9 @@ fn functions_of_two_values_take_the_item_before_the_cursor() {
         ("2|", Name("e".into()), "2×e|"),
         ("2+|", Name("m1".into()), "2+m1|"),
         ("[2]", Name("e".into()), "e|"),
-        ("e|", Call("sin"), "e×sin(|"),
+        ("e|", Call("sin"), "sin(e)|"),
         ("x|", CallWith("mod"), "mod(x,|"),
-        ("2|", Call("sin"), "2sin(|"),
+        ("2|", Call("sin"), "sin(2)|"),
         ("2e3|", Exponent, "2e3|"),
         ("x|", Exponent, "x|"),
         ("|", Exponent, "|"),
@@ -217,9 +217,36 @@ fn roots_go_around_the_item_before_the_cursor() {
         ("sin(|", "sin(√(|"),
         ("√(|", "√(√(|"),
     ] {
-        assert_eq!(after_edit(before, &Root("√")), after, "{before}");
+        assert_eq!(after_edit(before, &Call("√")), after, "{before}");
     }
-    assert_eq!(after_edit("2+8|", &Root("cbrt")), "2+cbrt(8)|");
+    assert_eq!(after_edit("2+8|", &Call("cbrt")), "2+cbrt(8)|");
+}
+
+#[test]
+fn functions_go_around_the_item_before_the_cursor() {
+    for (before, after) in [
+        ("2+30|", "2+sin(30)|"),
+        ("(1+2)|", "sin(1+2)|"),
+        ("(1+2)!|", "sin((1+2)!)|"),
+        ("2π|", "2sin(π)|"),
+        ("e|", "sin(e)|"),
+        ("θ|", "sin(θ)|"),
+        ("y = x^2|", "y = sin(x^2)|"),
+        ("-30|", "sin(-30)|"),
+        ("5-30|", "5-sin(30)|"),
+        ("1|2+3", "sin(12)|+3"),
+        ("ln(2)|", "sin(ln(2))|"),
+        ("[2+3]×4", "sin(2+3)|×4"),
+        // Without such an item, its number is typed after it.
+        ("|", "sin(|"),
+        ("2×|", "2×sin(|"),
+        ("(|", "(sin(|"),
+        // This is a function's name, not a value.
+        ("ln|(30)", "ln×sin(|(30)"),
+    ] {
+        assert_eq!(after_edit(before, &Call("sin")), after, "{before}");
+    }
+    assert_eq!(after_edit("ln|(30)", &Call("√")), "ln√(|(30)");
 }
 
 /// A session that calculates each job at once.
@@ -353,10 +380,10 @@ fn a_number_after_an_answer_starts_a_new_line() {
     for (edit, line) in [
         (Square, "ans^2"),
         (Reciprocal, "ans^(-1)"),
-        (Root("√"), "√(ans)"),
+        (Call("√"), "√(ans)"),
         (Negate, "-ans"),
         (CallWith("mod"), "mod(ans,"),
-        (Call("sin"), "sin("),
+        (Call("sin"), "sin(ans)"),
         (Clear, ""),
         (ClearEntry, ""),
         // These repair the line instead.
