@@ -63,5 +63,17 @@ fn main() {
         let _ = runner
             .start(canvas, eframe::WebOptions::default(), Box::new(start))
             .await;
+        // A phone would correct names such as `asin`.
+        let page = web_sys::window().and_then(|window| window.document());
+        let field = page.and_then(|page| page.query_selector("#abacus ~ input").ok()?);
+        if let Some(field) = field {
+            for (name, value) in [
+                ("autocorrect", "off"),
+                ("autocomplete", "off"),
+                ("spellcheck", "false"),
+            ] {
+                let _ = field.set_attribute(name, value);
+            }
+        }
     });
 }

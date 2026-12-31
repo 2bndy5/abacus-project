@@ -37,6 +37,8 @@ pub struct Repl {
     /// How far it is scrolled, and how far it can be.
     offset: f32,
     end: f32,
+    /// Whether it still has to be scrolled to its offset.
+    is_late: bool,
     /// The height of its place.
     height: f32,
     /// The line that was brought back.
@@ -72,7 +74,7 @@ impl Repl {
         // Without a removal, what changed is a new answer.
         let is_new = is_changed && pairs.len() >= count.max(1);
         let content = self.rows.last().map_or(0.0, |row| row.end);
-        self.end = (content - self.height).max(0.0);
+        let known_end = std::mem::replace(&mut self.end, (content - self.height).max(0.0));
 
         let mut offset = self.offset;
         if was_at_end || is_new {
@@ -90,7 +92,10 @@ impl Repl {
         let offset = offset.clamp(0.0, self.end);
 
         let mut area = ScrollArea::vertical().auto_shrink(false);
-        if is_first || offset != self.offset {
+        // The area springs back from an offset past the end that it knows. It learns the new one now,
+        // so it is scrolled when this frame is drawn once more.
+        let is_late = offset > known_end + 0.5;
+        if !is_late && (is_first || self.is_late || offset != self.offset) {
             area = area.vertical_scroll_offset(offset);
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt("pairs"));
@@ -129,6 +134,12 @@ impl Repl {
             command
         });
         self.offset = shown.state.clamped_offset().y;
+        self.is_late = is_late;
+        if is_late {
+            self.offset = offset;
+            ui.ctx().request_discard("the list has grown");
+            ui.ctx().request_repaint();
+        }
         shown.inner
     }
 

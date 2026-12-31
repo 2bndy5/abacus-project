@@ -43,8 +43,8 @@ use crate::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
-    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response,
-    Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
+    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rangef, Rect,
+    Response, Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
 pub use hp_mode::HpCommand;
 use hp_mode::HpMode;
@@ -228,6 +228,11 @@ struct View {
     /// Whether a finger touched the line, and nothing was typed since.
     has_handle: bool,
     repl: Repl,
+    /// The part of the height that is not behind the keyboard of a phone.
+    visible: Option<Rangef>,
+    /// Whether the browser tells when that changes.
+    #[cfg(target_arch = "wasm32")]
+    is_watching: bool,
 }
 
 /// The calculator's window.
@@ -1158,7 +1163,10 @@ impl eframe::App for App {
     /// Without a frame, this is all that happens.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
-        self.use_address(ctx);
+        {
+            self.use_address(ctx);
+            self.use_viewport(ctx);
+        }
         self.ti.maintain(ctx);
         self.hp.maintain(ctx);
         if ctx.input(|input| input.viewport().visible()) == Some(false) {
@@ -1197,6 +1205,39 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Says which part of the height is not behind the keyboard of a phone, in points.
+    pub fn set_visible(&mut self, visible: Option<Rangef>) {
+        /// The REPL needs so much for the title, the input and its preview.
+        const LEAST: f32 = 160.0;
+        self.view.visible = visible.filter(|visible| visible.span() >= LEAST);
+    }
+
+    /// Looks which part of the page is not behind the keyboard of a phone. The page itself keeps
+    /// its size then.
+    #[cfg(target_arch = "wasm32")]
+    fn use_viewport(&mut self, ctx: &Context) {
+        use wasm_bindgen::{JsCast, closure::Closure};
+        let viewport = web_sys::window().and_then(|window| window.visual_viewport());
+        let Some(viewport) = viewport else {
+            return;
+        };
+        if !self.view.is_watching {
+            self.view.is_watching = true;
+            let ctx = ctx.clone();
+            let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
+            let changed = changed.into_js_value();
+            viewport.set_onresize(changed.dyn_ref());
+            viewport.set_onscroll(changed.dyn_ref());
+        }
+        // Zooming the page with two fingers also shows less of it.
+        let is_zoomed = (viewport.scale() - 1.0).abs() > 0.01;
+        let [top, height] =
+            [viewport.offset_top(), viewport.height()].map(|size| size as f32 / ctx.zoom_factor());
+        let is_whole = top < 1.0 && top + height > ctx.content_rect().bottom() - 1.0;
+        let visible = (!is_zoomed && !is_whole).then(|| Rangef::new(top, top + height));
+        self.set_visible(visible);
+    }
+
     /// Keeps the address of the page and the mode the same. eframe draws a frame when the address
     /// changes.
     #[cfg(target_arch = "wasm32")]
@@ -1291,6 +1332,10 @@ impl App {
         }
         if !is_small && self.session.mode() == Mode::Repl {
             self.view.is_open = false;
+            if let Some(visible) = self.view.visible {
+                let visible = visible.shrink(MARGIN);
+                rect = rect.intersect(Rect::everything_below(visible.min).with_max_y(visible.max));
+            }
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.repl(ui, below, colors));

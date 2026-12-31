@@ -48,6 +48,22 @@ whole list at most once a day, while currencies are shown. The server sees your 
 To copy an answer, a value of the converter's list or a value below a graph, right-click it, or press it long on a
 touch screen.
 
+## REPL
+
+| A calculation goes on | A mistake |
+|---|---|
+| ![Finished lines above the next one](tests/snapshots/repl-dark.png) | ![A line with a missing value](tests/snapshots/repl-mistake-dark.png) |
+
+This mode has no keys. You type a line below the finished ones, and Enter moves it up with its answer. It shares the history,
+`ans`, the memory and the angle unit with standard and scientific mode.
+
+- Start with an operator to go on from the last answer. After Escape, `-` is a sign instead.
+- Up and Down go through the earlier lines, and a click brings one back too. A line that comes back keeps the `ans` and the
+  angle unit it had. Down after the newest line brings back what you were typing.
+- Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
+- A `)` without a partner can be typed here. Enter then says what is wrong.
+- Lines of programmer mode and the converter are not shown.
+
 ## Graphs
 
 | Asking for a point | An area |
@@ -136,7 +152,8 @@ It starts in the mode from last time, or in the one you name:
 |---|---|
 | [`…/abacus-project/#graphing`](https://2bndy5.github.io/abacus-project/#graphing) | `abacus graphing` |
 
-The names are `standard`, `scientific`, `graphing`, `programmer`, `converter`, `ti-calc` and `date`. On the web, the
+The names are `standard`, `scientific`, `graphing`, `programmer`, `converter`, `ti-calc`, `hp-calc`,
+`date` and `repl`. On the web, the
 address changes with the mode, so that it can be bookmarked.
 
 `abacus "path/to/my ti89.rom"` opens a ROM in the TI calculator, and so does dropping the file on the program's icon on
@@ -170,7 +187,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Escape | Clear, or close what is open |
 | `@` | Square root of the item before the cursor, or of what comes next |
 | F9 | Change the sign |
-| F3, F4, F5 | Degrees, radians, gradians, in scientific mode |
+| F3, F4, F5 | Degrees, radians, gradians, in scientific mode and the REPL |
 | F5, F6, F7, F8 | Hex, decimal, octal, binary, in programmer mode |
 | F12, F2, F3, F4 | 64, 32, 16, 8 bits, in programmer mode |
 | Ctrl+C | Copy the selection, or else the answer |
@@ -178,9 +195,11 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Ctrl+P, Ctrl+Q | Add to memory, subtract from it |
 | Ctrl+L | Clear the memory |
 | Ctrl+H | History |
-| Alt+1 to Alt+8 | Standard, scientific, graphing, programmer, date, converter, TI calculator, HP calculator |
+| Alt+1 to Alt+9 | Standard, scientific, graphing, programmer, date, converter, TI calculator, HP calculator, REPL |
 | Tab, then Space or Enter | Reach and press any key or menu |
-| Up, Down | Move in an open list of units |
+| Up, Down | Move in an open list of units, or go through the earlier lines of the REPL |
+| Page Up, Page Down | Scroll the REPL |
+| Shift+F10 | Open the menu of the line that Up brought back, in the REPL |
 | Arrows | Go to another day or week in the calendar of a date |
 
 With the Tab key, the graph itself can be reached too. Then:

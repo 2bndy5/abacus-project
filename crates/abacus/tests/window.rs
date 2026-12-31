@@ -11,7 +11,7 @@ use abacus_cas::AngleUnit;
 use eframe::egui::epaint::ColorMode;
 use eframe::egui::{
     Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
-    Pos2, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
+    Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -5120,4 +5120,56 @@ fn the_latest_pair_can_be_deleted_without_a_history() {
     right_click(&mut window, "2+2 = 4");
     click(&mut window, &["Delete"]);
     assert!(repl_lines(&window).is_empty());
+}
+
+#[test]
+fn the_repl_stays_above_the_keyboard() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    for number in 0..10 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    type_in(&mut window, "1/3");
+    tap(&mut window, "Calculation");
+    let names = ["Menu", "9+1 = 10", "Calculation", "Answer: 1/3", HANDLE];
+    let places = |window: &Window| names.map(|name| window.get_by_label(name).rect());
+    let before = places(&window);
+    for (top, bottom) in [(0.0, 300.0), (120.0, 420.0)] {
+        window
+            .state_mut()
+            .set_visible(Some(Rangef::new(top, bottom)));
+        settle(&mut window);
+        let shown = places(&window);
+        for (name, place) in names.iter().zip(shown) {
+            assert!(place.top() >= top && place.bottom() <= bottom, "{name}");
+        }
+        assert!(shown[1].bottom() <= shown[2].top());
+    }
+    // Nothing would fit there, or it is no keyboard.
+    for visible in [Some(Rangef::new(0.0, 100.0)), None] {
+        window.state_mut().set_visible(visible);
+        settle(&mut window);
+        assert_eq!(places(&window), before);
+    }
+    // The other modes have their line at the top.
+    act(&mut window, Action::Mode(Mode::Standard));
+    let before = window.get_by_label("Equals").rect();
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 300.0)));
+    settle(&mut window);
+    assert_eq!(window.get_by_label("Equals").rect(), before);
+}
+
+#[test]
+fn the_list_stays_at_its_end_while_it_grows() {
+    let mut window = repl("");
+    for number in 0..15 {
+        type_in(&mut window, &format!("{number}+1="));
+        let name = format!("{number}+1 = {}", number + 1);
+        let pair = window.get_by_label(&name);
+        let input = window.get_by_label("Calculation");
+        let between = input.rect().top() - pair.rect().bottom();
+        assert!((0.0..20.0).contains(&between), "{number}: {between}");
+    }
 }
