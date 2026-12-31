@@ -28,14 +28,23 @@ const BLANK: f64 = 1.0;
 
 const PEDROM_TI89: &[u8] = include_bytes!("../../assets/pedrom/pedrom89.tib");
 const PEDROM_TITANIUM: &[u8] = include_bytes!("../../assets/pedrom/pedrom89ti.tib");
+const PEDROM_TI92_PLUS: &[u8] = include_bytes!("../../assets/pedrom/pedrom9x.tib");
+const PEDROM_V200: &[u8] = include_bytes!("../../assets/pedrom/pedromv2.tib");
 
 /// The TI calculator models Abacus supports, in menu order.
-pub const MODELS: [CalculatorModel; 2] = [CalculatorModel::Ti89, CalculatorModel::Ti89Ti];
+pub const MODELS: [CalculatorModel; 4] = [
+    CalculatorModel::Ti89,
+    CalculatorModel::Ti89Ti,
+    CalculatorModel::Ti92Plus,
+    CalculatorModel::TiV200,
+];
 
 /// A stable name for a supported TI model.
 pub const fn model_id(model: CalculatorModel) -> &'static str {
     match model {
         CalculatorModel::Ti89Ti => "ti-89ti",
+        CalculatorModel::Ti92Plus => "ti-92plus",
+        CalculatorModel::TiV200 => "ti-v200",
         _ => "ti-89",
     }
 }
@@ -125,17 +134,27 @@ impl Ti {
     /// What is said about a larger one.
     pub const TOO_LARGE: &str = "This file is too large";
 
-    /// Switches on a calculator with this ROM.
+    /// Switches on a calculator with this ROM. One that does not name its model is taken for a
+    /// TI-89.
     ///
     /// # Errors
     ///
     /// The reason for the owner, if the ROM cannot be used.
     pub fn open(rom: Arc<[u8]>) -> Result<Self, String> {
+        Self::open_as(rom, CalculatorModel::Ti89)
+    }
+
+    /// Switches on a calculator with this ROM, which is for `model` if it does not name another.
+    ///
+    /// # Errors
+    ///
+    /// The reason for the owner, if the ROM cannot be used.
+    pub fn open_as(rom: Arc<[u8]>, model: CalculatorModel) -> Result<Self, String> {
         if rom.len() > Self::MOST {
             return Err(Self::TOO_LARGE.into());
         }
         let image = RomImage::from_bytes(&rom).map_err(reason)?;
-        let model = image.model().unwrap_or(CalculatorModel::Ti89);
+        let model = image.model().unwrap_or(model);
         Self::start(rom, image, model)
     }
 
@@ -143,19 +162,20 @@ impl Ti {
     ///
     /// # Errors
     ///
-    /// For other models than the TI-89 and the TI-89 Titanium.
+    /// For models that are not in [`MODELS`].
     pub fn pedrom(model: CalculatorModel) -> Result<Self, String> {
-        let rom = if model == CalculatorModel::Ti89Ti {
-            PEDROM_TITANIUM
-        } else {
-            PEDROM_TI89
+        let rom = match model {
+            CalculatorModel::Ti89Ti => PEDROM_TITANIUM,
+            CalculatorModel::Ti92Plus => PEDROM_TI92_PLUS,
+            CalculatorModel::TiV200 => PEDROM_V200,
+            _ => PEDROM_TI89,
         };
         let image = RomImage::from_bytes(rom).map_err(reason)?;
         Self::start(rom.into(), image, model)
     }
 
     fn start(rom: Arc<[u8]>, image: RomImage, model: CalculatorModel) -> Result<Self, String> {
-        if !matches!(model, CalculatorModel::Ti89 | CalculatorModel::Ti89Ti) {
+        if !MODELS.contains(&model) {
             return Err(format!("Abacus cannot show the {model} yet"));
         }
         Ok(Self {

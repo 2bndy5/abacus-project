@@ -10,9 +10,11 @@ use eframe::egui::{Align, Align2, Layout, Popup, Rect, RichText, Sense, Ui, UiBu
 use ti_emu_m68k::CalculatorModel;
 
 /// The models that PedroM is there for.
-const MODELS: [(&str, CalculatorModel); 2] = [
+const MODELS: [(&str, CalculatorModel); 4] = [
     ("TI-89", CalculatorModel::Ti89),
     ("TI-89 Titanium", CalculatorModel::Ti89Ti),
+    ("TI-92 Plus", CalculatorModel::Ti92Plus),
+    ("Voyage 200", CalculatorModel::TiV200),
 ];
 
 /// Shows the selected TI model as a menu in the app bar.
@@ -117,8 +119,8 @@ pub fn start(ui: &mut Ui, rect: Rect, message: Option<&str>, colors: &Colors) ->
     }
     text(
         ui,
-        "This runs a real TI-89 or TI-89 Titanium. It needs the ROM of your own calculator, or an \
-         upgrade of its system. You can also drop the file here.",
+        "This runs a real TI-89, TI-89 Titanium, TI-92 Plus or Voyage 200. It needs the ROM of your \
+         own calculator, or an upgrade of its system. You can also drop the file here.",
         colors.dim,
     );
     if button(ui, "Open a ROM…", Kind::Accent).clicked() {

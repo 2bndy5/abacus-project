@@ -15,11 +15,11 @@ use ti_emu_m68k::CalculatorModel;
 use web_time::Instant;
 
 fn index(model: CalculatorModel) -> usize {
-    if model == CalculatorModel::Ti89Ti {
-        1
-    } else {
-        0
-    }
+    // Only models that are there can be opened.
+    MODELS
+        .iter()
+        .position(|&other| other == model)
+        .unwrap_or_default()
 }
 
 /// The most time that is made up for in one frame, in seconds. A window that was not drawn for a
@@ -623,7 +623,8 @@ impl TiMode {
         let rom = snapshot.rom.clone();
         let state: Option<Vec<u8>> = snapshot.state.clone();
         let is_damaged = snapshot.is_damaged;
-        let mut ti = match Ti::open(rom) {
+        // A bare system may not say which model it is for.
+        let mut ti = match Ti::open_as(rom, self.selected) {
             Ok(ti) if ti.model() == self.selected => ti,
             Ok(_) => {
                 self.message = Some("The ROM that was kept is for another model.".into());
@@ -1043,6 +1044,29 @@ mod tests {
             first_state
         );
         assert_eq!(mode.ti.as_ref().unwrap().clock(), first_clock);
+    }
+
+    /// PedroM for the Voyage 200 does not say which model it is for.
+    #[test]
+    fn a_kept_pedrom_stays_a_voyage_200() {
+        for model in MODELS {
+            let mut ti = Ti::pedrom(model).unwrap();
+            ti.run(0.1, || true);
+            let kept = Kept {
+                rom: Some(ti.rom().to_vec()),
+                state: Some(ti.state()),
+                is_damaged: false,
+            };
+            let mut mode = TiMode::kept();
+            mode.selected = model;
+            mode.is_legacy_loaded = true;
+            mode.follow_event(Event::Loaded(Some(kept)), Some(index(model)));
+            mode.activate();
+            assert_eq!(mode.message, None, "{model}");
+            let there = mode.ti.as_ref().unwrap();
+            assert_eq!(there.model(), model);
+            assert_eq!(there.clock(), ti.clock());
+        }
     }
 
     #[test]

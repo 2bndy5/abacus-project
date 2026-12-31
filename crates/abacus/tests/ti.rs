@@ -2,7 +2,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::ti::keys::{self, Face, Role, TiKey, key_for};
-use abacus::ti::{Pace, Ti};
+use abacus::ti::{MODELS, Pace, Ti, model_from_id, model_id};
 use proptest::prelude::*;
 use std::collections::HashSet;
 use std::path::Path;
@@ -323,9 +323,9 @@ fn characters_have_their_keys() {
 
 /// PedroM, started and waiting.
 fn started(model: CalculatorModel) -> Ti {
-    static STATES: [OnceLock<Vec<u8>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static STATES: [OnceLock<Vec<u8>>; 4] = [const { OnceLock::new() }; 4];
     let mut ti = Ti::pedrom(model).unwrap();
-    let index = usize::from(model == CalculatorModel::Ti89Ti);
+    let index = MODELS.iter().position(|&other| other == model).unwrap();
     let state = STATES[index].get_or_init(|| {
         let mut ti = Ti::pedrom(model).unwrap();
         ti.run(5.0, || true);
@@ -585,6 +585,37 @@ fn a_state_brings_everything_back_but_keys_and_speed() {
     assert!(!wrong.is_empty());
     let mut titanium = started(CalculatorModel::Ti89Ti);
     assert!(titanium.load(&state).is_err());
+}
+
+#[test]
+fn pedrom_starts_as_every_model() {
+    for model in MODELS {
+        assert_eq!(Ti::pedrom(model).unwrap().model(), model);
+        assert_eq!(model_from_id(model_id(model)), Some(model));
+    }
+    for (model, name) in [
+        (CalculatorModel::Ti92Plus, "182-ti92plus"),
+        (CalculatorModel::TiV200, "182-v200"),
+    ] {
+        let mut ti = started(model);
+        type_in(&mut ti, "12+34*5");
+        ti.tap(KeyMask::ENTER);
+        ti.run(1.0, || true);
+        assert_screen(&ti, name);
+    }
+    assert!(Ti::pedrom(CalculatorModel::Ti92).is_err());
+}
+
+/// PedroM for the Voyage 200 does not say which model it is for.
+#[test]
+fn a_rom_without_a_name_is_opened_as_asked() {
+    let rom: Arc<[u8]> = std::fs::read(asset("pedromv2.tib")).unwrap().into();
+    let ti = Ti::open_as(rom, CalculatorModel::TiV200).unwrap();
+    assert_eq!(ti.model(), CalculatorModel::TiV200);
+    // One with a name keeps it.
+    let rom: Arc<[u8]> = std::fs::read(asset("pedrom89ti.tib")).unwrap().into();
+    let ti = Ti::open_as(rom, CalculatorModel::TiV200).unwrap();
+    assert_eq!(ti.model(), CalculatorModel::Ti89Ti);
 }
 
 #[test]

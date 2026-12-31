@@ -1,6 +1,6 @@
 //! Keeps the TI calculator between runs, delegating to [`crate::store`].
 
-use crate::store::{self, Spec, TI, TI89, TI89TI};
+use crate::store::{self, Spec, TI, TI89, TI89TI, TI92PLUS, TIV200};
 pub use crate::store::{Event, Kept};
 use std::sync::Arc;
 use ti_emu_m68k::CalculatorModel;
@@ -77,9 +77,10 @@ impl Store {
 }
 
 fn spec(model: CalculatorModel) -> Spec {
-    if model == CalculatorModel::Ti89Ti {
-        TI89TI
-    } else {
-        TI89
+    match model {
+        CalculatorModel::Ti89Ti => TI89TI,
+        CalculatorModel::Ti92Plus => TI92PLUS,
+        CalculatorModel::TiV200 => TIV200,
+        _ => TI89,
     }
 }
