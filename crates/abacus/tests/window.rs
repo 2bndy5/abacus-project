@@ -616,6 +616,17 @@ fn second_functions_replace_six_keys() {
 }
 
 #[test]
+fn typing_goes_on_at_the_mistake() {
+    let mut window = scientific();
+    for key in ["2", "+", "f", "(", "3", ")", "=", "*"] {
+        window.event(Event::Text(key.into()));
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "2+f×(3)");
+    assert!(!is_final(&window));
+}
+
+#[test]
 fn the_menus_type_functions() {
     let mut window = scientific();
     for (switches, names) in [
@@ -3086,6 +3097,11 @@ fn a_waiting_sum_asks_for_its_frame() {
 #[test]
 fn pictures_of_the_polish() {
     let mut all = egui_kittest::SnapshotResults::new();
+    let mut window = touched("sin(60)+√(8)÷6");
+    let place = window.get_by_label("Calculation").rect();
+    drag_handle(&mut window, place.right_center() - vec2(60.0, 0.0));
+    window.snapshot("handle-phone-dark");
+    all.extend_harness(&mut window);
     for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
         let mut window = window_with((340.0, 580.0), theme);
         type_in(&mut window, "12+5×√(3^2+4^2)");
@@ -3197,6 +3213,269 @@ fn a_finger_on_the_line_opens_the_keyboard() {
     // It was touched left of the 7.
     assert_eq!(line(&window), "+127");
     assert!(!tap(&mut window, "3"));
+}
+
+const HANDLE: &str = "Cursor handle";
+
+fn cursor(window: &Window) -> (usize, usize) {
+    window.state().session().line().selection()
+}
+
+fn handle(window: &Window) -> Rect {
+    window.get_by_label(HANDLE).rect()
+}
+
+/// Puts a finger on the handle, and moves it there in five steps. Returns whether the keyboard was
+/// wanted in every frame.
+fn hold(window: &mut Window, to: Pos2) -> bool {
+    let from = handle(window).center();
+    let button = Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    let mut frames = vec![vec![button], vec![finger(TouchPhase::Start, from)]];
+    for step in 1..=5 {
+        let pos = from + (to - from) * (step as f32 / 5.0);
+        frames.push(vec![
+            Event::PointerMoved(pos),
+            finger(TouchPhase::Move, pos),
+        ]);
+    }
+    let mut is_wanted = true;
+    for events in frames {
+        events.into_iter().for_each(|event| window.event(event));
+        window.step();
+        is_wanted &= wants_keyboard(window);
+    }
+    is_wanted
+}
+
+/// Holds the handle, and lets go of it there.
+fn drag_handle(window: &mut Window, to: Pos2) -> bool {
+    let mut is_wanted = hold(window, to);
+    let button = Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [button, Event::PointerGone, finger(TouchPhase::End, to)] {
+        window.event(event);
+        window.step();
+        is_wanted &= wants_keyboard(window);
+    }
+    settle(window);
+    is_wanted && wants_keyboard(window)
+}
+
+fn finger(phase: TouchPhase, pos: Pos2) -> Event {
+    Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    }
+}
+
+/// A phone where the line was touched.
+fn touched(text: &str) -> Window {
+    let mut window = phone();
+    type_in(&mut window, text);
+    assert!(window.query_by_label(HANDLE).is_none());
+    tap(&mut window, "Calculation");
+    window
+}
+
+#[test]
+fn a_finger_on_the_line_shows_a_handle() {
+    let window = touched("12345");
+    let place = handle(&window);
+    let whole = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 640.0));
+    assert!(whole.contains_rect(place), "{place}");
+    let texts = painted(&window);
+    let (_, text, _) = texts.iter().find(|(text, ..)| text == "12345").unwrap();
+    assert!(place.top() >= text.bottom() - 1.0, "{place} {text}");
+}
+
+#[test]
+fn a_mouse_shows_no_handle() {
+    let mut window = window();
+    type_in(&mut window, "12345");
+    click(&mut window, &["Calculation"]);
+    assert!(window.query_by_label(HANDLE).is_none());
+}
+
+#[test]
+fn the_handle_goes_away() {
+    let steps: [fn(&mut Window); 4] = [
+        |window| type_in(window, "1"),
+        |window| type_in(window, "="),
+        |window| {
+            tap(window, "7");
+        },
+        |window| {
+            tap(window, "Menu");
+        },
+    ];
+    for (index, step) in steps.into_iter().enumerate() {
+        let mut window = touched("12345");
+        handle(&window);
+        step(&mut window);
+        assert!(window.query_by_label(HANDLE).is_none(), "{index}");
+    }
+}
+
+#[test]
+fn the_handle_moves_the_cursor() {
+    let text = "2π+√(9)";
+    let mut window = touched(text);
+    let place = window.get_by_label("Calculation").rect();
+    assert!(drag_handle(&mut window, place.left_center()));
+    assert_eq!(cursor(&window), (0, 0));
+    assert!(drag_handle(
+        &mut window,
+        place.right_center() + vec2(0.0, 200.0)
+    ));
+    assert_eq!(cursor(&window), (text.len(), text.len()));
+    assert_eq!(line(&window), text);
+    handle(&window);
+}
+
+#[test]
+fn a_tap_on_the_handle_keeps_the_keyboard() {
+    let mut window = touched("12345");
+    let before = cursor(&window);
+    let place = handle(&window).center();
+    assert!(drag_handle(&mut window, place));
+    assert_eq!(cursor(&window), before);
+    handle(&window);
+}
+
+#[test]
+fn a_held_handle_goes_with_the_finger() {
+    let mut window = touched("1234567890");
+    let place = window.get_by_label("Calculation").rect();
+    drag_handle(&mut window, place.left_center());
+    let from = handle(&window).center();
+    let mut before = 0;
+    for x in [20.0, 40.0, 60.0] {
+        drag_handle(&mut window, from + vec2(x, 0.0));
+        let (_, now) = cursor(&window);
+        assert!(now > before, "{x}: {now}");
+        before = now;
+        drag_handle(&mut window, place.left_center());
+        assert_eq!(cursor(&window), (0, 0));
+    }
+}
+
+#[test]
+fn a_handle_grabbed_at_its_side_does_not_jump() {
+    let mut window = touched("1234567890");
+    let before = cursor(&window);
+    // More than a digit away from the cursor.
+    let side = handle(&window).center() + vec2(18.0, 0.0);
+    let button = Event::PointerButton {
+        pos: side,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [button, finger(TouchPhase::Start, side)] {
+        window.event(event);
+        window.step();
+    }
+    let slightly = side + vec2(1.0, 0.0);
+    window.event(Event::PointerMoved(slightly));
+    window.event(finger(TouchPhase::Move, slightly));
+    window.step();
+    window.step();
+    assert_eq!(cursor(&window), before);
+    let far = side + vec2(40.0, 0.0);
+    window.event(Event::PointerMoved(far));
+    window.event(finger(TouchPhase::Move, far));
+    window.step();
+    window.step();
+    assert!(cursor(&window).1 > before.1);
+}
+
+#[test]
+fn the_handle_scrolls_a_long_line() {
+    let mut window = touched(&"1234567890".repeat(20));
+    let place = window.get_by_label("Calculation").rect();
+    for (edge, end) in [(place.left_center(), 0), (place.right_center(), 200)] {
+        hold(&mut window, edge);
+        let (_, first) = cursor(&window);
+        assert_ne!(first, end);
+        for _ in 0..300 {
+            window.step();
+        }
+        assert_eq!(cursor(&window), (end, end));
+        window.event(Event::PointerGone);
+        window.event(finger(TouchPhase::End, edge));
+        settle(&mut window);
+    }
+}
+
+#[test]
+fn a_still_finger_does_not_scroll_the_line() {
+    let mut window = touched(&"1234567890".repeat(20));
+    let place = window.get_by_label("Calculation").rect();
+    drag_handle(&mut window, place.left_center());
+    let (_, before) = cursor(&window);
+    assert!(before > 0);
+    let still = handle(&window).center();
+    hold(&mut window, still);
+    for _ in 0..20 {
+        window.step();
+    }
+    assert_eq!(cursor(&window), (before, before));
+    // Away from the edge, the cursor goes with the finger.
+    window.event(Event::PointerMoved(still + vec2(40.0, 0.0)));
+    window.event(finger(TouchPhase::Move, still + vec2(40.0, 0.0)));
+    window.step();
+    window.step();
+    assert!(cursor(&window).1 > before);
+}
+
+#[test]
+fn a_cancelled_touch_stops_the_handle() {
+    let mut window = touched(&"1234567890".repeat(20));
+    let edge = (window.get_by_label("Calculation").rect()).left_center();
+    hold(&mut window, edge);
+    // Browsers tell nothing else, for example when a call comes in.
+    window.event(finger(TouchPhase::Cancel, edge));
+    window.step();
+    window.step();
+    let before = cursor(&window);
+    assert!(before.1 > 0);
+    for _ in 0..20 {
+        window.step();
+    }
+    assert_eq!(cursor(&window), before);
+}
+
+#[test]
+fn a_dragged_handle_repairs_a_finished_line() {
+    let mut window = phone();
+    type_in(&mut window, "12+34=");
+    assert!(is_final(&window));
+    tap(&mut window, "Calculation");
+    let place = window.get_by_label("Calculation").rect();
+    drag_handle(&mut window, place.left_center());
+    type_in(&mut window, "5");
+    assert_eq!(line(&window), "512+34");
+}
+
+#[test]
+fn curves_have_a_handle_too() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Graphing));
+    type_in(&mut window, "x^2");
+    tap(&mut window, "Curve 1");
+    handle(&window);
 }
 
 #[test]

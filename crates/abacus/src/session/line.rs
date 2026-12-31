@@ -1,5 +1,6 @@
 //! The line that is being typed.
 
+use super::Mistake;
 use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
@@ -20,12 +21,11 @@ pub enum Edit {
     Name(String),
     /// Types a closing bracket, if one is open. Pasted text is inserted instead, and stays as it is.
     Close,
-    /// Types a function's name and an opening bracket, or puts them around the selection.
+    /// Puts a function around the selection, or around the item before the cursor. Without one, it
+    /// types the name and an opening bracket.
     Call(&'static str),
-    /// The same for a function of two values. It takes the item before the cursor as the first.
+    /// The same for a function of two values, which takes the item before the cursor as the first.
     CallWith(&'static str),
-    /// Puts a root around the item before the cursor. Without one, it opens the root's bracket.
-    Root(&'static str),
     /// Squares the item before the cursor.
     Square,
     /// Cubes the item before the cursor.
@@ -125,12 +125,23 @@ impl Line {
 
     /// The name that ends at the cursor.
     pub(super) fn name_before(&self) -> Option<&str> {
-        let last = tokens(&self.text[..self.selected().start]).pop();
+        self.name_ending_at(self.selected().start)
+    }
+
+    fn name_ending_at(&self, end: usize) -> Option<&str> {
+        let last = tokens(&self.text[..end]).pop();
         let (_, range) = last.filter(|(kind, range)| {
-            matches!(kind, Kind::Name | Kind::Constant) && range.end == self.selected().start
+            matches!(kind, Kind::Name | Kind::Constant) && range.end == end
         })?;
         let name = &self.text[range];
         name.is_ascii().then_some(name)
+    }
+
+    /// A function's name as it has to be written there. `sin` after `e` would be another name.
+    fn name_at(&self, name: &str, start: usize) -> String {
+        let joins = name.is_ascii() && self.name_ending_at(start).is_some();
+        let times = if joins { "×" } else { "" };
+        format!("{times}{name}")
     }
 
     /// Whether the cursor is after a number and `e`, so that digits go into its exponent.
@@ -168,23 +179,17 @@ impl Line {
                     self.text.insert(self.cursor, '×');
                 }
             }
-            Edit::Call(name) if selected.is_empty() => {
-                let joins = name.is_ascii() && self.name_before().is_some();
-                let times = if joins { "×" } else { "" };
-                self.replace(selected, &format!("{times}{name}("));
-            }
-            Edit::Call(name) => self.wrap(selected, &format!("{name}("), ")"),
+            Edit::Call(name) => self.call(name),
             Edit::CallWith(name) => {
-                let start = format!("{name}(");
+                let start = |line: &Self, at| format!("{}(", line.name_at(name, at));
                 if !selected.is_empty() {
-                    self.wrap(selected, &start, ",");
+                    self.wrap(selected.clone(), &start(self, selected.start), ",");
                 } else if let Some((item, _)) = Items::before(self).power() {
-                    self.wrap(item, &start, ",");
+                    self.wrap(item.clone(), &start(self, item.start), ",");
                 } else {
-                    self.replace(selected, &start);
+                    self.replace(selected.clone(), &start(self, selected.start));
                 }
             }
-            Edit::Root(name) => self.root(name),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -237,6 +242,13 @@ impl Line {
         self.cursor = self.text.floor_char_boundary(cursor);
     }
 
+    /// Moves the cursor to what is wrong. Nothing is selected, or typing would remove it.
+    pub(super) fn go_to(&mut self, mistake: &Mistake) {
+        if let Some(span) = &mistake.span {
+            self.select(span.end, span.end);
+        }
+    }
+
     /// Replaces part of the text. The cursor goes to the end of the new text, or stays with what
     /// follows it.
     fn replace(&mut self, range: Range<usize>, new: &str) {
@@ -268,13 +280,23 @@ impl Line {
         }
     }
 
-    fn root(&mut self, name: &'static str) {
+    fn call(&mut self, name: &str) {
+        let selected = self.selected();
+        if !selected.is_empty() {
+            let name = self.name_at(name, selected.start);
+            self.wrap(selected, &format!("{name}("), ")");
+            return;
+        }
         let items = Items::before(self);
-        let item = items.power().filter(|_| self.selected().is_empty());
-        let Some((item, _)) = item else {
-            self.edit(&Edit::Call(name));
+        // The name of a function is no value without its bracket.
+        let is_function =
+            matches!(items.tokens.last(), Some((Kind::Name, _))) && items.after == Some(Kind::Open);
+        let Some((item, _)) = items.power().filter(|_| !is_function) else {
+            let name = self.name_at(name, selected.start);
+            self.replace(selected, &format!("{name}("));
             return;
         };
+        let name = &self.name_at(name, item.start);
         if items.ends_with_group(item.start) {
             // It has its brackets already.
             self.wrap(item, name, "");
@@ -332,7 +354,7 @@ enum Kind {
     Number,
     /// A variable or a function.
     Name,
-    /// `pi`, `π` or `e`.
+    /// `pi`, `π`, `e` or `θ`.
     Constant,
     Open,
     Close,
@@ -502,7 +524,7 @@ fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
             }
             _ => {
                 let kind = match first {
-                    'π' => Kind::Constant,
+                    'π' | 'θ' => Kind::Constant,
                     '(' => Kind::Open,
                     ')' => Kind::Close,
                     ',' => Kind::Comma,

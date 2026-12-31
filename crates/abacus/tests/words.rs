@@ -329,14 +329,7 @@ fn keys_edit_numbers_of_every_base() {
         assert_eq!(edited(before, Backspace), after, "{before}");
     }
     // Powers and functions belong to the other modes.
-    for edit in [
-        Square,
-        Root("√"),
-        Reciprocal,
-        Call("sin"),
-        CallWith("mod"),
-        Exponent,
-    ] {
+    for edit in [Square, Reciprocal, Call("sin"), CallWith("mod"), Exponent] {
         assert_eq!(edited("5", edit), "5");
     }
 }
@@ -465,6 +458,23 @@ fn mistakes_wait_for_equals() {
     assert_eq!(keys.0.words().shown(), &WordShown::Nothing);
     keys.type_in("=");
     assert_eq!(keys.0.words().shown(), &WordShown::Nothing);
+}
+
+#[test]
+fn equals_moves_the_cursor_to_the_mistake() {
+    let mut keys = Keys::new();
+    keys.edit(Insert("1÷0+5".into()));
+    keys.edit(Select {
+        anchor: 0,
+        cursor: 0,
+    });
+    keys.act(Action::Equals);
+    let WordShown::Mistake(mistake) = keys.0.words().shown() else {
+        panic!("{:?}", keys.0.words().shown());
+    };
+    let end = mistake.span.clone().unwrap().end;
+    assert!(end > 0 && end < keys.line().len());
+    assert_eq!(keys.0.line().selection(), (end, end));
 }
 
 #[test]

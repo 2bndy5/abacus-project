@@ -111,7 +111,7 @@ const ROOT: Key = key(
     Label::Icon(icons::SQUARE_ROOT),
     "Square root",
     Kind::Other,
-    || edit(Edit::Root("√")),
+    || edit(Edit::Call("√")),
 );
 const DIVIDE: Key = key(Label::Icon(icons::DIVIDE), "Divide", Kind::Other, || {
     insert("÷")
@@ -365,7 +365,7 @@ pub fn second(key: &Key) -> Option<&'static Key> {
     const CUBE_ROOT: Key = other!(
         Label::Icon(icons::CUBE_ROOT),
         "Cube root",
-        edit(Edit::Root("cbrt"))
+        edit(Edit::Call("cbrt"))
     );
     const NTH_ROOT: Key = other!(
         Label::Icon(icons::NTH_ROOT),
