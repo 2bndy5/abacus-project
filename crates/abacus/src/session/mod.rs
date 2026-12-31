@@ -188,6 +188,17 @@ pub enum MemoryKey {
     Clear,
 }
 
+/// Which finished line of the REPL comes back to its input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The one before.
+    Older,
+    /// The next one. After the newest comes what was being typed.
+    Newer,
+    /// The one at a place in [`Session::pairs`].
+    To(usize),
+}
+
 /// A key, or a choice in a menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -221,6 +232,8 @@ pub enum Action {
     Memory(MemoryKey),
     /// Brings back an entry of the history, counted from the oldest.
     Recall(usize),
+    /// Goes through the finished lines of the REPL. Does nothing in other modes.
+    Step(Step),
     /// Removes an entry of the history.
     Forget(usize),
     /// Removes the whole history.
@@ -370,6 +383,26 @@ pub enum Shown {
     Mistake(Mistake),
 }
 
+/// Where the input of the REPL is among the finished lines.
+struct Stepped {
+    /// The place in [`Session::pairs`].
+    place: usize,
+    /// Whether that line was removed. The next one has its place then.
+    is_gone: bool,
+    draft: Draft,
+}
+
+/// What was in the input before.
+struct Draft {
+    line: Line,
+    known: Vec<Known>,
+    shown: Shown,
+    angle: AngleUnit,
+    line_angle: AngleUnit,
+    is_done: bool,
+    is_recalled: bool,
+}
+
 /// The state of the calculator.
 pub struct Session {
     line: Line,
@@ -421,6 +454,7 @@ pub struct Session {
     history: Vec<Entry>,
     /// The latest finished line, also if no history is kept.
     finished: Option<ExactEntry>,
+    stepped: Option<Stepped>,
     /// The newest is first.
     memory: Vec<Answer>,
     /// What is still to be added to it. The oldest is first.
@@ -461,6 +495,7 @@ impl Default for Session {
             settings: Settings::default(),
             history: Vec::new(),
             finished: None,
+            stepped: None,
             memory: Vec::new(),
             additions: VecDeque::new(),
             adding_to: None,
@@ -612,6 +647,12 @@ impl Session {
         let latest = self.finished.iter().filter(|_| !has_history);
         let entries = kept.chain(latest.map(|entry| (None, entry)));
         entries.filter(|(_, entry)| entry.is_pair()).collect()
+    }
+
+    /// Which of [`Session::pairs`] was brought back to the input.
+    pub fn stepped(&self) -> Option<usize> {
+        let at = self.stepped.as_ref().filter(|at| !at.is_gone)?;
+        Some(at.place)
     }
 
     /// The finished lines, oldest first.
@@ -786,9 +827,11 @@ impl Session {
             }
             Action::Change(settings) => {
                 let digits = self.settings.digits;
+                let before = self.pairs().len();
                 self.settings = settings.in_range();
                 self.check_asked();
                 self.trim_history();
+                self.follow_pairs(0..before.saturating_sub(self.pairs().len()));
                 if self.settings.digits == digits {
                     return None;
                 }
@@ -817,49 +860,29 @@ impl Session {
                 } else if !matches!(self.mode, Mode::Standard | Mode::Scientific | Mode::Repl) {
                     self.set_mode(self.exact_mode);
                 }
-                self.line = Line::new(&entry.line);
-                self.closed = None;
-                self.angle = entry.answer.angle;
-                self.line_angle = self.angle;
-                self.set_known(entry.known);
-                self.shown = Shown::Final(entry.answer);
-                self.is_recalled = true;
-                self.left_pair = None;
-                self.is_done = false;
-                self.is_working = false;
-                self.is_waiting = false;
-                self.newest += 1;
-                // The other units follow.
-                self.converted = entry.converted.map(|converted| {
-                    let (pair, answer) = *converted;
-                    Converted {
-                        pair,
-                        answer,
-                        others: Vec::new(),
-                        rates: entry.rates,
-                    }
-                });
-                self.job_pair = None;
-                let pair = self.wanted_pair().filter(|pair| is_money(*pair));
-                if pair.is_some_and(|pair| !self.has_rates(pair)) {
-                    // It stays as it was.
-                    self.job_pair = pair;
-                    self.convert_zero();
-                    return None;
+                if self.mode == Mode::Repl {
+                    let place = self.pairs().iter().position(|(at, _)| *at == Some(index))?;
+                    return self.step(Step::To(place));
                 }
-                self.convert()
+                self.recall(entry)
             }
+            Action::Step(step) => self.step(step),
             Action::Forget(index) => {
                 if index < self.history.len() {
                     let is_exact = |entry: &Entry| matches!(entry, Entry::Exact(_));
                     if self.history.iter().rposition(is_exact) == Some(index) {
                         self.finished = None;
                     }
+                    let place = self.pairs().iter().position(|(at, _)| *at == Some(index));
                     self.history.remove(index);
+                    if let Some(place) = place {
+                        self.follow_pairs(place..place + 1);
+                    }
                 }
                 None
             }
             Action::ClearHistory => {
+                self.follow_pairs(0..self.pairs().len());
                 self.history.clear();
                 self.finished = None;
                 None
@@ -867,7 +890,118 @@ impl Session {
         }
     }
 
+    /// Brings back a finished line with its answer.
+    fn recall(&mut self, entry: ExactEntry) -> Option<Job> {
+        self.line = Line::new(&entry.line);
+        self.closed = None;
+        self.angle = entry.answer.angle;
+        self.line_angle = self.angle;
+        self.set_known(entry.known);
+        self.shown = Shown::Final(entry.answer);
+        self.is_recalled = true;
+        self.left_pair = None;
+        self.is_done = false;
+        self.is_working = false;
+        self.is_waiting = false;
+        self.newest += 1;
+        // The other units follow.
+        self.converted = entry.converted.map(|converted| {
+            let (pair, answer) = *converted;
+            Converted {
+                pair,
+                answer,
+                others: Vec::new(),
+                rates: entry.rates,
+            }
+        });
+        self.job_pair = None;
+        let pair = self.wanted_pair().filter(|pair| is_money(*pair));
+        if pair.is_some_and(|pair| !self.has_rates(pair)) {
+            // It stays as it was.
+            self.job_pair = pair;
+            self.convert_zero();
+            return None;
+        }
+        self.convert()
+    }
+
+    /// Brings back another line in the REPL.
+    fn step(&mut self, step: Step) -> Option<Job> {
+        if self.mode != Mode::Repl {
+            return None;
+        }
+        let count = self.pairs().len();
+        let at = self.stepped.as_ref();
+        let place = match (step, at) {
+            (Step::To(place), _) => place,
+            (Step::Older, None) => count.checked_sub(1)?,
+            (Step::Older, Some(at)) => at.place.checked_sub(1)?,
+            (Step::Newer, None) => return None,
+            (Step::Newer, Some(at)) => at.place + usize::from(!at.is_gone),
+        };
+        let Some(entry) = self.pairs().get(place).map(|(_, entry)| (*entry).clone()) else {
+            return match step {
+                Step::Newer => self.back_to_draft(),
+                _ => None,
+            };
+        };
+        let draft = match self.stepped.take() {
+            Some(stepped) => stepped.draft,
+            None => Draft {
+                line: self.line.clone(),
+                known: self.known.clone(),
+                shown: self.shown.clone(),
+                angle: self.angle,
+                line_angle: self.line_angle,
+                is_done: self.is_done,
+                is_recalled: self.is_recalled,
+            },
+        };
+        self.stepped = Some(Stepped {
+            place,
+            is_gone: false,
+            draft,
+        });
+        self.recall(entry)
+    }
+
+    /// Goes on with what was typed before the first step.
+    fn back_to_draft(&mut self) -> Option<Job> {
+        let draft = self.stepped.take()?.draft;
+        self.line = draft.line;
+        self.set_known(draft.known);
+        self.angle = draft.angle;
+        self.line_angle = draft.line_angle;
+        self.is_done = draft.is_done;
+        self.is_recalled = draft.is_recalled;
+        self.closed = None;
+        self.newest += 1;
+        self.is_waiting = false;
+        self.shown = draft.shown;
+        // The answer of an unfinished line may not have been there yet.
+        match self.shown {
+            Shown::Preview(_) | Shown::Nothing => self.preview(),
+            Shown::Final(_) | Shown::Mistake(_) => None,
+        }
+    }
+
+    /// Keeps the place of the line that was brought back, after others were removed.
+    fn follow_pairs(&mut self, removed: Range<usize>) {
+        let Some(at) = &mut self.stepped else {
+            return;
+        };
+        if at.place >= removed.end {
+            at.place -= removed.len();
+        } else if at.place >= removed.start {
+            at.is_gone = true;
+            at.place = removed.start;
+        }
+    }
+
     fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.stepped = None;
+        }
         if mode != self.mode && (is_apart(mode) || is_apart(self.mode)) {
             // Undo must not bring back a line of the other mode.
             self.renames += 1;
@@ -1121,6 +1255,9 @@ impl Session {
 
     fn edit(&mut self, edit: &Edit) -> Option<Job> {
         let before = self.line.clone();
+        if *edit == Edit::Clear {
+            self.stepped = None;
+        }
         if self.is_done {
             // Neither can start a line.
             if edit.is_space() || *edit == Edit::Close {
@@ -1257,6 +1394,9 @@ impl Session {
             }
             Err(_) => Shown::Nothing,
         };
+        if self.is_done {
+            self.stepped = None;
+        }
         if is_new && self.mode == Mode::Repl {
             self.empty_line();
         }

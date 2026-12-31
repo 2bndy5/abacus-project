@@ -29,9 +29,9 @@ use crate::fetch::{Fetch, Offline, Online};
 use crate::hp::store::Store as HpStore;
 use crate::hp::{Hp, HpModel};
 use crate::session::{
-    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form, GraphAction,
-    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
-    Settings, Size, Source, Worker,
+    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form,
+    GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote,
+    Session, Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -176,6 +176,7 @@ impl Command {
                 | Action::Angle(_)
                 | Action::Memory(_)
                 | Action::Recall(_)
+                | Action::Step(_)
                 // What was typed before it belongs to the mode that was on then.
                 | Action::Mode(_)
                 | Action::Quantity(_)
@@ -836,6 +837,11 @@ impl App {
                         Some(Command::Act(Action::Edit(Edit::Insert(text.clone()))))
                     }
                     Event::Copy => Some(Command::Copy),
+                    // They choose from a menu, or another key.
+                    Event::Key {
+                        key: Key::ArrowUp | Key::ArrowDown,
+                        ..
+                    } if is_menu || is_on_key => None,
                     Event::Key {
                         key: Key::Enter | Key::Space,
                         ..
@@ -1063,6 +1069,8 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Backspace => Action::Edit(Edit::Backspace),
             Key::Delete => Action::Edit(Edit::Delete),
             _ if mode == Mode::Date => return None,
+            Key::ArrowUp if mode == Mode::Repl => Action::Step(session::Step::Older),
+            Key::ArrowDown if mode == Mode::Repl => Action::Step(session::Step::Newer),
             Key::F9 => Action::Edit(Edit::Negate),
             _ if mode == Mode::Programmer => match key {
                 Key::F5 => Action::Base(Base::Hex),

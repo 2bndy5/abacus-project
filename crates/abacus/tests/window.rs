@@ -4711,3 +4711,28 @@ fn keys_wait_for_the_answer_in_the_repl() {
     assert_eq!(lines, ["5!", "ans×2"]);
     assert_eq!((line(&window), answer(&window)), ("".into(), "240".into()));
 }
+
+#[test]
+fn arrows_go_through_the_lines_of_the_repl() {
+    let mut window = repl("1+1=2+2=3");
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(line(&window), "1+1");
+    press(&mut window, Key::ArrowLeft);
+    type_in(&mut window, "0");
+    assert_eq!(line(&window), "1+01");
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::ArrowDown);
+    assert_eq!(line(&window), "3");
+    chord(&mut window, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(line(&window), "3");
+    // They choose from an open menu.
+    click(&mut window, &["Menu"]);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "3");
+
+    act(&mut window, Action::Mode(Mode::Standard));
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(line(&window), "3");
+}
