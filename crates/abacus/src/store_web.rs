@@ -18,7 +18,7 @@ use web_sys::{
 
 const DATABASE: &str = "abacus";
 /// Raised when a new emulator gets its own object store.
-const DB_VERSION: u32 = 3;
+const DB_VERSION: u32 = 4;
 const ROM: &str = "rom";
 const STATE: &str = "state";
 

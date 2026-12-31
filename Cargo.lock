@@ -3752,9 +3752,9 @@ dependencies = [
 
 [[package]]
 name = "ti-emu-m68k"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d868ce569860e7eae297c0f71061071ad491c223b1cfb0bf86def575e856fbae"
+checksum = "825107532adc34086b999750a3fb0011e6a9b818014d312ffbbebc3f12d68185"
 dependencies = [
  "bitflags 2.13.2",
  "m68k-emu",

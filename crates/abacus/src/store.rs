@@ -60,6 +60,24 @@ pub const TI89TI: Spec = Spec {
     thread_name: "ti-89ti-store",
 };
 
+/// Storage layout for the TI-92 Plus model.
+pub const TI92PLUS: Spec = Spec {
+    tag: b"ABTI",
+    rom_file: "ti-92plus-rom",
+    state_file: "ti-92plus-state",
+    table: "ti-92plus",
+    thread_name: "ti-92plus-store",
+};
+
+/// Storage layout for the Voyage 200 model.
+pub const TIV200: Spec = Spec {
+    tag: b"ABTI",
+    rom_file: "ti-v200-rom",
+    state_file: "ti-v200-state",
+    table: "ti-v200",
+    thread_name: "ti-v200-store",
+};
+
 /// Storage layout for the HP calculator.
 pub const HP: Spec = Spec {
     tag: b"ABHP",
@@ -125,7 +143,9 @@ pub const HP40G: Spec = Spec {
 
 /// Every per-model emulator table.
 #[cfg(target_arch = "wasm32")]
-pub const MODELS: [Spec; 8] = [TI89, TI89TI, HP48SX, HP48GX, HP38G, HP49G, HP39G, HP40G];
+pub const MODELS: [Spec; 10] = [
+    TI89, TI89TI, TI92PLUS, TIV200, HP48SX, HP48GX, HP38G, HP49G, HP39G, HP40G,
+];
 
 /// What was kept.
 #[derive(Clone, Debug, PartialEq, Eq)]

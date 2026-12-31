@@ -17,8 +17,9 @@ const UP: f64 = 0.05;
 const PATIENCE: f64 = 1.0;
 /// How many typed keys can wait.
 const MOST_TYPED: usize = 500;
-/// How many keys may be pressed to end a modifier. Alpha needs two.
-const MOST_ENDS: u8 = 3;
+/// How many keys may be pressed to end a modifier. Alpha needs two. PedroM shows 2nd for as long as
+/// capitals are locked, so an even number leaves it off.
+const MOST_ENDS: u8 = 4;
 /// From this long on, work is worth keeping, in seconds. A blinking cursor takes much less.
 const LONG_WORK: f64 = 0.5;
 /// How long the window stays quick after a key, in seconds.
@@ -28,14 +29,23 @@ const BLANK: f64 = 1.0;
 
 const PEDROM_TI89: &[u8] = include_bytes!("../../assets/pedrom/pedrom89.tib");
 const PEDROM_TITANIUM: &[u8] = include_bytes!("../../assets/pedrom/pedrom89ti.tib");
+const PEDROM_TI92_PLUS: &[u8] = include_bytes!("../../assets/pedrom/pedrom9x.tib");
+const PEDROM_V200: &[u8] = include_bytes!("../../assets/pedrom/pedromv2.tib");
 
 /// The TI calculator models Abacus supports, in menu order.
-pub const MODELS: [CalculatorModel; 2] = [CalculatorModel::Ti89, CalculatorModel::Ti89Ti];
+pub const MODELS: [CalculatorModel; 4] = [
+    CalculatorModel::Ti89,
+    CalculatorModel::Ti89Ti,
+    CalculatorModel::Ti92Plus,
+    CalculatorModel::TiV200,
+];
 
 /// A stable name for a supported TI model.
 pub const fn model_id(model: CalculatorModel) -> &'static str {
     match model {
         CalculatorModel::Ti89Ti => "ti-89ti",
+        CalculatorModel::Ti92Plus => "ti-92plus",
+        CalculatorModel::TiV200 => "ti-v200",
         _ => "ti-89",
     }
 }
@@ -48,11 +58,12 @@ pub fn model_from_id(id: &str) -> Option<CalculatorModel> {
 }
 
 /// The keys that change what the next key does.
-const MODIFIERS: [(KeyMask, Modifier); 4] = [
+const MODIFIERS: [(KeyMask, Modifier); 5] = [
     (KeyMask::SECOND, Modifier::Second),
     (KeyMask::DIAMOND, Modifier::Diamond),
     (KeyMask::SHIFT, Modifier::Shift),
     (KeyMask::ALPHA, Modifier::Alpha),
+    (KeyMask::HAND, Modifier::Hand),
 ];
 
 /// How often the window has to be drawn.
@@ -73,6 +84,8 @@ enum Needs {
     Anything,
     /// This modifier, or none.
     Exactly(Option<Modifier>),
+    /// The same, for a key that is held and not only tapped.
+    Held,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -125,17 +138,27 @@ impl Ti {
     /// What is said about a larger one.
     pub const TOO_LARGE: &str = "This file is too large";
 
-    /// Switches on a calculator with this ROM.
+    /// Switches on a calculator with this ROM. One that does not name its model is taken for a
+    /// TI-89.
     ///
     /// # Errors
     ///
     /// The reason for the owner, if the ROM cannot be used.
     pub fn open(rom: Arc<[u8]>) -> Result<Self, String> {
+        Self::open_as(rom, CalculatorModel::Ti89)
+    }
+
+    /// Switches on a calculator with this ROM, which is for `model` if it does not name another.
+    ///
+    /// # Errors
+    ///
+    /// The reason for the owner, if the ROM cannot be used.
+    pub fn open_as(rom: Arc<[u8]>, model: CalculatorModel) -> Result<Self, String> {
         if rom.len() > Self::MOST {
             return Err(Self::TOO_LARGE.into());
         }
         let image = RomImage::from_bytes(&rom).map_err(reason)?;
-        let model = image.model().unwrap_or(CalculatorModel::Ti89);
+        let model = image.model().unwrap_or(model);
         Self::start(rom, image, model)
     }
 
@@ -143,19 +166,20 @@ impl Ti {
     ///
     /// # Errors
     ///
-    /// For other models than the TI-89 and the TI-89 Titanium.
+    /// For models that are not in [`MODELS`].
     pub fn pedrom(model: CalculatorModel) -> Result<Self, String> {
-        let rom = if model == CalculatorModel::Ti89Ti {
-            PEDROM_TITANIUM
-        } else {
-            PEDROM_TI89
+        let rom = match model {
+            CalculatorModel::Ti89Ti => PEDROM_TITANIUM,
+            CalculatorModel::Ti92Plus => PEDROM_TI92_PLUS,
+            CalculatorModel::TiV200 => PEDROM_V200,
+            _ => PEDROM_TI89,
         };
         let image = RomImage::from_bytes(rom).map_err(reason)?;
         Self::start(rom.into(), image, model)
     }
 
     fn start(rom: Arc<[u8]>, image: RomImage, model: CalculatorModel) -> Result<Self, String> {
-        if !matches!(model, CalculatorModel::Ti89 | CalculatorModel::Ti89Ti) {
+        if !MODELS.contains(&model) {
             return Err(format!("Abacus cannot show the {model} yet"));
         }
         Ok(Self {
@@ -350,7 +374,7 @@ impl Ti {
         let new = keys & !self.held;
         if self.has_to_wait(new) {
             for key in new.iter() {
-                self.enqueue(key, Needs::Anything);
+                self.enqueue(key, Needs::Held);
             }
         } else {
             self.press(new);
@@ -362,6 +386,14 @@ impl Ti {
     /// The keys that are down.
     pub fn held(&self) -> KeyMask {
         self.held
+    }
+
+    /// The held keys that the calculator has. Others still wait behind typed text.
+    fn down(&self) -> KeyMask {
+        // The same key can also wait as text, while it is down.
+        let held = |typed: &&Typed| matches!(typed.needs, Needs::Held);
+        let waiting = self.typed.iter().filter(held).map(|typed| typed.key);
+        self.held & !waiting.fold(KeyMask::empty(), |all, key| all | key)
     }
 
     /// Presses keys and lets them go. They wait behind typed text.
@@ -379,7 +411,8 @@ impl Ti {
     /// Types a character once those before it are through. Returns `false` if no key has it, or if
     /// too many wait.
     pub fn type_character(&mut self, character: char) -> bool {
-        keys::key_for(character).is_some_and(|(key, modifier)| self.type_key(key, modifier))
+        keys::key_for(self.model(), character)
+            .is_some_and(|(key, modifier)| self.type_key(key, modifier))
     }
 
     /// Taps a key with this modifier, or with none. It waits as typed characters do. Returns
@@ -419,7 +452,7 @@ impl Ti {
         let now = self.clock();
         match self.typing {
             Typing::Down(key, until) if now >= until => {
-                if !self.held.contains(key) {
+                if !self.down().contains(key) {
                     self.calculator.release(key);
                 }
                 self.typing = Typing::Up(now + self.clocks(UP));
@@ -453,21 +486,30 @@ impl Ti {
 
     /// The key that brings the calculator closer to the next typed one, or that itself.
     fn next_key(&mut self, next: Typed) -> KeyMask {
-        let is_held = MODIFIERS.iter().any(|(key, _)| self.held.contains(*key));
+        let down = self.down();
+        let is_held = MODIFIERS.iter().any(|(key, _)| down.contains(*key));
         if let Needs::Exactly(needed) = next.needs
             && !is_held
         {
-            let active = self.active();
+            let active = self.calculator.modifier();
             let is_right = active == needed
                 || matches!(
                     (needed, active),
                     (Some(Modifier::Alpha), Some(Modifier::AlphaLock))
                         | (Some(Modifier::Shift), Some(Modifier::CapitalLock))
                 );
-            let key_of = |modifier: Modifier| {
-                let found = MODIFIERS.iter().find(|(_, other)| *other == modifier);
-                // Both locks end with alpha too.
-                found.map_or(KeyMask::ALPHA, |&(key, _)| key)
+            // Both locks end with alpha too. PedroM takes the hand for alpha where there is none.
+            let alpha = if keys::is_wide(self.model()) {
+                KeyMask::HAND
+            } else {
+                KeyMask::ALPHA
+            };
+            let key_of = |modifier: Modifier| match modifier {
+                Modifier::Second => KeyMask::SECOND,
+                Modifier::Diamond => KeyMask::DIAMOND,
+                Modifier::Shift => KeyMask::SHIFT,
+                Modifier::Hand => KeyMask::HAND,
+                Modifier::Alpha | Modifier::AlphaLock | Modifier::CapitalLock => alpha,
             };
             match (active, needed) {
                 _ if is_right => {}

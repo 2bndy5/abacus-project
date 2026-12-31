@@ -1,14 +1,17 @@
 //! The TI calculator: its screen and its keys.
 
+use super::fonts;
 use super::keypad::{Button, Kind, Label, cell, dpad};
 use super::theme::Colors;
+use super::ti_wide;
+use crate::session::TiPage;
 use crate::ti::Ti;
 use crate::ti::keys::{self, Face, Role, TiKey};
 use eframe::egui::{
     self, Color32, ColorImage, EventFilter, PointerButton, Rect, Sense, TextureHandle,
     TextureOptions, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use ti_emu_m68k::{KeyMask, Modifier};
+use ti_emu_m68k::{CalculatorModel, KeyMask, Modifier};
 
 /// The pixels of the calculator's screen that are dark, and what is behind them.
 const DARK: Color32 = Color32::from_rgb(0x1A, 0x21, 0x18);
@@ -17,17 +20,21 @@ const LIGHT: Color32 = Color32::from_rgb(0xC3, 0xCF, 0xAE);
 /// The height of the title.
 pub const HEADER: f32 = 40.0;
 /// A window beside whose screen the keys are, and that is lower than this, has no title.
-const LOW_WINDOW: f32 = 310.0;
+pub(super) const LOW_WINDOW: f32 = 310.0;
 /// The width of the menus then, which are left of the screen.
-const STRIP: f32 = 38.0;
+pub(super) const STRIP: f32 = 38.0;
 /// The space above and below the screen.
-const GAP: f32 = 4.0;
+pub(super) const GAP: f32 = 4.0;
 /// How much larger than the picture the screen is.
-const BORDER: Vec2 = vec2(12.0, 8.0);
-/// The height of the picture for its width.
+pub(super) const BORDER: Vec2 = vec2(12.0, 8.0);
+/// The height of the narrow picture for its width.
 const FLATNESS: f32 = 100.0 / 160.0;
 /// Keys that are lower than this have smaller labels.
-const LOW: f32 = 27.0;
+pub(super) const LOW: f32 = 27.0;
+/// Keys of the wide models that are narrower than this have no small labels at rest.
+const NARROW: f32 = 48.0;
+/// The least size of their large labels.
+const SMALLEST: f32 = 5.0;
 /// The part of the width that may stay empty for sharp pixels.
 const EMPTY: f32 = 0.2;
 
@@ -37,13 +44,24 @@ pub struct Places {
     pub header: Rect,
     /// The calculator's screen, with its border.
     pub screen: Rect,
-    /// All 50 keys.
+    /// The keys that are there now.
     pub keys: Vec<(&'static TiKey, Rect)>,
+    /// The switch between the pages, if there are any.
+    pub switch: Option<Rect>,
 }
 
-/// Divides the window. In a wide one, most keys are beside the screen. If it is low too, as a phone
+/// Divides the window for a model. Only the wide ones can have pages.
+pub fn places(rect: Rect, model: CalculatorModel, page: TiPage) -> Places {
+    if keys::is_wide(model) {
+        ti_wide::places(rect, page, model)
+    } else {
+        narrow(rect)
+    }
+}
+
+/// Divides the window for a TI-89. In a wide one, most keys are beside the screen. If it is low too, as a phone
 /// on its side, the screen gets the height of the title and of the function keys.
-pub fn places(rect: Rect) -> Places {
+fn narrow(rect: Rect) -> Places {
     let is_beside = rect.width() >= super::WIDE && rect.width() > rect.height();
     let (left, main) = if is_beside {
         // The other keys need some height too.
@@ -115,6 +133,7 @@ pub fn places(rect: Rect) -> Places {
         header,
         screen,
         keys: all,
+        switch: None,
     }
 }
 
@@ -204,7 +223,7 @@ pub fn blank(ui: &Ui, rect: Rect, lcd: bool, colors: &Colors) {
 
 /// The modifier that a key gives, with its color.
 fn modifier(key: &TiKey, colors: &Colors) -> Option<(Color32, [Option<Modifier>; 3])> {
-    use Modifier::{Alpha, AlphaLock, CapitalLock, Diamond, Second, Shift};
+    use Modifier::{Alpha, AlphaLock, CapitalLock, Diamond, Hand, Second, Shift};
     match key.mask {
         KeyMask::SECOND => Some((colors.second, [Some(Second), None, None])),
         KeyMask::DIAMOND => Some((colors.diamond, [Some(Diamond), None, None])),
@@ -214,6 +233,8 @@ fn modifier(key: &TiKey, colors: &Colors) -> Option<(Color32, [Option<Modifier>;
             colors.letter,
             [Some(Alpha), Some(AlphaLock), Some(CapitalLock)],
         )),
+        // PedroM takes it for alpha.
+        KeyMask::HAND => Some((colors.text, [Some(Hand), Some(Alpha), None])),
         _ => None,
     }
 }
@@ -222,6 +243,7 @@ fn modifier(key: &TiKey, colors: &Colors) -> Option<(Color32, [Option<Modifier>;
 /// pointer: with Enter, Space or a screen reader.
 pub fn keys(ui: &mut Ui, places: &Places, ti: &Ti, down: KeyMask, colors: &Colors) -> KeyMask {
     let active = ti.active();
+    let is_wide = keys::is_wide(ti.model());
     let mut pressed = KeyMask::empty();
     for &(key, place) in &places.keys {
         let shown = key.shown(active);
@@ -266,10 +288,28 @@ pub fn keys(ui: &mut Ui, places: &Places, ti: &Ti, down: KeyMask, colors: &Color
         button = if is_arrow {
             button.size(15.0)
         } else {
+            // There, only the name of a key that does something else now has room.
+            let is_narrow = is_wide && place.width() < NARROW;
             let corner = |corner: Option<(Face, Option<Role>)>, letter| {
+                let corner = corner.filter(|(_, role)| !is_narrow || role.is_none());
                 corner.map(|(face, role)| (self::label(face, letter), color(role)))
             };
-            let size = large_size(label, place.height());
+            let mut size = large_size(label, place.height());
+            if is_wide && let Label::Text(text) = label {
+                let width = |size| {
+                    let font = if is_digit || is_word {
+                        fonts::semibold(size)
+                    } else {
+                        fonts::text(size)
+                    };
+                    let galley = ui.painter().layout_no_wrap(text.into(), font, colors.text);
+                    galley.size().x
+                };
+                // Widths do not grow evenly with the size.
+                while size > SMALLEST && width(size) > place.width() - 4.0 {
+                    size -= 0.5;
+                }
+            }
             let (left, right) = (corner(shown.left, left), corner(shown.right, right));
             let small = if place.height() < LOW { 7.5 } else { 9.0 };
             button.size(size).corners(left, right, small)
@@ -354,7 +394,9 @@ mod tests {
                 header,
                 screen,
                 keys,
-            } = places(whole);
+                switch,
+            } = narrow(whole);
+            assert_eq!(switch, None);
             assert_eq!(keys.len(), 50);
             let mut all = vec![header, screen];
             all.extend(keys.iter().map(|&(_, place)| place));
@@ -400,7 +442,7 @@ mod tests {
         ] {
             for pixels_per_point in [1.0, 1.25, 1.5, 2.0, 2.625, 3.0] {
                 let whole = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
-                let screen = places(whole.shrink(4.0)).screen.size();
+                let screen = narrow(whole.shrink(4.0)).screen.size();
                 let (size, is_sharp) = picture_size(screen, [160, 100], pixels_per_point);
                 assert!(size.x <= screen.x && size.y <= screen.y);
                 let scale = size.x * pixels_per_point / 160.0;
@@ -415,7 +457,7 @@ mod tests {
         // On a phone on its side, it is as large as it can be.
         for pixels_per_point in [1.0, 2.0, 2.625, 3.0, 3.5] {
             let whole = Rect::from_min_size(pos2(4.0, 4.0), vec2(619.0, 235.0));
-            let (size, _) = picture_size(places(whole).screen.size(), [160, 100], pixels_per_point);
+            let (size, _) = picture_size(narrow(whole).screen.size(), [160, 100], pixels_per_point);
             assert!(size.x >= 228.0, "{size} at {pixels_per_point}");
         }
         let (size, is_sharp) = picture_size(vec2(332.0, 208.0), [160, 100], 1.0);

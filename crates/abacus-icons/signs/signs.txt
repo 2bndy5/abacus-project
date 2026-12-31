@@ -16,3 +16,7 @@
 2423 space 15.4
 207B raised-minus 7.4
 02E3 raised-x 7.6
+2260 not-equal 16.4
+2264 at-most 16.4
+2265 at-least 16.4
+03A3 sum 14.4

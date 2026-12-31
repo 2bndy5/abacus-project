@@ -81,6 +81,16 @@ pub enum Theme {
     Dark,
 }
 
+/// A page of keys of the TI-92 Plus and the Voyage 200.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TiPage {
+    /// The digits and functions.
+    #[default]
+    Numbers,
+    /// The typewriter keyboard.
+    Letters,
+}
+
 /// What the owner can choose.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -101,6 +111,8 @@ pub struct Settings {
     pub ti_speed: u32,
     /// How many times as fast as the real one the HP calculator is, one of [`HP_SPEEDS`].
     pub hp_speed: u32,
+    /// The keys that a wide TI model shows, where there is no room for all.
+    pub ti_page: TiPage,
     /// The last selected TI model id.
     pub ti_model: Option<String>,
     /// The last selected HP model id, used when a ROM size fits more than one model.
@@ -122,6 +134,7 @@ impl Default for Settings {
             history_limit: 200,
             ti_speed: 1,
             hp_speed: 1,
+            ti_page: TiPage::Numbers,
             ti_model: None,
             hp_model: None,
             fetching: Fetching::Unasked,

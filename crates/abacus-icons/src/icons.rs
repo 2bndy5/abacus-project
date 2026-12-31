@@ -143,6 +143,9 @@ pub const RENEW: &str = "\u{e02d}";
 /// The `about` icon.
 pub const ABOUT: &str = "\u{e02e}";
 
+/// The `hand` icon.
+pub const HAND: &str = "\u{e02f}";
+
 /// Every icon: its name, and the text that shows it.
 #[rustfmt::skip]
 pub const ALL: &[(&str, &str)] = &[
@@ -193,4 +196,5 @@ pub const ALL: &[(&str, &str)] = &[
     ("calendar", CALENDAR),
     ("renew", RENEW),
     ("about", ABOUT),
+    ("hand", HAND),
 ];

@@ -4,7 +4,7 @@
 use abacus::session::Edit::{self, *};
 use abacus::session::{
     Action, DecimalText, Fetching, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown,
-    Source, Theme, Work, Worker, calculate,
+    Source, Theme, TiPage, Work, Worker, calculate,
 };
 use abacus_cas::AngleUnit;
 use std::ops::Range;
@@ -677,6 +677,7 @@ fn used() -> Keys {
         history_limit: 50,
         ti_speed: 1,
         hp_speed: 1,
+        ti_page: TiPage::Letters,
         ti_model: None,
         hp_model: None,
         fetching: Fetching::ByHand,
@@ -718,7 +719,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:9", "version:999", 1);
+    let newer = text.replacen("version:10", "version:1099", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -1005,8 +1006,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:9", "version:999", [false, false]),
-        ("version:9", "version:\"four\"", [false, false]),
+        ("version:10", "version:1099", [false, false]),
+        ("version:10", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -1031,8 +1032,20 @@ fn one_unreadable_part_does_not_cost_the_others() {
         (6, include_str!("saved-6.ron")),
         (7, include_str!("saved-7.ron")),
     ] {
-        assert!(Session::read(text).1, "{version}");
+        let (session, is_whole) = Session::read(text);
+        assert!(is_whole, "{version}");
+        assert_eq!(session.settings().ti_page, TiPage::Numbers);
     }
+}
+
+#[test]
+fn files_of_the_tenth_version_still_load() {
+    let (session, is_whole) = Session::read(include_str!("saved-10.ron"));
+    assert!(is_whole);
+    let settings = session.settings();
+    assert_eq!(settings.ti_page, TiPage::Letters);
+    assert_eq!(settings.ti_model.as_deref(), Some("ti-v200"));
+    assert_eq!(session.history().len(), 5);
 }
 
 #[test]

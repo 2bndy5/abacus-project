@@ -2,7 +2,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::ti::keys::{self, Face, Role, TiKey, key_for};
-use abacus::ti::{Pace, Ti};
+use abacus::ti::{MODELS, Pace, Ti, model_from_id, model_id};
 use proptest::prelude::*;
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,7 +11,7 @@ use ti_emu_m68k::{CalculatorModel, KeyMask, Modifier};
 
 /// Every key, in the order of the window.
 fn all() -> Vec<&'static TiKey> {
-    keys::all().collect()
+    keys::all(CalculatorModel::Ti89).collect()
 }
 
 fn text(face: Face) -> String {
@@ -23,7 +23,11 @@ fn text(face: Face) -> String {
 }
 
 fn large(active: Option<Modifier>) -> String {
-    let keys = all().into_iter().map(|key| text(key.shown(active).large.0));
+    large_of(CalculatorModel::Ti89, active)
+}
+
+fn large_of(model: CalculatorModel, active: Option<Modifier>) -> String {
+    let keys = keys::all(model).map(|key| text(key.shown(active).large.0));
     keys.collect::<Vec<_>>().join(" ")
 }
 
@@ -79,6 +83,138 @@ fn every_key_shows_what_it_does_now() {
         .replace("v w", "V W");
     assert_eq!(large(Some(Modifier::Shift)), capital);
     assert_eq!(large(Some(Modifier::CapitalLock)), capital);
+}
+
+#[test]
+fn every_wide_key_shows_what_it_does_now() {
+    // The arrows, the hand and the backspace key are icons.
+    let rest = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ ESC ◆ ⌫ APPS ⌫ ⌫ ⌫ ⌫ \
+        MODE ⌫ CLEAR \
+        Q W E R T Y U I O P \
+        A S D F G H J K L θ \
+        Z X C V B N M space \
+        SIN COS TAN LN ^ \
+        = ( ) , ÷ \
+        7 8 9 × \
+        4 5 6 − \
+        STO▸ 1 2 3 + \
+        ON 0 . (−) ENTER";
+    let second = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ QUIT ◆ ⌫ ⇆ ⌫ ⌫ ⌫ ⌫ \
+        MODE INS CLEAR \
+        ? ! é @ # ▸ ü i ô _ \
+        à ß ° ∠ GREEK & ∞ | \" : \
+        CAPS © ç ≠ ′ ñ ; space \
+        SIN⁻¹ COS⁻¹ TAN⁻¹ eˣ π \
+        \\ { } [ ] \
+        ∫ d x⁻¹ √ \
+        Σ MATH MEM VAR-LINK \
+        RCL EE CATALOG CUSTOM CHAR \
+        OFF < > ANS ENTRY";
+    let diamond = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ ESC ◆ ⌫ FLASH ⌫ ⌫ ⌫ ⌫ \
+        MODE DEL CLEAR \
+        HOME Y= WINDOW GRAPH TblSet TABLE U I OPEN UNITS \
+        A SAVE D FORMAT G H J KEY L θ \
+        Z CUT COPY PASTE B NEW M space \
+        SIN COS TAN LN ^ \
+        ≠ ( ) , ÷ \
+        7 8 9 × \
+        4 5 6 − \
+        STO▸ 1 2 3 + \
+        ON ≤ ≥ (−) ≈";
+    let v200 = diamond
+        .replace("FLASH", "DESKTOP")
+        .replace("LN ^", "log root")
+        .replace("7 8 9", "log 8 root");
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        assert_eq!(large_of(model, None), rest);
+        assert_eq!(large_of(model, Some(Modifier::Second)), second);
+        // Letters are capitals already, as on the real keys.
+        for modifier in [
+            Modifier::Shift,
+            Modifier::Alpha,
+            Modifier::AlphaLock,
+            Modifier::CapitalLock,
+            Modifier::Hand,
+        ] {
+            assert_eq!(large_of(model, Some(modifier)), rest);
+        }
+    }
+    let diamonds = [diamond, v200.as_str()];
+    for (model, expected) in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200]
+        .into_iter()
+        .zip(diamonds)
+    {
+        assert_eq!(large_of(model, Some(Modifier::Diamond)), expected);
+    }
+}
+
+#[test]
+fn wide_models_differ_in_five_keys() {
+    let labels = |model| {
+        let keys = keys::all(model).map(|key| key.shown(Some(Modifier::Diamond)).name);
+        keys.collect::<Vec<_>>()
+    };
+    let plus = labels(CalculatorModel::Ti92Plus);
+    let v200 = labels(CalculatorModel::TiV200);
+    assert_eq!((plus.len(), v200.len()), (77, 77));
+    let different = plus.iter().zip(&v200).filter(|(plus, v200)| plus != v200);
+    assert_eq!(different.count(), 5);
+}
+
+#[test]
+fn every_wide_key_has_its_own_name() {
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        for active in [None, Some(Modifier::Second)] {
+            let names: HashSet<String> =
+                keys::all(model).map(|key| key.shown(active).name).collect();
+            assert_eq!(names.len(), 77, "{active:?}");
+        }
+        for key in keys::all(model) {
+            let found = keys::find(model, key.mask).unwrap();
+            assert_eq!(found.name(), key.name());
+        }
+        assert!(keys::find(model, KeyMask::CATALOG).is_none());
+    }
+}
+
+#[test]
+fn wide_characters_have_their_keys() {
+    let (second, diamond) = (Some(Modifier::Second), Some(Modifier::Diamond));
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        for (character, key, modifier) in [
+            ('q', KeyMask::Q, None),
+            ('Q', KeyMask::Q, Some(Modifier::Shift)),
+            ('i', KeyMask::I, None),
+            ('d', KeyMask::D, None),
+            ('θ', KeyMask::THETA, None),
+            (' ', KeyMask::SPACE, None),
+            ('7', KeyMask::D7, None),
+            ('*', KeyMask::MUL, None),
+            ('\'', KeyMask::B, second),
+            ('[', KeyMask::COMMA, second),
+            ('|', KeyMask::K, second),
+            ('_', KeyMask::P, second),
+            ('≠', KeyMask::V, second),
+            ('≤', KeyMask::D0, diamond),
+        ] {
+            assert_eq!(
+                key_for(model, character),
+                Some((key, modifier)),
+                "{character}"
+            );
+        }
+        // Accents wait for the next letter.
+        for character in ['é', 'ü', 'ô', 'à', 'ç', 'ñ', '\n', '≈', '⇧', '◆', '⇆', '␣']
+        {
+            assert_eq!(key_for(model, character), None, "{character}");
+        }
+        for character in ('!'..='~').filter(|&other| !"$%`~".contains(other)) {
+            assert!(key_for(model, character).is_some(), "{character}");
+        }
+    }
 }
 
 #[test]
@@ -157,25 +293,39 @@ fn characters_have_their_keys() {
         ('_', KeyMask::MODE, diamond),
         ('θ', KeyMask::POWER, diamond),
     ] {
-        assert_eq!(key_for(character), Some((key, modifier)), "{character}");
+        assert_eq!(
+            key_for(CalculatorModel::Ti89, character),
+            Some((key, modifier)),
+            "{character}"
+        );
     }
     for character in ['é', '\n', '≈', '⇧', '⇆', '#', '␣'] {
-        assert_eq!(key_for(character), None, "{character}");
+        assert_eq!(
+            key_for(CalculatorModel::Ti89, character),
+            None,
+            "{character}"
+        );
     }
     // Everything else that a keyboard has and the calculator shows.
     for character in ('0'..='9').chain('a'..='z').chain('A'..='Z') {
-        assert!(key_for(character).is_some(), "{character}");
+        assert!(
+            key_for(CalculatorModel::Ti89, character).is_some(),
+            "{character}"
+        );
     }
     for character in "=(),|.+^{}[]°∫;∠:\"\\<>π∞▸".chars() {
-        assert!(key_for(character).is_some(), "{character}");
+        assert!(
+            key_for(CalculatorModel::Ti89, character).is_some(),
+            "{character}"
+        );
     }
 }
 
 /// PedroM, started and waiting.
 fn started(model: CalculatorModel) -> Ti {
-    static STATES: [OnceLock<Vec<u8>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static STATES: [OnceLock<Vec<u8>>; 4] = [const { OnceLock::new() }; 4];
     let mut ti = Ti::pedrom(model).unwrap();
-    let index = usize::from(model == CalculatorModel::Ti89Ti);
+    let index = MODELS.iter().position(|&other| other == model).unwrap();
     let state = STATES[index].get_or_init(|| {
         let mut ti = Ti::pedrom(model).unwrap();
         ti.run(5.0, || true);
@@ -285,6 +435,228 @@ fn typed_text_arrives_as_it_was_typed() {
     }
 }
 
+/// The screen while the cursor, which can stand beside text, is not there.
+fn without_cursor(ti: &mut Ti) -> String {
+    let screens = (0..12).map(|_| {
+        ti.run(0.1, || true);
+        still(ti)
+    });
+    let dark = |screen: &String| screen.matches('#').count();
+    screens.min_by_key(dark).unwrap()
+}
+
+const WIDE: [CalculatorModel; 2] = [CalculatorModel::Ti92Plus, CalculatorModel::TiV200];
+
+#[test]
+fn wide_models_type_what_is_typed() {
+    // PedroM has none of the signs on letters.
+    let texts = [
+        "abcdefghijklmnopqrstuvwxyz",
+        "ABC xYz Qq",
+        "0123.,()=+-*/^{}[]\\<>",
+    ];
+    for (model, name) in WIDE.into_iter().zip(["ti92plus", "v200"]) {
+        for (number, text) in texts.into_iter().enumerate() {
+            let mut plain = started(model);
+            type_in(&mut plain, text);
+            assert_screen(&plain, &format!("typed-{name}-{number}"));
+            let expected = without_cursor(&mut plain);
+            for before in [
+                KeyMask::HAND,
+                KeyMask::SECOND,
+                KeyMask::DIAMOND,
+                KeyMask::SHIFT,
+            ] {
+                let mut ti = started(model);
+                ti.tap(before);
+                ti.run(0.3, || true);
+                assert!(ti.active().is_some());
+                type_in(&mut ti, text);
+                assert_eq!(
+                    without_cursor(&mut ti),
+                    expected,
+                    "{model} {text} {before:?}"
+                );
+                assert_eq!(ti.active(), None);
+            }
+        }
+    }
+}
+
+/// PedroM keeps the mark of 2nd while capitals are locked.
+#[test]
+fn text_after_the_lock_of_capitals_stays_text() {
+    for model in WIDE {
+        let mut capitals = started(model);
+        type_in(&mut capitals, "ABCDEFGH");
+        let mut ti = started(model);
+        ti.type_key(KeyMask::Z, Some(Modifier::Second));
+        ti.run(0.5, || true);
+        type_in(&mut ti, "abcdefgh");
+        let line = |ti: &mut Ti| -> Vec<String> {
+            let screen = without_cursor(ti);
+            // Without the line of the marks.
+            screen.lines().take(110).map(Into::into).collect()
+        };
+        assert_eq!(line(&mut ti), line(&mut capitals), "{model}");
+    }
+}
+
+#[test]
+fn a_held_hand_is_active() {
+    let mut ti = started(CalculatorModel::TiV200);
+    ti.hold(KeyMask::HAND);
+    ti.run(0.2, || true);
+    assert_eq!(ti.active(), Some(Modifier::Hand));
+}
+
+/// The systems of `TI_92_PLUS_ROM` and `TI_V200_ROM`, at rest on the home screen.
+fn wide_systems_of_ti() -> impl Iterator<Item = Ti> {
+    ["TI_92_PLUS_ROM", "TI_V200_ROM"].into_iter().map(|name| {
+        let file = std::env::var_os(name).unwrap();
+        let mut ti = Ti::open(std::fs::read(file).unwrap().into()).unwrap();
+        ti.run(45.0, || true);
+        ti.type_key(KeyMask::ESC, None);
+        ti.type_key(KeyMask::Q, Some(Modifier::Diamond));
+        ti.run(3.0, || true);
+        ti.tap(KeyMask::CLEAR);
+        ti.run(0.5, || true);
+        assert_eq!(ti.pace(), Pace::Waiting);
+        ti
+    })
+}
+
+/// The rows of the entry line, while the cursor is not there.
+fn entry(ti: &mut Ti) -> String {
+    let screens = (0..12).map(|_| {
+        ti.run(0.1, || true);
+        let screen = picture(ti);
+        let lines = screen.lines().skip(108).take(13);
+        lines.collect::<Vec<_>>().join("\n")
+    });
+    let dark = |screen: &String| screen.matches('#').count();
+    screens.min_by_key(dark).unwrap()
+}
+
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn the_wide_systems_of_ti_type_too() {
+    for mut ti in wide_systems_of_ti() {
+        let model = ti.model();
+        let start = ti.state();
+        type_in(&mut ti, "aQ7(,[|\"b");
+        let plain = entry(&mut ti);
+        for before in [
+            KeyMask::HAND,
+            KeyMask::SECOND,
+            KeyMask::DIAMOND,
+            KeyMask::SHIFT,
+        ] {
+            ti.load(&start).unwrap();
+            ti.tap(before);
+            ti.run(0.3, || true);
+            assert!(ti.active().is_some(), "{model} {before:?}");
+            type_in(&mut ti, "aQ7(,[|\"b");
+            assert_eq!(entry(&mut ti), plain, "{model} {before:?}");
+        }
+        // Each character writes something of its own.
+        let mut all = std::collections::HashMap::new();
+        let characters = ('!'..='~').filter(|&other| !"$%`~'*/-".contains(other));
+        let characters: Vec<_> = characters.chain("π∞°θ∠≠≤≥√∫×÷−′Σ▸©ß".chars()).collect();
+        for &character in &characters {
+            ti.load(&start).unwrap();
+            // Between letters, no sign starts with the last answer.
+            type_in(&mut ti, &format!("a{character}b"));
+            let same = all.insert(entry(&mut ti), character);
+            assert_eq!(same, None, "{model} {character}\n{}", entry(&mut ti));
+        }
+        assert_eq!(all.len(), characters.len());
+    }
+}
+
+/// The labels of ◆ that show nothing on an empty home screen.
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn labels_of_ti_do_something() {
+    for mut ti in wide_systems_of_ti() {
+        let model = ti.model();
+        let start = ti.state();
+        let tap = |ti: &mut Ti, key: KeyMask| {
+            ti.tap(key);
+            ti.run(1.0, || true);
+        };
+        let press = |ti: &mut Ti, modifier: Modifier, label: &str| {
+            let key = keys::all(model).find(|key| key.shown(Some(modifier)).name == label);
+            ti.type_key(key.unwrap().mask, Some(modifier));
+            ti.run(1.5, || true);
+        };
+        let written = |ti: &mut Ti, text: &str| {
+            ti.load(&start).unwrap();
+            type_in(ti, text);
+            entry(ti)
+        };
+        let [xy, xz, xyz, xyzz, xyzzz] =
+            ["xy", "xz", "xyz", "xyzz", "xyzzz"].map(|text| written(&mut ti, text));
+
+        written(&mut ti, "xyz");
+        tap(&mut ti, KeyMask::LEFT);
+        tap(&mut ti, KeyMask::LEFT);
+        press(&mut ti, Modifier::Diamond, "DEL");
+        assert_eq!(entry(&mut ti), xz, "{model}");
+
+        written(&mut ti, "xyz");
+        ti.type_key(KeyMask::LEFT, Some(Modifier::Shift));
+        ti.run(1.0, || true);
+        press(&mut ti, Modifier::Diamond, "CUT");
+        assert_eq!(entry(&mut ti), xy, "{model}");
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyz, "{model}");
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyzz, "{model}");
+
+        written(&mut ti, "xyzz");
+        ti.type_key(KeyMask::LEFT, Some(Modifier::Shift));
+        ti.run(1.0, || true);
+        press(&mut ti, Modifier::Diamond, "COPY");
+        tap(&mut ti, KeyMask::RIGHT);
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyzzz, "{model}");
+
+        // The text editor, with a new text.
+        ti.load(&start).unwrap();
+        tap(&mut ti, KeyMask::APPS);
+        if model == CalculatorModel::TiV200 {
+            tap(&mut ti, KeyMask::DOWN);
+            tap(&mut ti, KeyMask::ENTER);
+        } else {
+            tap(&mut ti, KeyMask::D8);
+        }
+        tap(&mut ti, KeyMask::D3);
+        tap(&mut ti, KeyMask::DOWN);
+        tap(&mut ti, KeyMask::DOWN);
+        type_in(&mut ti, "t");
+        tap(&mut ti, KeyMask::ENTER);
+        tap(&mut ti, KeyMask::ENTER);
+        ti.run(2.0, || true);
+        // Below the menus and above the line of the modifiers.
+        let middle = |ti: &Ti| -> Vec<String> {
+            let screen = picture(ti);
+            screen.lines().skip(40).take(70).map(Into::into).collect()
+        };
+        type_in(&mut ti, "q");
+        let editor = ti.state();
+        let before = middle(&ti);
+        ti.type_key(KeyMask::J, Some(Modifier::Diamond));
+        ti.run(1.5, || true);
+        assert_eq!(middle(&ti), before, "{model}");
+        for label in ["OPEN", "NEW"] {
+            ti.load(&editor).unwrap();
+            press(&mut ti, Modifier::Diamond, label);
+            assert_ne!(middle(&ti), before, "{model} {label}");
+        }
+    }
+}
+
 #[test]
 fn only_so_much_text_waits() {
     let mut ti = ti89();
@@ -335,6 +707,77 @@ fn on_does_not_wait_while_it_works() {
         }
         ti.run(0.5, || true);
         assert!(!ti.is_typing());
+    }
+}
+
+/// A key that is pressed while text still waits comes after it.
+#[test]
+fn a_modifier_held_behind_text_does_not_change_it() {
+    for model in MODELS {
+        let mut plain = started(model);
+        type_in(&mut plain, "aQ7");
+        let expected = without_cursor(&mut plain);
+        let own = if keys::is_wide(model) {
+            KeyMask::HAND
+        } else {
+            KeyMask::ALPHA
+        };
+        for key in [KeyMask::SECOND, KeyMask::DIAMOND, KeyMask::SHIFT, own] {
+            let mut ti = started(model);
+            for character in "aQ7".chars() {
+                assert!(ti.type_character(character));
+            }
+            ti.hold(key);
+            while ti.is_typing() {
+                ti.run(0.1, || true);
+            }
+            ti.run(0.5, || true);
+            assert!(ti.active().is_some());
+            ti.hold(KeyMask::empty());
+            ti.run(0.5, || true);
+            assert_eq!(without_cursor(&mut ti), expected, "{model} {key:?}");
+        }
+    }
+}
+
+/// Letting go of it in between would press it once more.
+#[test]
+fn a_held_key_stays_down_while_it_is_typed_too() {
+    for model in MODELS {
+        let [held, both] = [0, 2].map(|taps| {
+            let mut ti = started(model);
+            ti.hold(KeyMask::D1);
+            ti.run(0.1, || true);
+            for _ in 0..taps {
+                assert!(ti.type_key(KeyMask::D1, None));
+            }
+            ti.run(1.0, || true);
+            assert!(!ti.is_typing());
+            without_cursor(&mut ti)
+        });
+        assert_eq!(both, held, "{model}");
+    }
+}
+
+/// It is pressed, let go and pressed again before the text is through.
+#[test]
+fn a_modifier_held_twice_behind_text_does_not_change_it() {
+    for model in MODELS {
+        let mut plain = started(model);
+        type_in(&mut plain, "a7");
+        let expected = without_cursor(&mut plain);
+        let mut ti = started(model);
+        assert!(ti.type_character('a'));
+        ti.hold(KeyMask::SHIFT);
+        ti.hold(KeyMask::empty());
+        assert!(ti.type_character('7'));
+        ti.hold(KeyMask::SHIFT);
+        while ti.is_typing() {
+            ti.run(0.1, || true);
+        }
+        ti.hold(KeyMask::empty());
+        ti.run(0.5, || true);
+        assert_eq!(without_cursor(&mut ti), expected, "{model}");
     }
 }
 
@@ -435,6 +878,37 @@ fn a_state_brings_everything_back_but_keys_and_speed() {
     assert!(!wrong.is_empty());
     let mut titanium = started(CalculatorModel::Ti89Ti);
     assert!(titanium.load(&state).is_err());
+}
+
+#[test]
+fn pedrom_starts_as_every_model() {
+    for model in MODELS {
+        assert_eq!(Ti::pedrom(model).unwrap().model(), model);
+        assert_eq!(model_from_id(model_id(model)), Some(model));
+    }
+    for (model, name) in [
+        (CalculatorModel::Ti92Plus, "182-ti92plus"),
+        (CalculatorModel::TiV200, "182-v200"),
+    ] {
+        let mut ti = started(model);
+        type_in(&mut ti, "12+34*5");
+        ti.tap(KeyMask::ENTER);
+        ti.run(1.0, || true);
+        assert_screen(&ti, name);
+    }
+    assert!(Ti::pedrom(CalculatorModel::Ti92).is_err());
+}
+
+/// PedroM for the Voyage 200 does not say which model it is for.
+#[test]
+fn a_rom_without_a_name_is_opened_as_asked() {
+    let rom: Arc<[u8]> = std::fs::read(asset("pedromv2.tib")).unwrap().into();
+    let ti = Ti::open_as(rom, CalculatorModel::TiV200).unwrap();
+    assert_eq!(ti.model(), CalculatorModel::TiV200);
+    // One with a name keeps it.
+    let rom: Arc<[u8]> = std::fs::read(asset("pedrom89ti.tib")).unwrap().into();
+    let ti = Ti::open_as(rom, CalculatorModel::TiV200).unwrap();
+    assert_eq!(ti.model(), CalculatorModel::Ti89Ti);
 }
 
 #[test]
@@ -577,9 +1051,9 @@ enum Doing {
 
 fn doing() -> impl Strategy<Value = Doing> {
     prop_oneof![
-        3 => (0..50usize).prop_map(Doing::Hold),
+        3 => (0..77usize).prop_map(Doing::Hold),
         2 => Just(Doing::LetGo),
-        3 => (0..50usize).prop_map(Doing::Tap),
+        3 => (0..77usize).prop_map(Doing::Tap),
         4 => any::<char>().prop_map(Doing::Type),
         4 => proptest::char::range(' ', '~').prop_map(Doing::Type),
         6 => (0.0..0.2).prop_map(Doing::Run),
@@ -593,10 +1067,11 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, cases: 48, ..ProptestConfig::default() })]
 
     #[test]
-    fn nothing_crashes_it(all in proptest::collection::vec(doing(), 1..40)) {
-        let mut ti = ti89();
+    fn nothing_crashes_it(model in 0..MODELS.len(), all in proptest::collection::vec(doing(), 1..40)) {
+        let model = MODELS[model];
+        let mut ti = started(model);
         let state = ti.state();
-        let key = |index: usize| keys::all().nth(index).unwrap().mask;
+        let key = |index: usize| keys::all(model).nth(index % keys::all(model).count()).unwrap().mask;
         let mut held = KeyMask::empty();
         for doing in all {
             match doing {
