@@ -154,6 +154,7 @@ impl Forms<'_> {
             let look = display::Look {
                 name,
                 align: Align2::LEFT_CENTER,
+                keeps_focus: false,
                 size: 16.0,
                 mistake: None,
                 closed: None,

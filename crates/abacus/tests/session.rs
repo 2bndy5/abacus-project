@@ -4,7 +4,9 @@
 use abacus::session::Edit::{self, *};
 use abacus::session::{
     Action, DecimalText, Fetching, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown,
-    Source, Theme, TiPage, Work, Worker, calculate,
+    Source,
+    Step::{self, Newer, Older},
+    Theme, TiPage, Work, Worker, calculate,
 };
 use abacus_cas::AngleUnit;
 use std::ops::Range;
@@ -839,7 +841,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:10", "version:1099", 1);
+    let newer = text.replacen("version:11", "version:1099", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -1126,8 +1128,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:10", "version:1099", [false, false]),
-        ("version:10", "version:\"four\"", [false, false]),
+        ("version:11", "version:1099", [false, false]),
+        ("version:11", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -1283,4 +1285,420 @@ fn the_speed_of_the_ti_calculator_is_kept() {
     let text = Session::default().to_text();
     let text = text.replacen("ti_speed:1", "ti_speed:7", 1);
     assert_eq!(Session::from_text(&text).settings().ti_speed, 1);
+}
+
+/// Types something in the REPL.
+fn repl(typed: &str) -> Keys {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Repl));
+    keys.type_in(typed);
+    keys
+}
+
+/// The lines that the REPL shows, and their answers.
+fn pairs(keys: &Keys) -> Vec<(String, String)> {
+    let pairs = keys.0.pairs().into_iter();
+    pairs
+        .map(|(_, entry)| (entry.line.clone(), entry.answer.text().unwrap().clone()))
+        .collect()
+}
+
+fn pair(line: &str, answer: &str) -> (String, String) {
+    (line.into(), answer.into())
+}
+
+#[test]
+fn the_repl_empties_the_line_after_an_answer() {
+    let keys = repl("1÷3+1÷6=");
+    assert_eq!(keys.line(), "");
+    assert_eq!(pairs(&keys), [pair("1÷3+1÷6", "1/2")]);
+    assert_eq!(keys.0.copy().as_deref(), Some("1/2"));
+}
+
+#[test]
+fn an_operator_goes_on_from_the_answer() {
+    for (typed, line) in [
+        ("×2", "ans×2"),
+        ("-1", "ans-1"),
+        ("!", "ans!"),
+        ("^2", "ans^2"),
+        ("2", "2"),
+        ("(", "("),
+    ] {
+        assert_eq!(repl("5!=").type_in(typed).line(), line, "{typed}");
+    }
+    let mut keys = repl("5!=");
+    keys.act(Action::Edit(Call("sin")));
+    assert_eq!(keys.line(), "sin(ans)");
+    assert_eq!(repl("5!=×2=").forms().0, "240");
+}
+
+#[test]
+fn after_escape_a_minus_is_a_sign() {
+    for clear in [Clear, ClearEntry] {
+        let mut keys = repl("5!=");
+        keys.act(Action::Edit(clear));
+        assert_eq!(*keys.0.shown(), Shown::Nothing);
+        assert_eq!(keys.type_in("-1").line(), "-1");
+        // The answer still has its name.
+        keys.type_in("+ans=");
+        assert_eq!(pairs(&keys)[1], pair("-1+ans", "119"));
+    }
+}
+
+#[test]
+fn a_mistake_stays_in_the_repl() {
+    let typed = "1÷(2-2)+5=";
+    let mut repl = repl(typed);
+    let standard = keys(typed);
+    assert_eq!(repl.line(), "1÷(2-2)+5");
+    assert_eq!(repl.mistake(), standard.mistake());
+    assert_eq!(repl.0.line().selection(), standard.0.line().selection());
+    assert_eq!(pairs(&repl), []);
+    repl.act(Action::Edit(Clear));
+    repl.type_in("1+1=");
+    assert_eq!(pairs(&repl), [pair("1+1", "2")]);
+}
+
+#[test]
+fn the_repl_shares_what_it_knows() {
+    for (first, second) in [
+        (Mode::Scientific, Mode::Repl),
+        (Mode::Repl, Mode::Scientific),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Mode(first));
+        keys.type_in("2+3=");
+        keys.act(Action::Memory(MemoryKey::Store));
+        keys.act(Action::Mode(second));
+        keys.type_in("×2=");
+        let expected = [pair("2+3", "5"), pair("ans×2", "10")];
+        assert_eq!(pairs(&keys), expected, "{second:?}");
+        keys.act(Action::Memory(MemoryKey::Recall(0)));
+        keys.type_in("+1=");
+        assert_eq!(pairs(&keys)[2], pair("m1+1", "6"), "{second:?}");
+    }
+}
+
+#[test]
+fn the_repl_leaves_out_other_lines() {
+    let mut keys = keys("1+2=");
+    for mode in [Mode::Programmer, Mode::Converter] {
+        keys.act(Action::Mode(mode));
+        keys.type_in("7=");
+    }
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.0.history().len(), 3);
+    assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+}
+
+#[test]
+fn without_a_history_the_latest_pair_stays() {
+    for remove in [Action::ClearHistory, Action::Change(Settings::default())] {
+        let mut keys = repl("");
+        keys.act(Action::Change(Settings {
+            history_limit: 0,
+            ..Settings::default()
+        }));
+        keys.type_in("1+1=2+2=");
+        assert_eq!(pairs(&keys), [pair("2+2", "4")]);
+        assert_eq!(keys.0.pairs()[0].0, None);
+        // From now on there may be a history again, but this one is not in it.
+        keys.act(remove);
+        assert_eq!(pairs(&keys), []);
+    }
+}
+
+#[test]
+fn leaving_the_repl_shows_the_last_line() {
+    let mut keys = repl("1+2=");
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.line(), "1+2");
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "");
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.type_in("+1").line(), "ans+1");
+    // What is being typed goes along.
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "ans+1");
+
+    let mut keys = repl("1+2=");
+    keys.act(Action::ClearHistory);
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!((keys.line(), keys.0.shown()), ("", &Shown::Nothing));
+}
+
+#[test]
+fn a_finished_line_is_not_in_the_input_too() {
+    let mut keys = keys("1+2=");
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(keys.line(), "");
+    assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+}
+
+#[test]
+fn a_finished_line_of_the_converter_stays() {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Converter));
+    keys.type_in("5=");
+    for mode in [Mode::Repl, Mode::Standard, Mode::Repl] {
+        keys.act(Action::Mode(mode));
+        assert_eq!(keys.line(), "5", "{mode:?}");
+        assert_eq!(pairs(&keys), []);
+    }
+}
+
+#[test]
+fn changing_the_mode_during_a_calculation_loses_nothing() {
+    for (from, to, line) in [
+        (Mode::Standard, Mode::Repl, ""),
+        (Mode::Repl, Mode::Standard, "1+2"),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Mode(from));
+        keys.type_in("1+2");
+        let job = keys.0.act(Action::Equals).unwrap();
+        keys.act(Action::Mode(to));
+        assert_eq!(keys.line(), "1+2");
+        keys.0.finish(calculate(&job));
+        assert_eq!(keys.line(), line, "{to:?}");
+        assert_eq!(pairs(&keys), [pair("1+2", "3")]);
+        assert_eq!(keys.0.history().len(), 1);
+        // Also with a third mode in between.
+        for mode in [Mode::Programmer, Mode::Repl] {
+            keys.act(Action::Mode(mode));
+        }
+        assert_eq!(keys.line(), "", "{to:?}");
+    }
+}
+
+/// Goes through the lines of the REPL, and says what is in the input after each step.
+fn steps(keys: &mut Keys, steps: &[Step]) -> Vec<String> {
+    let line = |step: &Step| {
+        keys.act(Action::Step(*step));
+        keys.line().to_string()
+    };
+    steps.iter().map(line).collect()
+}
+
+#[test]
+fn up_and_down_go_through_the_lines() {
+    let mut keys = repl("1+1=2+2=3+3=4+");
+    keys.act(Action::Edit(Edit::Select {
+        anchor: 1,
+        cursor: 1,
+    }));
+    let back = steps(&mut keys, &[Older; 4]);
+    assert_eq!(back, ["3+3", "2+2", "1+1", "1+1"]);
+    assert_eq!(keys.0.stepped(), Some(0));
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    assert_eq!(steps(&mut keys, &[Newer; 2]), ["2+2", "3+3"]);
+    // The cursor is at the end, so it can be changed at once.
+    keys.type_in("4");
+    assert_eq!(keys.line(), "3+34");
+    assert_eq!(steps(&mut keys, &[Newer; 2]), ["4+", "4+"]);
+    assert_eq!(keys.0.line().selection(), (1, 1));
+    assert_eq!(keys.0.stepped(), None);
+
+    // A finished line is the newest one.
+    keys.act(Action::Step(Step::To(1)));
+    assert_eq!((keys.line(), keys.0.stepped()), ("2+2", Some(1)));
+    keys.type_in("+1=");
+    assert_eq!(pairs(&keys)[3], pair("2+2+1", "5"));
+    assert_eq!(steps(&mut keys, &[Older, Newer]), ["2+2+1", ""]);
+}
+
+#[test]
+fn a_line_keeps_its_ans() {
+    let mut keys = repl("5=ans+1=7=");
+    steps(&mut keys, &[Older; 2]);
+    keys.type_in("=");
+    assert_eq!(pairs(&keys)[3], pair("ans+1", "6"));
+}
+
+#[test]
+fn the_draft_keeps_its_ans_and_angle() {
+    let mut keys = repl("sin(30)=");
+    keys.act(Action::Angle(AngleUnit::Radians));
+    keys.type_in("ans×2");
+    steps(&mut keys, &[Older]);
+    assert_eq!(keys.0.angle(), AngleUnit::Degrees);
+    assert_eq!(steps(&mut keys, &[Newer]), ["ans×2"]);
+    assert_eq!(keys.0.angle(), AngleUnit::Radians);
+    assert_eq!(keys.forms().0, "1");
+    keys.type_in("=");
+    assert_eq!(pairs(&keys)[1], pair("ans×2", "1"));
+}
+
+#[test]
+fn an_empty_input_comes_back_empty() {
+    let mut keys = repl("5=");
+    assert_eq!(steps(&mut keys, &[Older, Newer]), ["5", ""]);
+    assert_eq!(keys.type_in("×2").line(), "ans×2");
+    // The same after Escape.
+    let mut keys = repl("5=");
+    keys.act(Action::Edit(Clear));
+    steps(&mut keys, &[Older, Newer]);
+    assert_eq!(*keys.0.shown(), Shown::Nothing);
+    assert_eq!(keys.type_in("-2").line(), "-2");
+    // Escape forgets where it was.
+    steps(&mut keys, &[Older]);
+    keys.act(Action::Edit(Clear));
+    assert_eq!(steps(&mut keys, &[Newer, Older]), ["", "5"]);
+}
+
+#[test]
+fn a_mistake_comes_back_too() {
+    let mut keys = repl("5=1÷0=");
+    let mistake = keys.0.shown().clone();
+    assert!(matches!(mistake, Shown::Mistake(_)));
+    assert_eq!(steps(&mut keys, &[Older, Newer]), ["5", "1÷0"]);
+    assert_eq!(*keys.0.shown(), mistake);
+}
+
+#[test]
+fn steps_skip_other_lines() {
+    let mut keys = repl("1+1=");
+    keys.act(Action::Mode(Mode::Programmer));
+    keys.type_in("7=");
+    keys.act(Action::Mode(Mode::Repl));
+    keys.type_in("2+2=");
+    assert_eq!(steps(&mut keys, &[Older; 2]), ["2+2", "1+1"]);
+}
+
+#[test]
+fn deleting_does_not_confuse_the_steps() {
+    // The input is at `3`, the third of five.
+    for (deleted, older, newer) in [(1, "1", "4"), (2, "2", "4"), (3, "2", "5"), (0, "2", "4")] {
+        for (step, expected) in [(Older, older), (Newer, newer)] {
+            let mut keys = repl("1=2=3=4=5=9+");
+            steps(&mut keys, &[Older; 3]);
+            keys.act(Action::Forget(deleted));
+            assert_eq!(keys.line(), "3");
+            assert_eq!(steps(&mut keys, &[step]), [expected], "{deleted}");
+        }
+    }
+    let less = Action::Change(Settings {
+        history_limit: 1,
+        ..Settings::default()
+    });
+    for (action, older, newer) in [(Action::ClearHistory, "3", "9+"), (less, "3", "5")] {
+        for (step, expected) in [(Older, older), (Newer, newer)] {
+            let mut keys = repl("1=2=3=4=5=9+");
+            steps(&mut keys, &[Older; 3]);
+            keys.act(action.clone());
+            assert_eq!(steps(&mut keys, &[step]), [expected], "{action:?}");
+        }
+    }
+    // The newest one is gone, so what was typed is next.
+    let mut keys = repl("1=2=9+");
+    steps(&mut keys, &[Older]);
+    keys.act(Action::Forget(1));
+    assert_eq!(keys.0.stepped(), None);
+    assert_eq!(steps(&mut keys, &[Newer]), ["9+"]);
+}
+
+#[test]
+fn steps_work_without_a_history() {
+    let mut keys = repl("");
+    keys.act(Action::Change(Settings {
+        history_limit: 0,
+        ..Settings::default()
+    }));
+    keys.type_in("1+1=2+2=");
+    assert_eq!(steps(&mut keys, &[Older, Older, Newer]), ["2+2", "2+2", ""]);
+}
+
+#[test]
+fn steps_do_nothing_elsewhere() {
+    let mut keys = keys("1+1=2");
+    assert_eq!(steps(&mut keys, &[Older, Step::To(0)]), ["2", "2"]);
+    // Leaving the REPL keeps what is in the input.
+    let mut keys = repl("1+1=2+");
+    steps(&mut keys, &[Older]);
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.line(), "1+1");
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(steps(&mut keys, &[Newer]), ["1+1"]);
+}
+
+#[test]
+fn the_repl_is_saved() {
+    let mut keys = repl("1+1=1÷0=ans×2");
+    let (session, is_whole) = Session::read(&keys.0.to_text());
+    assert!(is_whole);
+    assert_eq!(session.mode(), Mode::Repl);
+    let back = Keys(session);
+    assert_eq!(pairs(&back), [pair("1+1", "2")]);
+    keys.0 = back.0;
+    keys.type_in("ans+1=");
+    assert_eq!(pairs(&keys)[1], pair("ans+1", "3"));
+}
+
+#[test]
+fn files_of_the_eleventh_version_still_load() {
+    let text = include_str!("saved-11.ron");
+    let (session, is_whole) = Session::read(text);
+    assert!(is_whole && text.starts_with("(version:11,"));
+    assert_eq!(session.mode(), Mode::Repl);
+    assert_eq!((session.history().len(), session.memory().len()), (4, 1));
+    let expected = [
+        pair("1÷3+1÷6", "1/2"),
+        pair("ans×2", "1"),
+        pair("sin(60)", "sqrt(3)/2"),
+    ];
+    assert_eq!(pairs(&Keys(session)), expected);
+}
+
+#[test]
+fn the_angle_of_an_old_line_ends_with_it() {
+    let end: [fn(&mut Keys); 2] = [
+        |keys| keys.act(Action::Edit(Clear)),
+        |keys| keys.act(Action::Equals),
+    ];
+    for end in end {
+        let mut keys = repl("sin(30)=");
+        keys.act(Action::Angle(AngleUnit::Radians));
+        steps(&mut keys, &[Older]);
+        assert_eq!(keys.0.angle(), AngleUnit::Degrees);
+        end(&mut keys);
+        assert_eq!(keys.0.angle(), AngleUnit::Radians);
+        assert_eq!(keys.0.pairs()[0].1.answer.angle, AngleUnit::Degrees);
+        // One that was chosen meanwhile stays.
+        steps(&mut keys, &[Older]);
+        keys.act(Action::Angle(AngleUnit::Gradians));
+        end(&mut keys);
+        assert_eq!(keys.0.angle(), AngleUnit::Gradians);
+    }
+}
+
+#[test]
+fn an_old_line_can_use_the_latest_answer() {
+    let mut keys = repl("5=1+1=");
+    steps(&mut keys, &[Older, Older]);
+    keys.type_in("+ans=");
+    assert_eq!(pairs(&keys)[2], pair("5+ans", "7"));
+}
+
+#[test]
+fn the_repl_goes_on_after_a_restart() {
+    for mode in [Mode::Repl, Mode::Standard] {
+        let mut keys = repl("1+1=");
+        keys.act(Action::Mode(mode));
+        let mut back = Keys(Session::from_text(&keys.0.to_text()));
+        back.act(Action::Mode(Mode::Repl));
+        back.type_in("×2=");
+        assert_eq!(pairs(&back)[1], pair("ans×2", "4"), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_line_of_the_converter_can_be_finished_again() {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Converter));
+    keys.type_in("5=");
+    keys.act(Action::Mode(Mode::Repl));
+    keys.type_in("=");
+    assert_eq!((keys.line(), pairs(&keys)), ("", vec![pair("5", "5")]));
 }

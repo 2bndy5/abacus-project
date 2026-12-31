@@ -13,6 +13,7 @@ mod hp_menu;
 mod hp_mode;
 pub mod keypad;
 mod panel;
+mod repl;
 mod settings;
 mod shade;
 mod theme;
@@ -29,9 +30,9 @@ use crate::fetch::{Fetch, Offline, Online};
 use crate::hp::store::Store as HpStore;
 use crate::hp::{Hp, HpModel};
 use crate::session::{
-    Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form, GraphAction,
-    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
-    Settings, Size, Source, Worker,
+    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form,
+    GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote,
+    Session, Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -42,13 +43,14 @@ use crate::today;
 use abacus_cas::AngleUnit;
 use abacus_icons::icons;
 use eframe::egui::{
-    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rect, Response, Ui,
-    Vec2, ViewportCommand, WindowLevel, pos2, vec2,
+    self, Align2, Context, Event, Key, Modifiers, Popup, PopupCloseBehavior, Rangef, Rect,
+    Response, Stroke, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2,
 };
 pub use hp_mode::HpCommand;
 use hp_mode::HpMode;
 use keypad::{Button, Label, cell};
 pub use panel::Panel;
+use repl::Repl;
 use std::collections::VecDeque;
 use std::time::Duration;
 use theme::Colors;
@@ -176,6 +178,7 @@ impl Command {
                 | Action::Angle(_)
                 | Action::Memory(_)
                 | Action::Recall(_)
+                | Action::Step(_)
                 // What was typed before it belongs to the mode that was on then.
                 | Action::Mode(_)
                 | Action::Quantity(_)
@@ -224,6 +227,12 @@ struct View {
     is_typing: bool,
     /// Whether a finger touched the line, and nothing was typed since.
     has_handle: bool,
+    repl: Repl,
+    /// The part of the height that is not behind the keyboard of a phone.
+    visible: Option<Rangef>,
+    /// Whether the browser tells when that changes.
+    #[cfg(target_arch = "wasm32")]
+    is_watching: bool,
 }
 
 /// The calculator's window.
@@ -246,6 +255,8 @@ pub struct App {
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
+    /// How many entries had left the full history when `held` was last looked at.
+    trimmed: usize,
     ti: TiMode,
     hp: HpMode,
     address: Address,
@@ -313,6 +324,7 @@ impl App {
             view: View::default(),
             field: None,
             held: VecDeque::new(),
+            trimmed: 0,
             ti: TiMode::default(),
             hp: HpMode::default(),
             address: Address::default(),
@@ -484,6 +496,7 @@ impl App {
     /// unless some is waiting already.
     fn catch_up(&mut self, ctx: &Context, new: Vec<Command>) {
         let now = ctx.input(|input| input.time);
+        self.move_held();
         for command in new {
             if command == Command::Act(Action::Edit(Edit::Clear)) {
                 self.held.clear();
@@ -505,7 +518,11 @@ impl App {
                 self.follow(ctx, command);
             }
         }
-        while let Some(command) = self.held.pop_front() {
+        loop {
+            self.move_held();
+            let Some(command) = self.held.pop_front() else {
+                break;
+            };
             let is_held = match command.waits_for() {
                 WaitsFor::Nothing => false,
                 WaitsFor::Finished => self.session.is_working(),
@@ -517,6 +534,22 @@ impl App {
                 break;
             }
             self.follow(ctx, command);
+        }
+    }
+
+    /// Lets a click that is held still mean its own entry after a full history has moved.
+    fn move_held(&mut self) {
+        let trimmed = self.session.trimmed();
+        let moved = trimmed - std::mem::replace(&mut self.trimmed, trimmed);
+        if moved > 0 {
+            self.held.retain_mut(|command| match command {
+                Command::Act(Action::Recall(index)) => {
+                    let place = index.checked_sub(moved);
+                    *index = place.unwrap_or_default();
+                    place.is_some()
+                }
+                _ => true,
+            });
         }
     }
 
@@ -836,6 +869,11 @@ impl App {
                         Some(Command::Act(Action::Edit(Edit::Insert(text.clone()))))
                     }
                     Event::Copy => Some(Command::Copy),
+                    // They choose from a menu, or another key.
+                    Event::Key {
+                        key: Key::ArrowUp | Key::ArrowDown,
+                        ..
+                    } if is_menu || is_on_key => None,
                     Event::Key {
                         key: Key::Enter | Key::Space,
                         ..
@@ -929,7 +967,12 @@ impl App {
         if is_finger || is_moved {
             view.is_touch = is_finger;
         }
-        if is_pressed {
+        // The list of the REPL is there with the keyboard or without it.
+        let pressed = ctx.input(|input| input.pointer.interact_pos());
+        let is_on_list = self.session.mode() == Mode::Repl
+            && pressed.is_some_and(|at| view.repl.has(at))
+            && !display::is_handle_held(ctx);
+        if is_pressed && !is_on_list {
             let line = ctx.read_response(display::line_id());
             let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
             view.is_typing = line.is_some_and(is_on_line) || display::is_handle_held(ctx);
@@ -998,7 +1041,8 @@ fn typed(text: &str, mode: Mode) -> Command {
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
-        ")" => Action::Edit(Edit::Close),
+        // The REPL explains one without a partner.
+        ")" if mode != Mode::Repl => Action::Edit(Edit::Close),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
     })
 }
@@ -1037,6 +1081,8 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::P => Action::Memory(MemoryKey::Add(0)),
             Key::Q => Action::Memory(MemoryKey::Subtract(0)),
             Key::L => Action::Memory(MemoryKey::Clear),
+            // They are there already. The text field would take it for Backspace.
+            Key::H if mode == Mode::Repl => return Some(Command::Close),
             Key::H => return Some(Command::Open(Panel::History)),
             _ => return None,
         }
@@ -1050,6 +1096,7 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Num6,
             Key::Num7,
             Key::Num8,
+            Key::Num9,
         ];
         let index = digits.iter().position(|&digit| digit == key)?;
         Action::Mode(MODES[index])
@@ -1062,6 +1109,8 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Backspace => Action::Edit(Edit::Backspace),
             Key::Delete => Action::Edit(Edit::Delete),
             _ if mode == Mode::Date => return None,
+            Key::ArrowUp if mode == Mode::Repl => Action::Step(session::Step::Older),
+            Key::ArrowDown if mode == Mode::Repl => Action::Step(session::Step::Newer),
             Key::F9 => Action::Edit(Edit::Negate),
             _ if mode == Mode::Programmer => match key {
                 Key::F5 => Action::Base(Base::Hex),
@@ -1138,7 +1187,10 @@ impl eframe::App for App {
     /// Without a frame, this is all that happens.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
-        self.use_address(ctx);
+        {
+            self.use_address(ctx);
+            self.use_viewport(ctx);
+        }
         self.ti.maintain(ctx);
         self.hp.maintain(ctx);
         if ctx.input(|input| input.viewport().visible()) == Some(false) {
@@ -1177,6 +1229,39 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Says which part of the height is not behind the keyboard of a phone, in points.
+    pub fn set_visible(&mut self, visible: Option<Rangef>) {
+        /// The REPL needs so much for the title, the input and its preview.
+        const LEAST: f32 = 100.0;
+        self.view.visible = visible.filter(|visible| visible.span() >= LEAST);
+    }
+
+    /// Looks which part of the page is not behind the keyboard of a phone. The page itself keeps
+    /// its size then.
+    #[cfg(target_arch = "wasm32")]
+    fn use_viewport(&mut self, ctx: &Context) {
+        use wasm_bindgen::{JsCast, closure::Closure};
+        let viewport = web_sys::window().and_then(|window| window.visual_viewport());
+        let Some(viewport) = viewport else {
+            return;
+        };
+        if !self.view.is_watching {
+            self.view.is_watching = true;
+            let ctx = ctx.clone();
+            let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
+            let changed = changed.into_js_value();
+            viewport.set_onresize(changed.dyn_ref());
+            viewport.set_onscroll(changed.dyn_ref());
+        }
+        // Zooming the page with two fingers also shows less of it.
+        let is_zoomed = (viewport.scale() - 1.0).abs() > 0.01;
+        let [top, height] =
+            [viewport.offset_top(), viewport.height()].map(|size| size as f32 / ctx.zoom_factor());
+        let is_whole = top < 1.0 && top + height > ctx.content_rect().bottom() - 1.0;
+        let visible = (!is_zoomed && !is_whole).then(|| Rangef::new(top, top + height));
+        self.set_visible(visible);
+    }
+
     /// Keeps the address of the page and the mode the same. eframe draws a frame when the address
     /// changes.
     #[cfg(target_arch = "wasm32")]
@@ -1199,6 +1284,9 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let is_small = self.view.full_size.is_some();
         let mut commands = Vec::new();
+        if is_small || self.session.mode() != Mode::Repl {
+            self.view.repl.leave();
+        }
         if self.view.is_about {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             let back = Button::new(Label::Icon(icons::BACK), "Back");
@@ -1264,6 +1352,17 @@ impl App {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.dates(ui, below, is_low(rect), colors));
+            return commands;
+        }
+        if !is_small && self.session.mode() == Mode::Repl {
+            self.view.is_open = false;
+            if let Some(visible) = self.view.visible {
+                let visible = visible.shrink(MARGIN);
+                rect = rect.intersect(Rect::everything_below(visible.min).with_max_y(visible.max));
+            }
+            let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
+            commands.extend(self.header(ui, header, colors));
+            commands.extend(self.repl(ui, below, colors));
             return commands;
         }
         let mut side = None;
@@ -1398,6 +1497,39 @@ impl App {
                 colors,
             )
         });
+        commands
+    }
+
+    /// Everything below the title of the REPL.
+    fn repl(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+        let mut commands = Vec::new();
+        // On a phone on its side, the list gives way to the preview.
+        let least = (rect.height() - LINE).clamp(0.0, 28.0);
+        let height = (rect.height() / 4.0).min(64.0).max(least).round();
+        let (rest, below) = rect.split_top_bottom_at_y(rect.bottom() - height);
+        let (list, line) = rest.split_top_bottom_at_y(rest.bottom() - LINE);
+        let edge = Stroke::new(1.0, colors.edge);
+        commands.extend((self.view.repl).list(
+            ui,
+            list.with_max_y((list.bottom() - 6.0).max(list.top())),
+            &self.session,
+            colors,
+        ));
+        ui.painter().hline(rect.x_range(), list.bottom(), edge);
+        let prompt = line.left_center() + vec2(12.0, 0.0);
+        let font = fonts::semibold(20.0);
+        let painter = ui.painter();
+        let prompt = painter.text(prompt, Align2::LEFT_CENTER, ">", font, colors.dim);
+        let line = line
+            .with_min_x(prompt.right() + 8.0)
+            .with_max_x(line.right() - 12.0);
+        commands.extend(self.edit_line(ui, line, colors));
+        self.answer_area = below.shrink2(vec2(12.0, 2.0));
+        let is_slow = self.is_slow(ui);
+        display::answer(ui, self.answer_area, &self.session, is_slow, colors);
+        if !self.session.line().text().is_empty() {
+            commands.extend(self.copy_menu(ui, colors));
+        }
         commands
     }
 
@@ -1634,7 +1766,8 @@ impl App {
             }
             return command;
         }
-        if !self.view.is_wide && has_lists(mode) && button(ui, icons::HISTORY, "History") {
+        let has_list = has_lists(mode) && mode != Mode::Repl;
+        if !self.view.is_wide && has_list && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
         // A page in a browser cannot stay on top.
@@ -1670,6 +1803,12 @@ impl App {
                 .or(command);
             }
         } else if !self.view.is_untitled {
+            if mode == Mode::Repl {
+                // Its text is wider than an icon.
+                let place = next();
+                let place = place.with_min_x(place.left() - 16.0);
+                command = self.angle_unit(ui, place, colors).or(command);
+            }
             title(ui, rect, mode_name(mode), colors);
         }
 
@@ -1700,18 +1839,21 @@ impl App {
         command
     }
 
-    /// The row above the scientific keys.
-    fn functions(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
-        let mut command = None;
+    /// The key for the angle unit.
+    fn angle_unit(&self, ui: &mut Ui, place: Rect, colors: &Colors) -> Option<Command> {
         let (label, name, next) = match self.session.angle() {
             AngleUnit::Degrees => ("DEG", "Angle unit: degrees", AngleUnit::Radians),
             AngleUnit::Radians => ("RAD", "Angle unit: radians", AngleUnit::Gradians),
             AngleUnit::Gradians => ("GRAD", "Angle unit: gradians", AngleUnit::Degrees),
         };
         let button = Button::new(Label::Text(label), name).size(13.0);
-        if button.show(ui, cell(rect, 5, 1, 0, 0), colors).clicked() {
-            command = Some(Command::Act(Action::Angle(next)));
-        }
+        let is_pressed = button.show(ui, place, colors).clicked();
+        is_pressed.then_some(Command::Act(Action::Angle(next)))
+    }
+
+    /// The row above the scientific keys.
+    fn functions(&self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Option<Command> {
+        let command = self.angle_unit(ui, cell(rect, 5, 1, 0, 0), colors);
         let place = |column| cell(rect, 5, 1, column, 0).union(cell(rect, 5, 1, column + 1, 0));
         self.function_menus(ui, [place(1), place(3)], colors)
             .or(command)
@@ -1739,7 +1881,7 @@ impl App {
 }
 
 /// The modes in the order of the menu, and of Alt with a digit.
-const MODES: [Mode; 8] = [
+const MODES: [Mode; 9] = [
     Mode::Standard,
     Mode::Scientific,
     Mode::Graphing,
@@ -1748,6 +1890,7 @@ const MODES: [Mode; 8] = [
     Mode::Converter,
     Mode::TiCalculator,
     Mode::HpCalculator,
+    Mode::Repl,
 ];
 
 fn mode_name(mode: Mode) -> &'static str {
@@ -1760,6 +1903,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Converter => "Converter",
         Mode::TiCalculator => "TI calculator",
         Mode::HpCalculator => "HP calculator",
+        Mode::Repl => "REPL",
     }
 }
 

@@ -92,6 +92,7 @@ web-sys = { version = "0.3", features = [
     "RequestInit",
     "RequestRedirect",
     "Response",
+    "VisualViewport",
     "Window",
 ] }
 rfd = { version = "0.18", default-features = false, features = ["file-handle-inner"] }

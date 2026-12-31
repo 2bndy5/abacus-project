@@ -3,15 +3,15 @@
 
 use abacus::fetch::{Answer, Fetch};
 use abacus::session::{
-    Action, Base, Date, DateField, DatesAction, Fetching, Form, GraphAction, Kind, Look, Mode,
-    Moment, Quantity, Session, Settings, Shown, Size, Source, Theme, WordShown,
+    Action, Base, Date, DateField, DatesAction, Edit, Fetching, Form, GraphAction, Kind, Look,
+    Mode, Moment, Quantity, Session, Settings, Shown, Size, Source, Theme, WordShown,
 };
 use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
 use eframe::egui::epaint::ColorMode;
 use eframe::egui::{
     Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
-    Pos2, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
+    Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -4679,5 +4679,590 @@ fn pictures_of_currencies() {
         type_in(&mut window, "100");
         window.snapshot(format!("currency-{name}"));
         all.extend_harness(&mut window);
+    }
+}
+
+/// A window in the REPL, after something was typed. `=` is the equals key.
+fn repl(text: &str) -> Window {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, text);
+    window
+}
+
+#[test]
+fn an_extra_bracket_can_be_typed_in_the_repl() {
+    let mut window = repl("2)=");
+    assert_eq!(line(&window), "2)");
+    let Shown::Mistake(mistake) = window.state().session().shown() else {
+        panic!("{:?}", window.state().session().shown());
+    };
+    assert_eq!(mistake.message, "This bracket has no partner");
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "1=)");
+    assert_eq!(line(&window), ")");
+    // The other modes keep their rule.
+    act(&mut window, Action::Mode(Mode::Standard));
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "2)");
+    assert_eq!(line(&window), "2");
+}
+
+#[test]
+fn keys_wait_for_the_answer_in_the_repl() {
+    let window = repl("5!=*2=");
+    let session = window.state().session();
+    let lines: Vec<_> = (session.pairs().into_iter())
+        .map(|(_, entry)| entry.line.as_str())
+        .collect();
+    assert_eq!(lines, ["5!", "ans×2"]);
+    assert_eq!((line(&window), answer(&window)), ("".into(), "240".into()));
+}
+
+#[test]
+fn arrows_go_through_the_lines_of_the_repl() {
+    let mut window = repl("1+1=2+2=3");
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(line(&window), "1+1");
+    press(&mut window, Key::ArrowLeft);
+    type_in(&mut window, "0");
+    assert_eq!(line(&window), "1+01");
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::ArrowDown);
+    assert_eq!(line(&window), "3");
+    chord(&mut window, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(line(&window), "3");
+    // They choose from an open menu.
+    click(&mut window, &["Menu"]);
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "3");
+
+    act(&mut window, Action::Mode(Mode::Standard));
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(line(&window), "3");
+}
+
+#[test]
+fn the_repl_is_a_mode() {
+    let mut window = window();
+    type_in(&mut window, "1+2");
+    let modes = [
+        (Key::Num9, Mode::Repl),
+        (Key::Num8, Mode::HpCalculator),
+        (Key::Num1, Mode::Standard),
+        (Key::Num9, Mode::Repl),
+    ];
+    for (key, mode) in modes {
+        chord(&mut window, Modifiers::ALT, key);
+        assert_eq!(window.state().session().mode(), mode);
+    }
+    assert_eq!(line(&window), "1+2");
+    act(&mut window, Action::Mode(Mode::Standard));
+    // It is the last one.
+    click(&mut window, &["Menu"]);
+    let place = |name| window.get_by_label(name).rect().top();
+    assert!(place("HP calculator") < place("REPL") && place("REPL") < place("Settings"));
+    click(&mut window, &["REPL"]);
+    assert_eq!(window.state().session().mode(), Mode::Repl);
+    click(&mut window, &["Menu", "Settings", "Start with the REPL"]);
+    let settings = window.state().session().settings();
+    assert_eq!(settings.start_mode, Some(Mode::Repl));
+}
+
+/// The filled boxes that the last frame painted, with their colors.
+fn boxes(window: &Window) -> Vec<(Rect, Color32)> {
+    let shapes = window.output().shapes.iter();
+    let boxes = shapes.filter_map(|clipped| match &clipped.shape {
+        eframe::egui::Shape::Rect(shape) => Some((shape.rect, shape.fill)),
+        _ => None,
+    });
+    boxes.collect()
+}
+
+#[test]
+fn the_repl_shows_pairs_and_the_input() {
+    for size in [(340.0, 580.0), (300.0, 460.0), (900.0, 400.0)] {
+        let mut window = window_with(size, Theme::Dark);
+        act(&mut window, Action::Mode(Mode::Repl));
+        type_in(&mut window, "sin(60)=*2=1/3");
+        let place = |name| window.get_by_label(name).rect();
+        let first = place("sin(60) = sqrt(3)/2");
+        let second = place("ans×2 = sqrt(3)");
+        let input = place("Calculation");
+        let preview = place("Answer: 1/3");
+        assert!(first.bottom() < second.top(), "{size:?}");
+        assert!(second.bottom() <= input.top(), "{size:?}");
+        assert!(input.bottom() <= preview.top() + 0.5, "{size:?}");
+        assert!(preview.bottom() <= size.1, "{size:?}");
+        for gone in ["Equals", "7", "History", "Memory store"] {
+            assert!(window.query_by_label(gone).is_none(), "{gone} {size:?}");
+        }
+        // The other form is there too, and the line is at the left.
+        let texts = painted(&window);
+        let find = |text: &str| {
+            texts
+                .iter()
+                .find(|(painted, ..)| painted == text)
+                .unwrap()
+                .1
+        };
+        assert!(find("0.8660254037844386…").top() > find("sin(60)").bottom());
+        assert!(find("sin(60)").left() < 40.0);
+        // Nothing stands for an empty line.
+        press(&mut window, Key::Escape);
+        assert!(window.query_by_label("Answer: 0").is_none());
+    }
+}
+
+#[test]
+fn a_whole_pair_is_pointed_at() {
+    let mut window = repl("1/3=2/3=");
+    let first = window.get_by_label("1÷3 = 1/3").rect();
+    let second = window.get_by_label("2÷3 = 2/3").rect();
+    let before = boxes(&window);
+    let mut seen = Vec::new();
+    for place in [
+        first.left_top() + vec2(20.0, 12.0),
+        first.center(),
+        first.right_bottom() - vec2(20.0, 12.0),
+        first.left_bottom() + vec2(20.0, -8.0),
+    ] {
+        window.hover_at(place);
+        settle(&mut window);
+        let new = boxes(&window).into_iter();
+        let new: Vec<_> = new.filter(|shown| !before.contains(shown)).collect();
+        assert_eq!(new.len(), 1, "{place}");
+        assert_eq!(new[0].0, first);
+        seen.push(new[0].1);
+    }
+    assert!(seen.iter().all(|color| *color == seen[0]));
+    assert!(!first.intersects(second));
+}
+
+#[test]
+fn a_pair_comes_back_with_a_click() {
+    let mut window = repl("1+1=2+2=3+3=");
+    click(&mut window, &["2+2 = 4"]);
+    assert_eq!(line(&window), "2+2");
+    let pair = window.get_by_label("2+2 = 4").rect();
+    let bars = boxes(&window).into_iter();
+    let bars: Vec<_> = bars.filter(|(bar, _)| bar.width() == 3.0).collect();
+    assert_eq!(bars.len(), 1);
+    assert!(pair.contains_rect(bars[0].0));
+    type_in(&mut window, "0=");
+    assert_eq!(answer(&window), "22");
+    window.get_by_label("2+20 = 22");
+}
+
+#[test]
+fn a_long_line_wraps_in_its_pair() {
+    let long = "12+".repeat(66) + "12";
+    let mut window = repl(&format!("1/3={long}=2/3="));
+    act(&mut window, Action::Edit(Edit::Clear));
+    let texts = painted(&window);
+    let wrapped = texts.iter().find(|(text, ..)| *text == long).unwrap().1;
+    assert!(
+        wrapped.height() > 60.0 && wrapped.width() < 330.0,
+        "{wrapped}"
+    );
+    for (index, (a, place, _)) in texts.iter().enumerate() {
+        for (b, other, _) in &texts[index + 1..] {
+            // Their boxes are higher than what is drawn.
+            let [place, other] = [place, other].map(|place| place.shrink2(vec2(0.0, 5.0)));
+            let shared = place.intersect(other);
+            // Parts of a drawn fraction are close to each other.
+            assert!(!shared.is_positive() || a.len() < 3, "{a} and {b}");
+        }
+    }
+}
+
+/// A REPL with many finished lines.
+fn long_repl(count: usize) -> Window {
+    let mut session = Session::default();
+    session.act(Action::Change(Settings {
+        history_limit: count,
+        theme: Theme::Dark,
+        ..Settings::default()
+    }));
+    session.act(Action::Mode(Mode::Repl));
+    for number in 0..count {
+        let text = match number % 3 {
+            0 => format!("{number}"),
+            1 => format!("{number}÷7"),
+            _ => format!("{number}+{}", "10+".repeat(30) + "1"),
+        };
+        session.act(Action::Edit(Edit::Insert(text)));
+        let job = session.act(Action::Equals).unwrap();
+        session.finish(abacus::session::calculate(&job));
+    }
+    let mut window = Harness::builder()
+        .with_size(vec2(340.0, 580.0))
+        .with_os(eframe::egui::os::OperatingSystem::Windows)
+        .with_step_dt(0.01)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, session));
+    settle(&mut window);
+    window
+}
+
+#[test]
+fn a_new_answer_scrolls_to_the_end() {
+    let mut window = long_repl(51);
+    let input = window.get_by_label("Calculation").rect().top();
+    let is_whole = |window: &Window, name: &str| {
+        let pair = window.query_by_label(name).map(|pair| pair.rect());
+        pair.is_some_and(|pair| pair.top() >= 40.0 && pair.bottom() <= input)
+    };
+    assert!(is_whole(&window, "49÷7 = 7"));
+    for _ in 0..40 {
+        press(&mut window, Key::PageUp);
+    }
+    assert!(is_whole(&window, "0 = 0") && !is_whole(&window, "49÷7 = 7"));
+    // It stays there until something is new.
+    type_in(&mut window, "4+4");
+    assert!(is_whole(&window, "0 = 0"));
+    assert_eq!(line(&window), "4+4");
+    press(&mut window, Key::PageDown);
+    assert!(!is_whole(&window, "0 = 0"));
+    press(&mut window, Key::Enter);
+    assert!(is_whole(&window, "4+4 = 8"));
+    for _ in 0..12 {
+        press(&mut window, Key::ArrowUp);
+    }
+    let stepped = line(&window);
+    assert_eq!(stepped, "40÷7");
+    assert!(is_whole(&window, "40÷7 = 40/7"));
+    assert!(!is_whole(&window, "4+4 = 8"));
+}
+
+#[test]
+fn a_long_history_is_quick() {
+    let count = |window: &Window| window.output().shapes.len();
+    let few = count(&long_repl(30));
+    let mut window = long_repl(1000);
+    assert!(count(&window) < 2 * few);
+    let start = Instant::now();
+    for _ in 0..60 {
+        window.key_press(Key::PageUp);
+        window.step();
+        assert!(count(&window) < 2 * few);
+    }
+    // Even without optimization.
+    let passed = start.elapsed();
+    assert!(passed < Duration::from_secs(3), "{passed:?}");
+}
+
+#[test]
+fn the_repl_has_the_angle_unit() {
+    let mut window = repl("");
+    click(&mut window, &["Angle unit: degrees"]);
+    assert_eq!(window.state().session().angle(), AngleUnit::Radians);
+    press(&mut window, Key::F5);
+    window.get_by_label("Angle unit: gradians");
+    press(&mut window, Key::F3);
+    window.get_by_label("Angle unit: degrees");
+    // The history is there already.
+    type_in(&mut window, "12");
+    chord(&mut window, Modifiers::COMMAND, Key::H);
+    assert_eq!(line(&window), "12");
+}
+
+#[test]
+fn a_finger_on_the_list_keeps_the_keyboard() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "1+1=");
+    type_in(&mut window, "2+2=");
+    // It does not open it either.
+    assert!(!tap(&mut window, "1+1 = 2"));
+    assert_eq!(line(&window), "1+1");
+    assert!(tap(&mut window, "Calculation"));
+    assert!(tap(&mut window, "2+2 = 4"));
+    assert_eq!(line(&window), "2+2");
+    assert!(!tap(&mut window, "Angle unit: degrees"));
+}
+
+/// Every place of the REPL's list, with long and high answers.
+fn full_repl(size: (f32, f32), theme: Theme) -> Window {
+    let mut window = window_with(size, theme);
+    act(&mut window, Action::Mode(Mode::Repl));
+    let long = "12.5+".repeat(12) + "1/3";
+    type_in(&mut window, "sin(60)+√(8)/6=");
+    type_in(&mut window, &format!("{long}="));
+    type_in(&mut window, "2^200+1/3=");
+    type_in(&mut window, "0.1+0.2=");
+    type_in(&mut window, "*3/7");
+    window
+}
+
+#[test]
+fn pictures_of_the_repl() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = full_repl((340.0, 580.0), theme);
+        let place = window.get_by_label_contains("0.1+0.2 = ").rect().center();
+        window.hover_at(place);
+        settle(&mut window);
+        window.snapshot(format!("repl-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = full_repl((340.0, 580.0), Theme::Dark);
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "2×(3+)=");
+    window.snapshot("repl-mistake-dark");
+    all.extend_harness(&mut window);
+    let mut window = full_repl((900.0, 500.0), Theme::Dark);
+    press(&mut window, Key::ArrowUp);
+    window.snapshot("repl-wide-dark");
+    all.extend_harness(&mut window);
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "1/3+1/6=");
+    type_in(&mut window, "*2=");
+    type_in(&mut window, "ln(2");
+    tap(&mut window, "Calculation");
+    window.snapshot("repl-phone-dark");
+    all.extend_harness(&mut window);
+}
+
+fn repl_lines(window: &Window) -> Vec<String> {
+    let pairs = window.state().session().pairs().into_iter();
+    pairs.map(|(_, entry)| entry.line.clone()).collect()
+}
+
+#[test]
+fn a_pair_has_a_menu() {
+    let mut window = repl("5!=1/3+1/6=3+3=4");
+    let name = "1÷3+1÷6 = 1/2";
+    let items = ["Copy answer", "Copy line", "Delete", "Clear history"];
+    right_click(&mut window, name);
+    let places = items.map(|item| window.get_by_label(item).rect());
+    assert!(places.is_sorted_by(|a, b| a.bottom() <= b.top()));
+    assert_eq!(copied_by(&mut window, items[0]).as_deref(), Some("1/2"));
+    assert!(window.query_by_label(items[0]).is_none());
+    right_click(&mut window, name);
+    assert_eq!(copied_by(&mut window, items[1]).as_deref(), Some("1÷3+1÷6"));
+    // What is being typed stays.
+    assert_eq!(line(&window), "4");
+    right_click(&mut window, name);
+    click(&mut window, &[items[2]]);
+    assert_eq!(repl_lines(&window), ["5!", "3+3"]);
+    right_click(&mut window, "5! = 120");
+    click(&mut window, &[items[3]]);
+    assert!(repl_lines(&window).is_empty());
+    type_in(&mut window, "+1");
+    assert_eq!(line(&window), "4+1");
+}
+
+#[test]
+fn a_long_press_opens_the_menu_of_a_pair() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "1+1=");
+    let pos = window.get_by_label("1+1 = 2").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    window.event(button(true));
+    window.event(finger(TouchPhase::Start, pos));
+    for _ in 0..10 {
+        window.step();
+    }
+    window.get_by_label("Copy line");
+    for event in [
+        button(false),
+        Event::PointerGone,
+        finger(TouchPhase::End, pos),
+    ] {
+        window.event(event);
+        window.step();
+    }
+    settle(&mut window);
+    window.get_by_label("Copy line");
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn the_menu_opens_from_the_keyboard() {
+    for (modifiers, key) in [(Modifiers::SHIFT, Key::F10), (Modifiers::NONE, Key::Menu)] {
+        let mut window = repl("1+1=2+2=3");
+        // It belongs to a pair.
+        chord(&mut window, modifiers, key);
+        assert!(window.query_by_label("Delete").is_none());
+        press(&mut window, Key::ArrowUp);
+        press(&mut window, Key::ArrowUp);
+        chord(&mut window, modifiers, key);
+        let menu = window.get_by_label("Copy answer").rect();
+        let pair = window.get_by_label("1+1 = 2").rect();
+        assert!(menu.intersects(pair), "{menu} {pair}");
+        press(&mut window, Key::Escape);
+        assert!(window.query_by_label("Delete").is_none());
+        assert_eq!(line(&window), "1+1");
+        chord(&mut window, modifiers, key);
+        assert!(is_focused(&window, "Copy answer"));
+        press(&mut window, Key::Tab);
+        press(&mut window, Key::Tab);
+        press(&mut window, Key::Enter);
+        assert_eq!(repl_lines(&window), ["2+2"]);
+        type_in(&mut window, "0");
+        assert_eq!(line(&window), "1+10");
+    }
+}
+
+#[test]
+fn the_latest_pair_can_be_deleted_without_a_history() {
+    let mut window = repl("");
+    let settings = Settings {
+        history_limit: 0,
+        ..window.state().session().settings().clone()
+    };
+    act(&mut window, Action::Change(settings));
+    type_in(&mut window, "1+1=2+2=");
+    assert_eq!(repl_lines(&window), ["2+2"]);
+    right_click(&mut window, "2+2 = 4");
+    click(&mut window, &["Delete"]);
+    assert!(repl_lines(&window).is_empty());
+}
+
+#[test]
+fn the_repl_stays_above_the_keyboard() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    for number in 0..10 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    type_in(&mut window, "1/3");
+    tap(&mut window, "Calculation");
+    let names = ["Menu", "9+1 = 10", "Calculation", "Answer: 1/3", HANDLE];
+    let places = |window: &Window| names.map(|name| window.get_by_label(name).rect());
+    let before = places(&window);
+    for (top, bottom) in [(0.0, 300.0), (120.0, 420.0)] {
+        window
+            .state_mut()
+            .set_visible(Some(Rangef::new(top, bottom)));
+        settle(&mut window);
+        let shown = places(&window);
+        for (name, place) in names.iter().zip(shown) {
+            assert!(place.top() >= top && place.bottom() <= bottom, "{name}");
+        }
+        assert!(shown[1].bottom() <= shown[2].top());
+    }
+    // Nothing would fit there, or it is no keyboard.
+    for visible in [Some(Rangef::new(0.0, 90.0)), None] {
+        window.state_mut().set_visible(visible);
+        settle(&mut window);
+        assert_eq!(places(&window), before);
+    }
+    // The other modes have their line at the top.
+    act(&mut window, Action::Mode(Mode::Standard));
+    let before = window.get_by_label("Equals").rect();
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 300.0)));
+    settle(&mut window);
+    assert_eq!(window.get_by_label("Equals").rect(), before);
+}
+
+#[test]
+fn the_list_stays_at_its_end_while_it_grows() {
+    let mut window = repl("");
+    for number in 0..15 {
+        type_in(&mut window, &format!("{number}+1="));
+        let name = format!("{number}+1 = {}", number + 1);
+        let pair = window.get_by_label(&name);
+        let input = window.get_by_label("Calculation");
+        let between = input.rect().top() - pair.rect().bottom();
+        assert!((0.0..20.0).contains(&between), "{number}: {between}");
+    }
+}
+
+#[test]
+fn a_phone_on_its_side_has_room_for_the_input() {
+    let mut window = phone();
+    window.set_size(vec2(780.0, 330.0));
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "1+1=");
+    type_in(&mut window, "1/3");
+    for bottom in [100.0, 120.0, 150.0, 200.0] {
+        window
+            .state_mut()
+            .set_visible(Some(Rangef::new(0.0, bottom)));
+        settle(&mut window);
+        let input = window.get_by_label("Calculation").rect();
+        let preview = window.get_by_label("Answer: 1/3").rect();
+        assert!(input.top() >= 40.0 && input.height() >= 30.0, "{bottom}");
+        assert!(preview.height() >= 14.0, "{bottom}: {preview}");
+        assert!(input.bottom() <= preview.top() + 0.5 && preview.bottom() <= bottom);
+    }
+}
+
+#[test]
+fn a_click_during_a_calculation_brings_back_its_own_line() {
+    let mut window = repl("");
+    let settings = Settings {
+        history_limit: 2,
+        ..Settings::default()
+    };
+    act(&mut window, Action::Change(settings));
+    type_in(&mut window, "1+1=");
+    type_in(&mut window, "2+2=");
+    type_in(&mut window, &slow_line());
+    let place = window.get_by_label("2+2 = 4").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos: place,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    window.event(Event::PointerMoved(place));
+    window.event(button(true));
+    window.step();
+    // The new answer pushes the oldest line out of the history before the click counts.
+    let events = [Event::Text("=".into()), button(false)];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert!(window.query_by_label("1+1 = 2").is_none());
+    assert_eq!(repl_lines(&window), ["2+2", &slow_line()]);
+    assert_eq!(line(&window), "2+2");
+}
+
+#[test]
+fn a_key_opens_the_menu_of_a_line_that_was_scrolled_away() {
+    let mut window = repl("");
+    for number in 0..15 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    for _ in 0..15 {
+        press(&mut window, Key::ArrowUp);
+    }
+    for _ in 0..5 {
+        press(&mut window, Key::PageDown);
+    }
+    assert!(window.query_by_label("0+1 = 1").is_none());
+    window.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    settle(&mut window);
+    window.get_by_label("0+1 = 1");
+    window.get_by_label("Copy line");
+}
+
+#[test]
+fn the_list_stays_out_of_the_input_in_a_low_window() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    for number in 1..6 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 100.0)));
+    settle(&mut window);
+    let input = window.get_by_label("Calculation").rect();
+    if let Some(pair) = window.query_by_label("5+1 = 6") {
+        assert!(pair.rect().bottom() <= input.top(), "{:?}", pair.rect());
     }
 }

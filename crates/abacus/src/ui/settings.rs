@@ -96,6 +96,7 @@ fn fill(ui: &mut Ui, new: &mut Settings, colors: &Colors) {
             Some(Mode::HpCalculator),
         ),
         ("Date", "Start with the date calculator", Some(Mode::Date)),
+        ("REPL", "Start with the REPL", Some(Mode::Repl)),
     ];
     choices(ui, &mut new.start_mode, &modes, 3, colors);
 
