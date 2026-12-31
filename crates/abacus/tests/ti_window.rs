@@ -396,6 +396,7 @@ fn pictures_of_the_wide_models() {
         ("diamond", Letters, diamond, UPRIGHT, Theme::Dark),
         ("landscape", Numbers, None, landscape, Theme::Dark),
         ("low", Letters, None, (627.0, 243.0), Theme::Dark),
+        ("side", Letters, None, (800.0, 360.0), Theme::Dark),
         ("smallest", Letters, second, (300.0, 460.0), Theme::Dark),
     ] {
         let mut window = window_at(page, of(modifier), size, theme);

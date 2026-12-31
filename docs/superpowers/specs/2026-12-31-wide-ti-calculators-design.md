@@ -50,12 +50,16 @@ in the repository.
 
 ## Landscape
 
-- **600 or wider, wider than high, and at least 420 high (call):** no pages and no switch. All 77 keys are there once. On the left, with
-  half of the width: title, screen, F1 to F8, the two rows with modifiers and arrows, then
-  `Q…P`, `A…L θ`, `Z…M ⌫ space` with a space of two keys. On the right, over the full height:
-  `SIN COS TAN LN ^`, `= ( ) , ÷`, `MODE 7 8 9 ×`, `CLEAR 4 5 6 −`, `STO 1 2 3 +`, `ON 0 . (−) ENTER`.
-- **Lower, as a phone on its side:** pages. On the left, with 45 % of the width: title, screen and the two rows with modifiers. On the right,
-  eight rows: F1 to F8, the switch row and the page. Below 310, the title is a strip, as on the TI-89.
+Changed after the owner had tried it: the keys had too much of the window.
+
+- **All 77 keys, no pages:** the title, then the screen as large as fits, then six rows of keys with a third of the height. At
+  the left, ten columns wide: F1 to F8, the two rows with modifiers and arrows, then `Q…P`, `A…L θ`, `Z…M ⌫ space` with a
+  space of two keys. At the right, five columns wide: `SIN COS TAN LN ^`, `= ( ) , ÷`, `MODE 7 8 9 ×`, `CLEAR 4 5 6 −`,
+  `STO 1 2 3 +`, `ON 0 . (−) ENTER`. For windows at least 600 wide and wider than high, from a height of 540 on.
+- **Lower, as a phone on its side:** pages. At the left title, screen and the two rows with modifiers. At the right eight
+  rows: F1 to F8, the switch row and the page. The screen gets the width that ten keys do not need. Below 310, the title is
+  a strip, as on the TI-89.
+- **Between 420 and 540:** whichever of the two has the larger screen.
 
 ## Labels
 

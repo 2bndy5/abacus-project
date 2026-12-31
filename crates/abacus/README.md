@@ -103,8 +103,8 @@ line, but without the menus and the algebra of TI. Its [license](assets/pedrom/p
 |---|---|
 | ![The digits of the TI-92 Plus](tests/snapshots/ti-92-numbers.png) | ![The letters of the TI-92 Plus](tests/snapshots/ti-92-letters.png) |
 
-The TI-92 Plus and the Voyage 200 have 77 keys. Upright, and on a phone on its side, the switch `123` / `abc` chooses
-which of them the lower rows show. A larger window that is wider than high shows all of them, without the switch.
+The TI-92 Plus and the Voyage 200 have 77 keys. Upright, and in a low window such as a phone on its side, the switch `123` / `abc` chooses
+which of them the lower rows show. A larger window that is wider than high shows all of them below the screen, without the switch.
 Capital lock (2nd Z) works there, but nothing on the screen of the calculator tells that it is on.
 With PedroM, the keys then keep showing what they do after 2nd, though they type letters.
 

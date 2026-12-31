@@ -5,11 +5,19 @@ use super::theme::Colors;
 use super::ti::{BORDER, GAP, HEADER, LOW, LOW_WINDOW, Places, STRIP};
 use crate::session::TiPage;
 use crate::ti::keys::{self, TiKey};
-use eframe::egui::{Rect, Ui, vec2};
+use eframe::egui::{Rect, Ui, Vec2, vec2};
 use ti_emu_m68k::{CalculatorModel, KeyMask};
 
-/// A window beside whose screen the keys are, and that is at least this high, shows all of them.
+/// A window that is wider than high, and at least this high, can show all keys below the screen.
 const ALL_KEYS: f32 = 420.0;
+/// From this height on, it always does. Keys beside the screen would be high and thin.
+const HIGH: f32 = 540.0;
+/// The part of its height that the keys get then.
+const KEYS: f32 = 0.34;
+/// Upright, rows this high are enough if the screen can use the rest.
+const ROW: f32 = 32.0;
+/// The width for ten keys beside the screen.
+const PAGE: f32 = 350.0;
 
 const FUNCTIONS: [KeyMask; 8] = [
     KeyMask::F1,
@@ -174,6 +182,22 @@ struct Placed {
 }
 
 impl Placed {
+    fn new(model: CalculatorModel) -> Self {
+        Self {
+            model,
+            keys: Vec::with_capacity(77),
+        }
+    }
+
+    fn places(self, header: Rect, screen: Rect, switch: Option<Rect>) -> Places {
+        Places {
+            header,
+            screen,
+            keys: self.keys,
+            switch,
+        }
+    }
+
     fn add(&mut self, mask: KeyMask, place: Rect) {
         let key = keys::find(self.model, mask);
         self.keys.extend(key.map(|key| (key, place)));
@@ -226,84 +250,117 @@ fn rows(area: Rect, all: usize, first: usize, count: usize) -> Rect {
     cell(area, 1, all, 0, first).union(cell(area, 1, all, 0, first + count - 1))
 }
 
-/// Divides the window for a wide model. Upright, and on a phone on its side, the lower keys are one
-/// of two pages. A window with enough room has all of them.
+/// The size of a screen with its border, whose picture fills the room as far as its form allows.
+fn screen_size(room: Vec2, flatness: f32) -> Vec2 {
+    let width = (room.x - BORDER.x).min((room.y - BORDER.y) / flatness);
+    vec2(width, width * flatness) + BORDER
+}
+
+/// Divides the window for a wide model, so that the screen gets as large as the keys allow. Where a
+/// page of keys beside the screen leaves it more room than all keys below it, there are two pages,
+/// as there are upright.
 pub fn places(rect: Rect, page: TiPage, model: CalculatorModel) -> Places {
     let geometry = model.display_geometry();
     let flatness = geometry.height as f32 / geometry.width as f32;
-    let is_beside = rect.width() >= super::WIDE && rect.width() > rect.height();
-    let has_all = is_beside && rect.height() >= ALL_KEYS;
-    let (left, right) = if is_beside {
-        let part = if has_all { 0.5 } else { 0.45 };
-        let width = (part * rect.width()).round();
-        let (left, right) = rect.split_left_right_at_x(rect.left() + width);
-        (left, right.with_min_x(right.left() + 8.0))
+    if rect.width() < super::WIDE || rect.width() <= rect.height() {
+        return upright(rect, page, model, flatness);
+    }
+    if rect.height() >= HIGH {
+        return whole(rect, model, flatness);
+    }
+    let beside = beside(rect, page, model, flatness);
+    if rect.height() < ALL_KEYS {
+        return beside;
+    }
+    let whole = whole(rect, model, flatness);
+    let room = |places: &Places| screen_size(places.screen.size(), flatness).x;
+    if room(&whole) >= room(&beside) {
+        whole
     } else {
-        (rect, rect)
-    };
-    let mut all = Placed {
-        model,
-        keys: Vec::with_capacity(77),
-    };
+        beside
+    }
+}
 
-    if is_beside && rect.height() < LOW_WINDOW {
+/// Puts one page of keys below the screen.
+fn upright(rect: Rect, page: TiPage, model: CalculatorModel, flatness: f32) -> Places {
+    let mut all = Placed::new(model);
+    let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
+    let most = (0.42 * below.height()).max(below.height() - GAP - 10.0 * ROW);
+    let height = screen_size(vec2(below.width(), most), flatness).y.round();
+    let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
+    let below = below.with_min_y(below.top() + GAP);
+    all.row(below, 10, 0, &FUNCTIONS);
+    all.modifiers(rows(below, 10, 1, 2));
+    let switch = all.page(rows(below, 10, 3, 7), page);
+    all.places(header, screen, Some(switch))
+}
+
+/// Puts one page of keys beside the screen, and the modifiers below it.
+fn beside(rect: Rect, page: TiPage, model: CalculatorModel, flatness: f32) -> Places {
+    let mut all = Placed::new(model);
+    let is_low = rect.height() < LOW_WINDOW;
+    let room = if is_low {
+        rows(rect, 8, 0, 6).height()
+    } else {
+        // The two rows below get their height first.
+        rect.height() - HEADER - GAP - 2.0 * (LOW + 2.0)
+    };
+    let strip = if is_low { STRIP } else { 0.0 };
+    let useful = strip + screen_size(vec2(f32::INFINITY, room), flatness).x;
+    let width = useful.min(rect.width() - 8.0 - PAGE);
+    let width = width.max(0.45 * rect.width()).round();
+    let (left, right) = rect.split_left_right_at_x(rect.left() + width);
+    let right = right.with_min_x(right.left() + 8.0);
+
+    let (header, screen, modifiers) = if is_low {
         // The rows are as high as those beside them.
         let above = rows(left, 8, 0, 6);
         let (header, screen) = above.split_left_right_at_x(left.left() + STRIP);
-        all.row(right, 8, 0, &FUNCTIONS);
-        all.modifiers(rows(left, 8, 6, 2));
-        let switch = all.page(rows(right, 8, 1, 7), page);
-        return Places {
-            header,
-            screen,
-            keys: all.keys,
-            switch: Some(switch),
-        };
-    }
-
-    let (header, below) = left.split_top_bottom_at_y(left.top() + HEADER);
-    let height = (left.width() - BORDER.x) * flatness + BORDER.y;
-    let most = if is_beside {
-        // The rows below get their height first.
-        let count = if has_all { 6.0 } else { 2.0 };
-        below.height() - GAP - count * (LOW + 2.0)
+        (header, screen, rows(left, 8, 6, 2))
     } else {
-        0.42 * below.height()
+        let (header, below) = left.split_top_bottom_at_y(left.top() + HEADER);
+        let height = screen_size(vec2(left.width(), room), flatness).y.round();
+        let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
+        (header, screen, below.with_min_y(below.top() + GAP))
     };
-    let height = height.min(most).round();
-    let (screen, below) = below.split_top_bottom_at_y(below.top() + height);
+    all.row(right, 8, 0, &FUNCTIONS);
+    all.modifiers(modifiers);
+    let switch = all.page(rows(right, 8, 1, 7), page);
+    all.places(header, screen, Some(switch))
+}
+
+/// Puts all keys below the screen, as the calculator has them: the letters at the left, and the
+/// digits at the right.
+fn whole(rect: Rect, model: CalculatorModel, flatness: f32) -> Places {
+    let mut all = Placed::new(model);
+    let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
+    let keys = (KEYS * rect.height()).max(6.0 * (LOW + 2.0));
+    let room = vec2(below.width(), below.height() - GAP - keys);
+    let size = screen_size(room, flatness).round();
+    let (above, below) = below.split_top_bottom_at_y(below.top() + size.y);
+    let screen = Rect::from_center_size(above.center(), size);
     let below = below.with_min_y(below.top() + GAP);
-
-    let switch = if has_all {
-        all.row(below, 6, 0, &FUNCTIONS);
-        all.modifiers(rows(below, 6, 1, 2));
-        for (row, keys) in ALL_LETTERS.iter().enumerate() {
-            for (column, &key) in keys.iter().enumerate() {
-                all.add(key, cell(below, 10, 6, column, 3 + row));
-            }
+    // Ten columns and five, of the same width.
+    let (left, right) =
+        below.split_left_right_at_x(below.left() + (below.width() * 2.0 / 3.0).round());
+    let (left, right) = (
+        left.with_max_x(left.right() - 4.0),
+        right.with_min_x(right.left() + 4.0),
+    );
+    all.row(left, 6, 0, &FUNCTIONS);
+    all.modifiers(rows(left, 6, 1, 2));
+    for (row, keys) in ALL_LETTERS.iter().enumerate() {
+        for (column, &key) in keys.iter().enumerate() {
+            all.add(key, cell(left, 10, 6, column, 3 + row));
         }
-        let space = cell(below, 10, 6, 8, 5).union(cell(below, 10, 6, 9, 5));
-        all.add(KeyMask::SPACE, space);
-        let digits = digits(KeyMask::MODE, KeyMask::CLEAR);
-        for (row, keys) in digits.iter().enumerate() {
-            all.row(right, 6, row, keys);
-        }
-        None
-    } else if is_beside {
-        all.row(right, 8, 0, &FUNCTIONS);
-        all.modifiers(below);
-        Some(all.page(rows(right, 8, 1, 7), page))
-    } else {
-        all.row(below, 10, 0, &FUNCTIONS);
-        all.modifiers(rows(below, 10, 1, 2));
-        Some(all.page(rows(below, 10, 3, 7), page))
-    };
-    Places {
-        header,
-        screen,
-        keys: all.keys,
-        switch,
     }
+    let space = cell(left, 10, 6, 8, 5).union(cell(left, 10, 6, 9, 5));
+    all.add(KeyMask::SPACE, space);
+    let digits = digits(KeyMask::MODE, KeyMask::CLEAR);
+    for (row, keys) in digits.iter().enumerate() {
+        all.row(right, 6, row, keys);
+    }
+    all.places(header, screen, None)
 }
 
 /// Draws the switch between the pages. Returns the page that was pressed.
@@ -358,14 +415,16 @@ mod tests {
             (590.0, 600.0, vec2(55.0, 29.0)),
             (412.0, 915.0, vec2(38.0, 40.0)),
             (720.0, 580.0, vec2(33.0, 30.0)),
-            (800.0, 360.0, vec2(38.0, 30.0)),
+            (800.0, 360.0, vec2(33.0, 30.0)),
             (608.0, 428.0, vec2(27.0, 27.0)),
             // Phones on their side, with the bars of a browser.
             (627.0, 243.0, vec2(27.0, 27.0)),
             (667.0, 200.0, vec2(27.0, 21.0)),
-            (740.0, 317.0, vec2(36.0, 36.0)),
-            (740.0, 318.0, vec2(36.0, 27.0)),
-            (1920.0, 1080.0, vec2(80.0, 80.0)),
+            (740.0, 317.0, vec2(32.0, 36.0)),
+            (740.0, 318.0, vec2(32.0, 27.0)),
+            (1920.0, 1080.0, vec2(80.0, 50.0)),
+            (1000.0, 547.0, vec2(33.0, 27.0)),
+            (800.0, 900.0, vec2(70.0, 30.0)),
             (2400.0, 430.0, vec2(80.0, 27.0)),
         ] {
             let whole = window(width, height);
@@ -401,9 +460,35 @@ mod tests {
         }
     }
 
+    /// How large a pixel of the calculator is.
+    #[test]
+    fn the_screen_gets_the_room() {
+        for (width, height, least) in [
+            (340.0, 580.0, 1.33),
+            (412.0, 915.0, 1.63),
+            (800.0, 900.0, 3.2),
+            (720.0, 580.0, 2.5),
+            (1000.0, 700.0, 3.0),
+            (1000.0, 560.0, 2.3),
+            (1920.0, 1080.0, 5.0),
+            (800.0, 360.0, 1.75),
+            (915.0, 412.0, 2.2),
+            (932.0, 430.0, 2.2),
+            (627.0, 243.0, 0.95),
+        ] {
+            for page in BOTH {
+                let model = CalculatorModel::Ti92Plus;
+                let screen = places(window(width, height), page, model).screen;
+                let room = screen.size() - BORDER;
+                let scale = (room.x / 240.0).min(room.y / 128.0);
+                assert!(scale >= least, "{width}: {scale}");
+            }
+        }
+    }
+
     #[test]
     fn a_large_window_has_all_keys() {
-        for (width, height) in [(720.0, 580.0), (1920.0, 1080.0), (608.0, 428.0)] {
+        for (width, height) in [(720.0, 580.0), (1920.0, 1080.0), (1000.0, 700.0)] {
             let [numbers, letters] =
                 BOTH.map(|page| places(window(width, height), page, CalculatorModel::TiV200));
             assert_eq!(by_mask(&numbers).len(), 77);
@@ -420,6 +505,8 @@ mod tests {
             (590.0, 600.0),
             (800.0, 360.0),
             (627.0, 243.0),
+            (932.0, 430.0),
+            (1000.0, 500.0),
         ] {
             let pages =
                 BOTH.map(|page| places(window(width, height), page, CalculatorModel::Ti92Plus));
