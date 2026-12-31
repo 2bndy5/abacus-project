@@ -3391,6 +3391,44 @@ fn the_handle_scrolls_a_long_line() {
 }
 
 #[test]
+fn a_still_finger_does_not_scroll_the_line() {
+    let mut window = touched(&"1234567890".repeat(20));
+    let place = window.get_by_label("Calculation").rect();
+    drag_handle(&mut window, place.left_center());
+    let (_, before) = cursor(&window);
+    assert!(before > 0);
+    let still = handle(&window).center();
+    hold(&mut window, still);
+    for _ in 0..20 {
+        window.step();
+    }
+    assert_eq!(cursor(&window), (before, before));
+    // Away from the edge, the cursor goes with the finger.
+    window.event(Event::PointerMoved(still + vec2(40.0, 0.0)));
+    window.event(finger(TouchPhase::Move, still + vec2(40.0, 0.0)));
+    window.step();
+    window.step();
+    assert!(cursor(&window).1 > before);
+}
+
+#[test]
+fn a_cancelled_touch_stops_the_handle() {
+    let mut window = touched(&"1234567890".repeat(20));
+    let edge = (window.get_by_label("Calculation").rect()).left_center();
+    hold(&mut window, edge);
+    // Browsers tell nothing else, for example when a call comes in.
+    window.event(finger(TouchPhase::Cancel, edge));
+    window.step();
+    window.step();
+    let before = cursor(&window);
+    assert!(before.1 > 0);
+    for _ in 0..20 {
+        window.step();
+    }
+    assert_eq!(cursor(&window), before);
+}
+
+#[test]
 fn a_dragged_handle_repairs_a_finished_line() {
     let mut window = phone();
     type_in(&mut window, "12+34=");

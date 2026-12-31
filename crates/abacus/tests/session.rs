@@ -173,6 +173,8 @@ fn clear_entry_removes_one_item() {
 fn functions_of_two_values_take_the_item_before_the_cursor() {
     for (before, edit, after) in [
         ("7|", CallWith("mod"), "mod(7,|"),
+        ("e(8)|", CallWith("log"), "e×log((8),|"),
+        ("e[(8)]", CallWith("log"), "e×log((8),|"),
         ("1+(2+3)|", CallWith("log"), "1+log((2+3),|"),
         ("2+|", CallWith("root"), "2+root(|"),
         ("[2+3]", CallWith("gcd"), "gcd(2+3,|"),
@@ -241,6 +243,12 @@ fn functions_go_around_the_item_before_the_cursor() {
         ("|", "sin(|"),
         ("2×|", "2×sin(|"),
         ("(|", "(sin(|"),
+        ("2(3)|", "2sin(3)|"),
+        // The names would join.
+        ("e(1+2)|", "e×sin(1+2)|"),
+        ("2pi(1+2)|", "2pi×sin(1+2)|"),
+        ("e√(9)|", "e×sin(√(9))|"),
+        ("e[(1+2)]", "e×sin((1+2))|"),
         // This is a function's name, not a value.
         ("ln|(30)", "ln×sin(|(30)"),
     ] {
@@ -508,6 +516,21 @@ fn a_late_mistake_leaves_the_cursor_alone() {
     session.finish(calculate(&late));
     let end = session.line().text().len();
     assert_eq!(session.line().selection(), (end, end));
+}
+
+#[test]
+fn a_late_mistake_leaves_a_moved_cursor_alone() {
+    let mut session = Session::default();
+    session.act(Action::Edit(insert("1÷0+5")));
+    let late = session.act(Action::Equals).unwrap();
+    let moved = Select {
+        anchor: 1,
+        cursor: 1,
+    };
+    session.act(Action::Edit(moved));
+    session.finish(calculate(&late));
+    assert!(matches!(session.shown(), Shown::Mistake(_)));
+    assert_eq!(session.line().selection(), (1, 1));
 }
 
 #[test]

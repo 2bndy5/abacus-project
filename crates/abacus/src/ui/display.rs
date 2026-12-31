@@ -196,6 +196,8 @@ struct Drawn {
 struct Grip {
     /// How far to the right of the cursor it was grabbed.
     beside: f32,
+    /// Where the finger was then.
+    start: f32,
     /// When the line was scrolled last.
     scrolled: f64,
 }
@@ -221,6 +223,8 @@ pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
     /// How close to the edge of the line it scrolls, and how many seconds each character takes.
     const EDGE: f32 = 8.0;
     const PACE: f64 = 0.05;
+    /// How far a finger moves without meaning to.
+    const STILL: f32 = 3.0;
 
     let drawn: Drawn = ctx.data(|data| data.get_temp(line_id()))?;
     let text = line.text();
@@ -261,11 +265,16 @@ pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
     if response.drag_started() {
         let grip = Grip {
             beside: finger.x - caret.center().x,
+            start: finger.x,
             scrolled: now,
         };
         ctx.data_mut(|data| data.insert_temp(handle_id(), grip));
     }
     let grip: Grip = ctx.data(|data| data.get_temp(handle_id()))?;
+    // A browser that cancels a touch does not say that the pointer is gone.
+    if !ctx.input(|input| input.any_touches()) {
+        return None;
+    }
     let x = finger.x - grip.beside;
     let character = |x: f32| {
         let inside = vec2(x - drawn.at.x, drawn.galley.size().y / 2.0);
@@ -273,8 +282,12 @@ pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
     };
     let whole = drawn.galley.rect.translate(drawn.at.to_vec2());
     let visible = drawn.visible;
-    let is_left = whole.left() < visible.left() - 0.5 && x < visible.left() + EDGE;
-    let is_right = whole.right() > visible.right() + 0.5 && x > visible.right() - EDGE;
+    // After scrolling, the handle is at the edge. Touching it there is no wish to go on.
+    let moved = finger.x - grip.start;
+    let is_left =
+        whole.left() < visible.left() - 0.5 && x < visible.left() + EDGE && moved < -STILL;
+    let is_right =
+        whole.right() > visible.right() + 0.5 && x > visible.right() - EDGE && moved > STILL;
     let to = if is_left || is_right {
         ctx.request_repaint_after(Duration::from_secs_f64(PACE));
         if now - grip.scrolled < PACE {

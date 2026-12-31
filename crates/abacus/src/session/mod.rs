@@ -357,6 +357,8 @@ pub struct Session {
     /// Whether the line is finished, so that typing starts the next one.
     is_done: bool,
     is_working: bool,
+    /// Where the cursor was when `=` was pressed.
+    asked_at: (usize, usize),
     /// Whether the outcome of the newest job is still to come.
     is_waiting: bool,
     /// The part of the line that was just closed with a bracket. Its value is shown until something
@@ -412,6 +414,7 @@ impl Default for Session {
             shown: Shown::Nothing,
             is_done: false,
             is_working: false,
+            asked_at: (0, 0),
             is_waiting: false,
             closed: None,
             newest: 0,
@@ -719,6 +722,7 @@ impl Session {
                 }
                 self.line_angle = self.angle;
                 self.is_working = true;
+                self.asked_at = self.line.selection();
                 self.is_recalled = false;
                 self.closed = None;
                 Some(self.job(true))
@@ -1169,7 +1173,8 @@ impl Session {
             }
             Ok(answer) => Shown::Preview(answer),
             Err(mistake) if is_final => {
-                if is_new {
+                // One that was moved meanwhile is where the line is being repaired.
+                if is_new && self.line.selection() == self.asked_at {
                     self.line.go_to(&mistake);
                 }
                 Shown::Mistake(mistake)
