@@ -597,6 +597,9 @@ impl App {
                 if ends_typing(&action) {
                     self.set_field(ctx, None);
                 }
+                if matches!(action, Action::Edit(Edit::Complete(_))) {
+                    display::end_composition(ctx);
+                }
                 let view = &mut self.view;
                 // Choosing something from a list shows the keys again.
                 if let Action::Recall(_) | Action::Memory(MemoryKey::Recall(_)) = action {

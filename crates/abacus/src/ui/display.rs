@@ -7,6 +7,7 @@ use crate::session::{
 };
 use abacus_cas::Typed;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
     self, Align, Align2, Area, Color32, Context, FontId, Frame, Galley, Id, Margin, Order, Painter,
     Popup, Pos2, Rect, Role, ScrollArea, Shape, Stroke, SurrenderFocusOn, TextBuffer, TextEdit, Ui,
@@ -25,6 +26,17 @@ pub fn line_id() -> Id {
 pub fn forget_undo(ctx: &Context) {
     if let Some(mut state) = TextEdit::load_state(ctx, line_id()) {
         state.clear_undoer();
+        TextEdit::store_state(ctx, line_id(), state);
+    }
+}
+
+/// Ends the word that the keyboard of a phone composes, or it would send the letters again.
+pub fn end_composition(ctx: &Context) {
+    ctx.memory_mut(|memory| memory.interrupt_ime());
+    if let Some(old) = TextEdit::load_state(ctx, line_id()) {
+        // The old state hides the cursor until the keyboard ends the word itself.
+        let mut state = TextEditState::default();
+        state.set_undoer(old.undoer());
         TextEdit::store_state(ctx, line_id(), state);
     }
 }

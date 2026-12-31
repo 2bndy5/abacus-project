@@ -11,8 +11,9 @@ use abacus_cas::AngleUnit;
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::epaint::ColorMode;
 use eframe::egui::{
-    Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
-    Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
+    Color32, Event, FontFamily, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
+    PointerButton, Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId,
+    vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -5550,4 +5551,86 @@ fn a_menu_closes_the_list() {
     press(&mut window, Key::Escape);
     assert!(!suggested(&window).is_empty());
     assert_eq!(line(&window), "2+si");
+}
+
+/// Whether the cursor of the line can be seen.
+fn has_cursor(window: &Window) -> bool {
+    let place = window.get_by_label("Calculation").rect().expand(4.0);
+    let mut shapes = window.output().shapes.iter();
+    shapes.any(|clipped| {
+        let Shape::LineSegment { points: [a, b], .. } = clipped.shape else {
+            return false;
+        };
+        a.x == b.x && (a.y - b.y).abs() > 12.0 && place.contains(a) && place.contains(b)
+    })
+}
+
+#[test]
+fn the_list_does_not_cover_the_line() {
+    for text in ["2+pi", "2+flo", "2+lo", "2+co"] {
+        let window = repl(text);
+        let rows = window.query_all_by_role(Role::Button).filter(|row| {
+            let label = row.accesskit_node().label().unwrap_or_default();
+            label.contains(": ")
+        });
+        let bottom = rows.map(|row| row.rect().bottom()).fold(0.0, f32::max);
+        let input = window.get_by_label("Calculation").rect().top();
+        // Below the last entry is only the edge.
+        assert!(
+            (2.0..8.0).contains(&(input - bottom)),
+            "{text}: {bottom} {input}"
+        );
+        let panel = window.ctx.layer_id_at(vec2(100.0, input + 4.0).to_pos2());
+        let panel = panel.map(|layer| layer.order);
+        assert_ne!(panel, Some(eframe::egui::Order::Foreground), "{text}");
+    }
+}
+
+#[test]
+fn a_composed_word_is_completed_once() {
+    for by_tap in [false, true] {
+        let mut window = phone();
+        act(&mut window, Action::Mode(Mode::Repl));
+        tap(&mut window, "Calculation");
+        let composed = |text: &str| {
+            Event::Ime(ImeEvent::Preedit {
+                text: text.into(),
+                active_range_chars: None,
+            })
+        };
+        for text in ["l", "lo"] {
+            window.event(composed(text));
+            settle(&mut window);
+        }
+        assert_eq!(suggested(&window), ["log", "floor"]);
+        // The keyboard must forget the word, or it would send it again.
+        let mut is_ended = false;
+        if by_tap {
+            let place = window.get_by_label_contains("log(x), ").rect().center();
+            for pressed in [true, false] {
+                window.event(Event::PointerButton {
+                    pos: place,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+        } else {
+            window.event(key(Key::Tab));
+        }
+        for _ in 0..6 {
+            window.step();
+            let ime = window.output().platform_output.ime;
+            is_ended |= ime.is_some_and(|ime| ime.should_interrupt_composition);
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "log(");
+        assert!(has_cursor(&window), "by tap: {by_tap}");
+        assert!(is_ended, "by tap: {by_tap}");
+        for event in [composed("5"), Event::Ime(ImeEvent::Commit("5".into()))] {
+            window.event(event);
+            settle(&mut window);
+        }
+        assert_eq!(line(&window), "log(5");
+    }
 }

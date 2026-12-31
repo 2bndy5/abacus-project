@@ -138,7 +138,10 @@ impl Complete {
                 ui.set_min_size(inside);
                 ui.set_max_size(inside);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                let area = ScrollArea::vertical().auto_shrink(false).animated(false);
+                let area = ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .animated(false)
+                    .min_scrolled_height(0.0);
                 let shown = area.show(ui, |ui| {
                     let mut command = None;
                     for (index, entry) in entries.iter().enumerate() {
