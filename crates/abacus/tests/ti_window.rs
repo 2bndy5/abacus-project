@@ -52,6 +52,7 @@ fn pedrom_with(modifier: Option<Modifier>) -> Ti {
         Some(Modifier::Alpha) => &[KeyMask::ALPHA],
         Some(Modifier::AlphaLock) => &[KeyMask::ALPHA, KeyMask::ALPHA],
         Some(Modifier::CapitalLock) => &[KeyMask::SHIFT, KeyMask::ALPHA],
+        Some(Modifier::Hand) => &[KeyMask::HAND],
     };
     for &key in keys {
         ti.tap(key);
@@ -115,7 +116,7 @@ fn keys_are_found_by_what_they_do() {
         let node = window.get_by_label(name);
         node.accesskit_node().toggled() == Some(eframe::egui::accesskit::Toggled::True)
     };
-    for key in keys::all() {
+    for key in keys::all(CalculatorModel::Ti89) {
         let place = window.get_by_label(key.name()).rect();
         assert!(place.height() >= 29.0, "{}", key.name());
     }
@@ -206,7 +207,7 @@ fn only_active_modifier_keys_are_filled() {
             Some(_) => Some(KeyMask::ALPHA),
         };
         let now = boxes(&window);
-        for ((key, now), before) in keys::all().zip(now).zip(&at_rest) {
+        for ((key, now), before) in keys::all(CalculatorModel::Ti89).zip(now).zip(&at_rest) {
             let color = match key.mask {
                 KeyMask::SECOND => Some(SECOND),
                 KeyMask::DIAMOND => Some(DIAMOND),
@@ -282,7 +283,7 @@ fn every_sign_can_be_written() {
         .clear();
     ctx.fonts_mut(|fonts| {
         for modifier in EVERY {
-            for key in keys::all() {
+            for key in CalculatorModel::ALL.into_iter().flat_map(keys::all) {
                 let shown = key.shown(modifier);
                 let faces = [Some(shown.large), shown.left, shown.right];
                 for (face, _) in faces.into_iter().flatten() {

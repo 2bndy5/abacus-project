@@ -11,7 +11,7 @@ use ti_emu_m68k::{CalculatorModel, KeyMask, Modifier};
 
 /// Every key, in the order of the window.
 fn all() -> Vec<&'static TiKey> {
-    keys::all().collect()
+    keys::all(CalculatorModel::Ti89).collect()
 }
 
 fn text(face: Face) -> String {
@@ -23,7 +23,11 @@ fn text(face: Face) -> String {
 }
 
 fn large(active: Option<Modifier>) -> String {
-    let keys = all().into_iter().map(|key| text(key.shown(active).large.0));
+    large_of(CalculatorModel::Ti89, active)
+}
+
+fn large_of(model: CalculatorModel, active: Option<Modifier>) -> String {
+    let keys = keys::all(model).map(|key| text(key.shown(active).large.0));
     keys.collect::<Vec<_>>().join(" ")
 }
 
@@ -79,6 +83,138 @@ fn every_key_shows_what_it_does_now() {
         .replace("v w", "V W");
     assert_eq!(large(Some(Modifier::Shift)), capital);
     assert_eq!(large(Some(Modifier::CapitalLock)), capital);
+}
+
+#[test]
+fn every_wide_key_shows_what_it_does_now() {
+    // The arrows, the hand and the backspace key are icons.
+    let rest = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ ESC ◆ ⌫ APPS ⌫ ⌫ ⌫ ⌫ \
+        MODE ⌫ CLEAR \
+        Q W E R T Y U I O P \
+        A S D F G H J K L θ \
+        Z X C V B N M space \
+        SIN COS TAN LN ^ \
+        = ( ) , ÷ \
+        7 8 9 × \
+        4 5 6 − \
+        STO▸ 1 2 3 + \
+        ON 0 . (−) ENTER";
+    let second = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ QUIT ◆ ⌫ ⇆ ⌫ ⌫ ⌫ ⌫ \
+        MODE INS CLEAR \
+        ? ! é @ # ▸ ü i ô _ \
+        à ß ° ∠ GREEK & ∞ | \" : \
+        CAPS © ç ≠ ′ ñ ; space \
+        SIN⁻¹ COS⁻¹ TAN⁻¹ eˣ π \
+        \\ { } [ ] \
+        ∫ d x⁻¹ √ \
+        Σ MATH MEM VAR-LINK \
+        RCL EE CATALOG CUSTOM CHAR \
+        OFF < > ANS ENTRY";
+    let diamond = "F1 F2 F3 F4 F5 F6 F7 F8 \
+        2nd ⇧ ESC ◆ ⌫ FLASH ⌫ ⌫ ⌫ ⌫ \
+        MODE DEL CLEAR \
+        HOME Y= WINDOW GRAPH TblSet TABLE U I OPEN UNITS \
+        A SAVE D FORMAT G H J KEY L θ \
+        Z CUT COPY PASTE B NEW M space \
+        SIN COS TAN LN ^ \
+        ≠ ( ) , ÷ \
+        7 8 9 × \
+        4 5 6 − \
+        STO▸ 1 2 3 + \
+        ON ≤ ≥ (−) ≈";
+    let v200 = diamond
+        .replace("FLASH", "DESKTOP")
+        .replace("LN ^", "log root")
+        .replace("7 8 9", "log 8 root");
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        assert_eq!(large_of(model, None), rest);
+        assert_eq!(large_of(model, Some(Modifier::Second)), second);
+        // Letters are capitals already, as on the real keys.
+        for modifier in [
+            Modifier::Shift,
+            Modifier::Alpha,
+            Modifier::AlphaLock,
+            Modifier::CapitalLock,
+            Modifier::Hand,
+        ] {
+            assert_eq!(large_of(model, Some(modifier)), rest);
+        }
+    }
+    let diamonds = [diamond, v200.as_str()];
+    for (model, expected) in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200]
+        .into_iter()
+        .zip(diamonds)
+    {
+        assert_eq!(large_of(model, Some(Modifier::Diamond)), expected);
+    }
+}
+
+#[test]
+fn wide_models_differ_in_five_keys() {
+    let labels = |model| {
+        let keys = keys::all(model).map(|key| key.shown(Some(Modifier::Diamond)).name);
+        keys.collect::<Vec<_>>()
+    };
+    let plus = labels(CalculatorModel::Ti92Plus);
+    let v200 = labels(CalculatorModel::TiV200);
+    assert_eq!((plus.len(), v200.len()), (77, 77));
+    let different = plus.iter().zip(&v200).filter(|(plus, v200)| plus != v200);
+    assert_eq!(different.count(), 5);
+}
+
+#[test]
+fn every_wide_key_has_its_own_name() {
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        for active in [None, Some(Modifier::Second)] {
+            let names: HashSet<String> =
+                keys::all(model).map(|key| key.shown(active).name).collect();
+            assert_eq!(names.len(), 77, "{active:?}");
+        }
+        for key in keys::all(model) {
+            let found = keys::find(model, key.mask).unwrap();
+            assert_eq!(found.name(), key.name());
+        }
+        assert!(keys::find(model, KeyMask::CATALOG).is_none());
+    }
+}
+
+#[test]
+fn wide_characters_have_their_keys() {
+    let (second, diamond) = (Some(Modifier::Second), Some(Modifier::Diamond));
+    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+        for (character, key, modifier) in [
+            ('q', KeyMask::Q, None),
+            ('Q', KeyMask::Q, Some(Modifier::Shift)),
+            ('i', KeyMask::I, None),
+            ('d', KeyMask::D, None),
+            ('θ', KeyMask::THETA, None),
+            (' ', KeyMask::SPACE, None),
+            ('7', KeyMask::D7, None),
+            ('*', KeyMask::MUL, None),
+            ('\'', KeyMask::B, second),
+            ('[', KeyMask::COMMA, second),
+            ('|', KeyMask::K, second),
+            ('_', KeyMask::P, second),
+            ('≠', KeyMask::V, second),
+            ('≤', KeyMask::D0, diamond),
+        ] {
+            assert_eq!(
+                key_for(model, character),
+                Some((key, modifier)),
+                "{character}"
+            );
+        }
+        // Accents wait for the next letter.
+        for character in ['é', 'ü', 'ô', 'à', 'ç', 'ñ', '\n', '≈', '⇧', '◆', '⇆', '␣']
+        {
+            assert_eq!(key_for(model, character), None, "{character}");
+        }
+        for character in ('!'..='~').filter(|&other| !"$%`~".contains(other)) {
+            assert!(key_for(model, character).is_some(), "{character}");
+        }
+    }
 }
 
 #[test]
@@ -157,17 +293,31 @@ fn characters_have_their_keys() {
         ('_', KeyMask::MODE, diamond),
         ('θ', KeyMask::POWER, diamond),
     ] {
-        assert_eq!(key_for(character), Some((key, modifier)), "{character}");
+        assert_eq!(
+            key_for(CalculatorModel::Ti89, character),
+            Some((key, modifier)),
+            "{character}"
+        );
     }
     for character in ['é', '\n', '≈', '⇧', '⇆', '#', '␣'] {
-        assert_eq!(key_for(character), None, "{character}");
+        assert_eq!(
+            key_for(CalculatorModel::Ti89, character),
+            None,
+            "{character}"
+        );
     }
     // Everything else that a keyboard has and the calculator shows.
     for character in ('0'..='9').chain('a'..='z').chain('A'..='Z') {
-        assert!(key_for(character).is_some(), "{character}");
+        assert!(
+            key_for(CalculatorModel::Ti89, character).is_some(),
+            "{character}"
+        );
     }
     for character in "=(),|.+^{}[]°∫;∠:\"\\<>π∞▸".chars() {
-        assert!(key_for(character).is_some(), "{character}");
+        assert!(
+            key_for(CalculatorModel::Ti89, character).is_some(),
+            "{character}"
+        );
     }
 }
 
@@ -596,7 +746,7 @@ proptest! {
     fn nothing_crashes_it(all in proptest::collection::vec(doing(), 1..40)) {
         let mut ti = ti89();
         let state = ti.state();
-        let key = |index: usize| keys::all().nth(index).unwrap().mask;
+        let key = |index: usize| keys::all(CalculatorModel::Ti89).nth(index).unwrap().mask;
         let mut held = KeyMask::empty();
         for doing in all {
             match doing {

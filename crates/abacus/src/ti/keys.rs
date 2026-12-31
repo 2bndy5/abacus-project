@@ -1,7 +1,7 @@
-//! The keys of the TI-89, and what each of them shows and does.
+//! The keys of each model, and what each of them shows and does.
 
 use abacus_icons::icons;
-use ti_emu_m68k::{KeyMask, Modifier};
+use ti_emu_m68k::{CalculatorModel, KeyMask, Modifier};
 
 /// What stands on a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +30,8 @@ pub enum Role {
 struct Label {
     face: Face,
     name: &'static str,
+    /// Whether it types nothing by itself, but puts an accent on the next letter.
+    is_dead: bool,
 }
 
 /// A key of the calculator.
@@ -60,6 +62,7 @@ const fn label(text: &'static str, name: &'static str) -> Label {
     Label {
         face: Face::Text(text),
         name,
+        is_dead: false,
     }
 }
 
@@ -67,6 +70,15 @@ const fn icon(icon: &'static str, name: &'static str) -> Label {
     Label {
         face: Face::Icon(icon),
         name,
+        is_dead: false,
+    }
+}
+
+/// An accent for the next letter, shown on the letter that TI prints it with.
+const fn accent(text: &'static str, name: &'static str) -> Label {
+    Label {
+        is_dead: true,
+        ..label(text, name)
     }
 }
 
@@ -338,13 +350,198 @@ static ALL: [&[TiKey]; 11] = [
     &MAIN[6],
 ];
 
-/// Every key, in the order of the window.
-pub fn all() -> impl Iterator<Item = &'static TiKey> {
-    ALL.into_iter().flatten()
+/// How many of the wide models' keys, at the start of their table, never type anything.
+const WIDE_CONTROLS: usize = 18;
+
+static TI92_PLUS: [TiKey; 77] = wide(false);
+static VOYAGE_200: [TiKey; 77] = wide(true);
+
+/// The keys of the TI-92 Plus or the Voyage 200, which differ in what the diamond does. Tried with
+/// TI's systems 2.09 and 3.10.
+const fn wide(is_v200: bool) -> [TiKey; 77] {
+    /// Adds what the diamond only does on the Voyage 200.
+    const fn if_v200(key: TiKey, is_v200: bool, label: Label) -> TiKey {
+        if is_v200 { key.diamond(label) } else { key }
+    }
+    let apps = key(KeyMask::APPS, word("APPS")).second(label("⇆", "Switch application"));
+    let apps = if is_v200 {
+        apps.diamond(label("DESKTOP", "Apps desktop"))
+    } else {
+        apps.diamond(label("FLASH", "Flash applications"))
+    };
+    let log = label("log", "Logarithm");
+    let root = label("root", "Root");
+    [
+        key(KeyMask::F1, word("F1")),
+        key(KeyMask::F2, word("F2")),
+        key(KeyMask::F3, word("F3")),
+        key(KeyMask::F4, word("F4")),
+        key(KeyMask::F5, word("F5")),
+        key(KeyMask::F6, word("F6")),
+        key(KeyMask::F7, word("F7")),
+        key(KeyMask::F8, word("F8")),
+        key(KeyMask::SECOND, word("2nd")),
+        key(KeyMask::SHIFT, label("⇧", "Shift")),
+        key(KeyMask::ESC, word("ESC")).second(word("QUIT")),
+        key(KeyMask::DIAMOND, label("◆", "Diamond")),
+        key(KeyMask::HAND, icon(icons::HAND, "Hand")),
+        apps,
+        key(KeyMask::LEFT, icon(icons::CHEVRON_LEFT, "Left")),
+        key(KeyMask::UP, icon(icons::CHEVRON_UP, "Up")),
+        key(KeyMask::DOWN, icon(icons::CHEVRON_DOWN, "Down")),
+        key(KeyMask::RIGHT, icon(icons::CHEVRON_RIGHT, "Right")),
+        key(KeyMask::MODE, word("MODE")),
+        key(KeyMask::BACKSPACE, icon(icons::BACKSPACE, "Backspace"))
+            .second(word("INS"))
+            .diamond(word("DEL")),
+        key(KeyMask::CLEAR, word("CLEAR")),
+        key(KeyMask::Q, word("Q"))
+            .second(label("?", "Question mark"))
+            .diamond(word("HOME")),
+        key(KeyMask::W, word("W"))
+            .second(label("!", "Exclamation mark"))
+            .diamond(label("Y=", "Y= editor")),
+        key(KeyMask::E, word("E"))
+            .second(accent("é", "Acute accent"))
+            .diamond(word("WINDOW")),
+        key(KeyMask::R, word("R"))
+            .second(label("@", "At sign"))
+            .diamond(word("GRAPH")),
+        key(KeyMask::T, word("T"))
+            .second(label("#", "Number sign"))
+            .diamond(word("TblSet")),
+        key(KeyMask::Y, word("Y"))
+            .second(label("▸", "Convert"))
+            .diamond(word("TABLE")),
+        key(KeyMask::U, word("U")).second(accent("ü", "Diaeresis")),
+        key(KeyMask::I, word("I")).second(label("i", "Imaginary i")),
+        key(KeyMask::O, word("O"))
+            .second(accent("ô", "Circumflex"))
+            .diamond(word("OPEN")),
+        key(KeyMask::P, word("P"))
+            .second(label("_", "Underscore"))
+            .diamond(word("UNITS")),
+        key(KeyMask::A, word("A")).second(accent("à", "Grave accent")),
+        key(KeyMask::S, word("S"))
+            .second(label("ß", "Sharp s"))
+            .diamond(word("SAVE")),
+        key(KeyMask::D, word("D")).second(label("°", "Degree")),
+        key(KeyMask::F, word("F"))
+            .second(label("∠", "Angle"))
+            .diamond(word("FORMAT")),
+        key(KeyMask::G, word("G")).second(label("GREEK", "Greek letter")),
+        key(KeyMask::H, word("H")).second(label("&", "Ampersand")),
+        key(KeyMask::J, word("J")).second(label("∞", "Infinity")),
+        key(KeyMask::K, word("K"))
+            .second(label("|", "With"))
+            .diamond(label("KEY", "Key map")),
+        key(KeyMask::L, word("L")).second(label("\"", "Quote")),
+        key(KeyMask::THETA, label("θ", "Theta")).second(label(":", "Colon")),
+        key(KeyMask::Z, word("Z")).second(label("CAPS", "Capital lock")),
+        key(KeyMask::X, word("X"))
+            .second(label("©", "Comment"))
+            .diamond(word("CUT")),
+        key(KeyMask::C, word("C"))
+            .second(accent("ç", "Cedilla"))
+            .diamond(word("COPY")),
+        key(KeyMask::V, word("V"))
+            .second(label("≠", "Not equal"))
+            .diamond(word("PASTE")),
+        key(KeyMask::B, word("B")).second(label("′", "Prime")),
+        key(KeyMask::N, word("N"))
+            .second(accent("ñ", "Tilde"))
+            .diamond(word("NEW")),
+        key(KeyMask::M, word("M")).second(label(";", "Semicolon")),
+        key(KeyMask::SPACE, label("space", "Space")),
+        key(KeyMask::SIN, word("SIN")).second(label("SIN⁻¹", "Inverse sine")),
+        key(KeyMask::COS, word("COS")).second(label("COS⁻¹", "Inverse cosine")),
+        key(KeyMask::TAN, word("TAN")).second(label("TAN⁻¹", "Inverse tangent")),
+        if_v200(
+            key(KeyMask::LN, word("LN")).second(label("eˣ", "e to the x")),
+            is_v200,
+            log,
+        ),
+        if_v200(
+            key(KeyMask::POWER, label("^", "Power")).second(label("π", "Pi")),
+            is_v200,
+            root,
+        ),
+        key(KeyMask::EQUALS, label("=", "Equals"))
+            .second(label("\\", "Backslash"))
+            .diamond(label("≠", "Not equal")),
+        key(KeyMask::LPAREN, label("(", "Open bracket")).second(label("{", "Open curly bracket")),
+        key(KeyMask::RPAREN, label(")", "Close bracket")).second(label("}", "Close curly bracket")),
+        key(KeyMask::COMMA, label(",", "Comma")).second(label("[", "Open square bracket")),
+        key(KeyMask::DIV, label("÷", "Divide")).second(label("]", "Close square bracket")),
+        if_v200(
+            key(KeyMask::D7, word("7")).second(label("∫", "Integral")),
+            is_v200,
+            log,
+        ),
+        key(KeyMask::D8, word("8")).second(label("d", "Derivative")),
+        if_v200(
+            key(KeyMask::D9, word("9")).second(label("x⁻¹", "Reciprocal")),
+            is_v200,
+            root,
+        ),
+        key(KeyMask::MUL, label("×", "Multiply")).second(label("√", "Square root")),
+        key(KeyMask::D4, word("4")).second(label("Σ", "Sum")),
+        key(KeyMask::D5, word("5")).second(word("MATH")),
+        key(KeyMask::D6, word("6")).second(word("MEM")),
+        key(KeyMask::SUB, label("−", "Subtract")).second(word("VAR-LINK")),
+        key(KeyMask::STO, label("STO▸", "Store")).second(label("RCL", "Recall")),
+        key(KeyMask::D1, word("1")).second(word("EE")),
+        key(KeyMask::D2, word("2")).second(word("CATALOG")),
+        key(KeyMask::D3, word("3")).second(word("CUSTOM")),
+        key(KeyMask::ADD, label("+", "Add")).second(word("CHAR")),
+        key(KeyMask::ON, word("ON")).second(word("OFF")),
+        key(KeyMask::D0, word("0"))
+            .second(label("<", "Less than"))
+            .diamond(label("≤", "At most")),
+        key(KeyMask::DOT, label(".", "Point"))
+            .second(label(">", "Greater than"))
+            .diamond(label("≥", "At least")),
+        key(KeyMask::NEGATE, label("(−)", "Negative")).second(label("ANS", "Answer")),
+        key(KeyMask::ENTER, word("ENTER"))
+            .second(word("ENTRY"))
+            .diamond(label("≈", "Approximate")),
+    ]
 }
 
-/// The key that types a character, and the modifier that it needs. `None` if there is none.
-pub fn key_for(character: char) -> Option<(KeyMask, Option<Modifier>)> {
+/// Whether a model has the wide keyboard with all letters.
+pub const fn is_wide(model: CalculatorModel) -> bool {
+    matches!(model, CalculatorModel::Ti92Plus | CalculatorModel::TiV200)
+}
+
+/// The keys of a wide model, or `None` for the others.
+fn wide_keys(model: CalculatorModel) -> Option<&'static [TiKey]> {
+    match model {
+        CalculatorModel::Ti92Plus => Some(&TI92_PLUS),
+        CalculatorModel::TiV200 => Some(&VOYAGE_200),
+        _ => None,
+    }
+}
+
+/// Every key of a model, in the order of the window.
+pub fn all(model: CalculatorModel) -> impl Iterator<Item = &'static TiKey> {
+    let wide = wide_keys(model);
+    let narrow = wide
+        .is_none()
+        .then_some(ALL)
+        .into_iter()
+        .flatten()
+        .flatten();
+    wide.into_iter().flatten().chain(narrow)
+}
+
+/// The key of a model for one of the emulator, or `None` if the model lacks it.
+pub fn find(model: CalculatorModel, mask: KeyMask) -> Option<&'static TiKey> {
+    all(model).find(|key| key.mask == mask)
+}
+
+/// The key of a model that types a character, and the modifier that it needs. `None` if there is
+/// none.
+pub fn key_for(model: CalculatorModel, character: char) -> Option<(KeyMask, Option<Modifier>)> {
     let character = match character {
         '*' => '×',
         '/' => '÷',
@@ -354,21 +551,25 @@ pub fn key_for(character: char) -> Option<(KeyMask, Option<Modifier>)> {
     };
     // ENTER does something, but types nothing.
     let keys = || {
-        MAIN.iter()
-            .flatten()
+        let wide = wide_keys(model).into_iter().flatten().skip(WIDE_CONTROLS);
+        let narrow = (!is_wide(model)).then_some(&MAIN).into_iter().flatten();
+        wide.chain(narrow.flatten())
             .filter(|key| key.mask != KeyMask::ENTER)
     };
     let find = |modifier: Option<Modifier>, has: &dyn Fn(&TiKey) -> bool| {
         keys().find(|key| has(key)).map(|key| (key.mask, modifier))
     };
     let types = |label: Option<Label>, character: char| {
-        matches!(label, Some(Label { face: Face::Text(text), .. })
+        matches!(label, Some(Label { face: Face::Text(text), is_dead: false, .. })
             if text.chars().eq([character]))
     };
+    if character == ' ' && is_wide(model) {
+        return Some((KeyMask::SPACE, None));
+    }
     if character == ' ' || character.is_ascii_alphabetic() {
         let capital = character.to_ascii_uppercase();
         let is_capital = character.is_ascii_uppercase();
-        // X, Y, Z and T have a key of their own.
+        // X, Y, Z and T have a key of their own, and all letters on the wide models.
         let shift = is_capital.then_some(Modifier::Shift);
         let letter = shift.or(Some(Modifier::Alpha));
         return find(shift, &|key| types(Some(key.own), capital))

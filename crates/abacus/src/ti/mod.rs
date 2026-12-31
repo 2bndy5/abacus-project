@@ -379,7 +379,8 @@ impl Ti {
     /// Types a character once those before it are through. Returns `false` if no key has it, or if
     /// too many wait.
     pub fn type_character(&mut self, character: char) -> bool {
-        keys::key_for(character).is_some_and(|(key, modifier)| self.type_key(key, modifier))
+        keys::key_for(self.model(), character)
+            .is_some_and(|(key, modifier)| self.type_key(key, modifier))
     }
 
     /// Taps a key with this modifier, or with none. It waits as typed characters do. Returns
