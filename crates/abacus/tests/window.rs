@@ -5193,3 +5193,69 @@ fn a_phone_on_its_side_has_room_for_the_input() {
         assert!(input.bottom() <= preview.top() + 0.5 && preview.bottom() <= bottom);
     }
 }
+
+#[test]
+fn a_click_during_a_calculation_brings_back_its_own_line() {
+    let mut window = repl("");
+    let settings = Settings {
+        history_limit: 2,
+        ..Settings::default()
+    };
+    act(&mut window, Action::Change(settings));
+    type_in(&mut window, "1+1=");
+    type_in(&mut window, "2+2=");
+    type_in(&mut window, &slow_line());
+    let place = window.get_by_label("2+2 = 4").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos: place,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    window.event(Event::PointerMoved(place));
+    window.event(button(true));
+    window.step();
+    // The new answer pushes the oldest line out of the history before the click counts.
+    let events = [Event::Text("=".into()), button(false)];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert!(window.query_by_label("1+1 = 2").is_none());
+    assert_eq!(repl_lines(&window), ["2+2", &slow_line()]);
+    assert_eq!(line(&window), "2+2");
+}
+
+#[test]
+fn a_key_opens_the_menu_of_a_line_that_was_scrolled_away() {
+    let mut window = repl("");
+    for number in 0..15 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    for _ in 0..15 {
+        press(&mut window, Key::ArrowUp);
+    }
+    for _ in 0..5 {
+        press(&mut window, Key::PageDown);
+    }
+    assert!(window.query_by_label("0+1 = 1").is_none());
+    window.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    settle(&mut window);
+    window.get_by_label("0+1 = 1");
+    window.get_by_label("Copy line");
+}
+
+#[test]
+fn the_list_stays_out_of_the_input_in_a_low_window() {
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    for number in 1..6 {
+        type_in(&mut window, &format!("{number}+1="));
+    }
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 100.0)));
+    settle(&mut window);
+    let input = window.get_by_label("Calculation").rect();
+    if let Some(pair) = window.query_by_label("5+1 = 6") {
+        assert!(pair.rect().bottom() <= input.top(), "{:?}", pair.rect());
+    }
+}

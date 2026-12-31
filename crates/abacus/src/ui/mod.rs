@@ -255,6 +255,8 @@ pub struct App {
     field: Option<(Field, Line)>,
     /// What was pressed or typed while an answer was about to come.
     held: VecDeque<Command>,
+    /// How many entries had left the full history when `held` was last looked at.
+    trimmed: usize,
     ti: TiMode,
     hp: HpMode,
     address: Address,
@@ -322,6 +324,7 @@ impl App {
             view: View::default(),
             field: None,
             held: VecDeque::new(),
+            trimmed: 0,
             ti: TiMode::default(),
             hp: HpMode::default(),
             address: Address::default(),
@@ -493,6 +496,7 @@ impl App {
     /// unless some is waiting already.
     fn catch_up(&mut self, ctx: &Context, new: Vec<Command>) {
         let now = ctx.input(|input| input.time);
+        self.move_held();
         for command in new {
             if command == Command::Act(Action::Edit(Edit::Clear)) {
                 self.held.clear();
@@ -514,7 +518,11 @@ impl App {
                 self.follow(ctx, command);
             }
         }
-        while let Some(command) = self.held.pop_front() {
+        loop {
+            self.move_held();
+            let Some(command) = self.held.pop_front() else {
+                break;
+            };
             let is_held = match command.waits_for() {
                 WaitsFor::Nothing => false,
                 WaitsFor::Finished => self.session.is_working(),
@@ -526,6 +534,22 @@ impl App {
                 break;
             }
             self.follow(ctx, command);
+        }
+    }
+
+    /// Lets a click that is held still mean its own entry after a full history has moved.
+    fn move_held(&mut self) {
+        let trimmed = self.session.trimmed();
+        let moved = trimmed - std::mem::replace(&mut self.trimmed, trimmed);
+        if moved > 0 {
+            self.held.retain_mut(|command| match command {
+                Command::Act(Action::Recall(index)) => {
+                    let place = index.checked_sub(moved);
+                    *index = place.unwrap_or_default();
+                    place.is_some()
+                }
+                _ => true,
+            });
         }
     }
 

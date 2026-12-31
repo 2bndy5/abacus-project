@@ -81,7 +81,8 @@ impl Repl {
             offset = self.end;
         }
         let stepped = session.stepped();
-        if stepped != self.stepped
+        let wants_menu = wants_menu(ui);
+        if (stepped != self.stepped || wants_menu)
             && let Some(row) = stepped.and_then(|place| self.rows.get(place))
         {
             // The end of a pair that is higher than the list matters more.
@@ -91,7 +92,9 @@ impl Repl {
         offset += self.pages(ui) * 0.9 * self.height;
         let offset = offset.clamp(0.0, self.end);
 
-        let mut area = ScrollArea::vertical().auto_shrink(false);
+        let mut area = ScrollArea::vertical()
+            .auto_shrink(false)
+            .min_scrolled_height(0.0);
         // The area springs back from an offset past the end that it knows. It learns the new one now,
         // so it is scrolled when this frame is drawn once more.
         let is_late = offset > known_end + 0.5;
@@ -100,7 +103,6 @@ impl Repl {
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt("pairs"));
         child.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let wants_menu = wants_menu(ui);
         let rows = &self.rows;
         let shown = area.show_viewport(&mut child, |ui, visible| {
             let size = vec2(ui.available_width(), content.max(rect.height()));
@@ -122,8 +124,9 @@ impl Repl {
                     let response = pair(ui, rect, entry, is_chosen, colors);
                     let is_by_key = wants_menu && (is_chosen || response.has_focus());
                     let chosen = menu(&response, is_by_key, *place, entry, colors);
-                    let step = Command::Act(Action::Step(Step::To(index)));
-                    chosen.or_else(|| response.clicked().then_some(step))
+                    // Without a history, there is only the latest one.
+                    let back = place.map_or(Action::Step(Step::To(index)), Action::Recall);
+                    chosen.or_else(|| response.clicked().then_some(Command::Act(back)))
                 });
                 if pressed.inner.is_some() {
                     // What is typed next goes to the line.

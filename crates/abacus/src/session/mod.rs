@@ -457,6 +457,7 @@ pub struct Session {
     stepped: Option<Stepped>,
     /// How often the finished lines changed.
     revision: u64,
+    trimmed: usize,
     /// The newest is first.
     memory: Vec<Answer>,
     /// What is still to be added to it. The oldest is first.
@@ -499,6 +500,7 @@ impl Default for Session {
             finished: None,
             stepped: None,
             revision: 0,
+            trimmed: 0,
             memory: Vec::new(),
             additions: VecDeque::new(),
             adding_to: None,
@@ -655,6 +657,12 @@ impl Session {
     /// Changes whenever [`Session::pairs`] does.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// How many of the oldest entries had to leave the full history so far. The places of the
+    /// others moved by as many.
+    pub fn trimmed(&self) -> usize {
+        self.trimmed
     }
 
     /// Which of [`Session::pairs`] was brought back to the input.
@@ -1272,6 +1280,7 @@ impl Session {
     fn trim_history(&mut self) {
         let extra = (self.history.len()).saturating_sub(self.settings.history_limit);
         self.history.drain(..extra);
+        self.trimmed += extra;
     }
 
     /// Adds a finished line to the history, unless it is there already as the newest.
