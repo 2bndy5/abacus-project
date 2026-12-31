@@ -5634,3 +5634,78 @@ fn a_composed_word_is_completed_once() {
         assert_eq!(line(&window), "log(5");
     }
 }
+
+#[test]
+fn a_double_click_on_a_name_does_not_reach_the_lines_behind() {
+    let lines = "1+1=2+2=3+3=4+4=5+5=6+6=7+7=8+8=9+9=";
+    for clicks in [2, 3] {
+        let mut window = repl(&format!("{lines}2×si"));
+        let pos = window
+            .get_by_label("sin(x): Sine of an angle")
+            .rect()
+            .center();
+        for _ in 0..clicks {
+            for pressed in [true, false] {
+                window.event(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            // Until the list is gone.
+            window.run_steps(5);
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "2×sin(", "{clicks}");
+    }
+    // The same on a finished line brings it back.
+    let mut window = repl(&format!("{lines}2"));
+    let pos = window.get_by_label("9+9 = 18").rect().center();
+    for pressed in [true, false, true, false] {
+        window.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "9+9");
+
+    let mut window = Harness::builder()
+        .with_size(vec2(360.0, 640.0))
+        // As fast as real taps.
+        .with_step_dt(0.01)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
+    act(&mut window, Action::Mode(Mode::Repl));
+    for text in lines.split_inclusive('=') {
+        type_in(&mut window, text);
+    }
+    type_in(&mut window, "co");
+    let row = window.get_by_label("cos(x): Cosine of an angle");
+    let pos = row.rect().center();
+    let touch = |phase| Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for _ in 0..2 {
+        window.event(button(true));
+        window.event(touch(TouchPhase::Start));
+        window.event(button(false));
+        window.event(touch(TouchPhase::End));
+        window.run_steps(5);
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "cos(");
+}

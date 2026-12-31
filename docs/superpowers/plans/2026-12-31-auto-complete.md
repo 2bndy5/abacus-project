@@ -37,7 +37,7 @@
 2. **One row for each entry**, with the help at the right in grey, shortened with `…` if there is no room.
 3. **It stays closed** in the middle of a name.
 4. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`.
-5. **A constant before a number** gets `×`, since `pi30` would be another name.
+5. **A constant before a number or a bracket** gets `×`, since `pi30` would be another name, and `ans(1)` a function.
 
 ## Choices that follow from the decisions
 

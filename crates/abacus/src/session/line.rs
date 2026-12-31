@@ -330,7 +330,8 @@ impl Line {
         // From here on, the cursor is after what was replaced.
         self.select(end, end);
         let Some(function) = Builtin::ALL.iter().find(|function| function.name() == name) else {
-            let joins = self.text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
+            let joins =
+                self.text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '(');
             let times = if joins { "×" } else { "" };
             self.replace(range, &format!("{name}{times}"));
             return;
