@@ -23,24 +23,35 @@
 - "The checks" are: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy -p abacus-app --target wasm32-unknown-unknown -- -D warnings`, `cargo test --no-fail-fast -- --color=always --skip pictures`.
 - Before Task 1, run `cargo test -p abacus-app --test window pictures` and note which pictures fail already. Never renew those.
 
-## Choices for the owner to check
+## Decisions of the owner
 
-The spec left these open, or this plan differs from it:
+1. **The list needs two letters.** So `e` is never listed, since it is only one.
+2. **Up and Down move in an open list.** Escape closes it. Only typing opens it: not going back to a line, clicking, or moving the cursor.
+3. **The chosen entry shows the sign of the Tab key**, an arrow to a bar. The first entry is chosen from the start.
+4. **A setting turns the list off**, "Suggest names in the REPL". Tab then still completes with the first match.
+5. **A constant shows its value** where a function shows its arguments: `pi = 3.14159…`, `ans = 1/2`. So it cannot be taken for a function whose arguments are missing. The list therefore also opens at a complete `pi` or `ans`.
 
-1. **Only typing opens the list.** Bringing back a line with Up, clicking, or moving the cursor does not. So Up and Down still go through the earlier lines, unless a name is being typed.
-2. **The first entry is chosen from the start**, so Tab accepts at once. Up and Down go around at the ends.
-3. **Order:** the exact name, then names that start with the letters, then those that contain them. `sin` gives sin, sinh, asin, asinh. Capital letters count as small ones, so `Sin` offers `sin`.
-4. **One row for each entry**, with the help at the right in grey, shortened with `…` if there is no room. The sketch in the spec also had an entry of two rows, but then three of them would not fit above a phone's keyboard.
-5. **It stays closed** if the only match is a constant that is already complete (`pi`), after a number's `e` (`2e`, which may become `2e3`), and in the middle of a name.
-6. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`, as the key `mod` does with the item before it.
-7. **A constant before a number** gets `×`: `p|30` becomes `pi×|30`, since `pi30` would be another name.
-8. **No setting** to turn it off. Escape closes the list until the next letter.
+## Choices of this plan, which the owner saw
+
+1. **Order:** the exact name, then names that start with the letters, then those that contain them. `sin` gives sin, sinh, asin, asinh. Capital letters count as small ones.
+2. **One row for each entry**, with the help at the right in grey, shortened with `…` if there is no room.
+3. **It stays closed** in the middle of a name.
+4. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`.
+5. **A constant before a number** gets `×`, since `pi30` would be another name.
+
+## Choices that follow from the decisions
+
+1. With a single entry there is nothing to choose, so Up and Down go through the earlier lines: `2+pi` and Up works as before.
+2. Tab completes only what it would change. After a complete `pi`, it moves the focus as usual, and the entry has no sign of the key.
+3. Where the list has no room, Tab completes with the first match too, as with the setting turned off.
+4. With fingers, there is no sign of the key.
+5. The value of `ans` is the text that its answer already has, so nothing is calculated for the list. Without one, it is just `ans`.
 
 ## Review Focus
 
 1. **Phones that compose words.** The letters arrive as a selection, not before the cursor (tried: `lo` is the selection 0 to 2). The list must open all the same, and after accepting, the keyboard must not send the letters again. (Tasks 2 and 4)
 2. Enter with the list open, also right after a letter, calculates what is typed. (Task 3)
-3. Up after a finished name: `2+pi` and Up goes to an earlier line. `2+si` and Up chooses. (Task 3)
+3. `2+pi` and Up goes to an earlier line, since there is nothing to choose. `2+si` and Up chooses. (Task 3)
 4. `=` and then letters and Tab before the answer is there: Tab completes the new line, not the finished one. (Task 3)
 5. The list opens, closes and gets shorter while a finger scrolls it, or a menu opens above it: nothing is accepted that was not on the screen. (Task 3)
 
@@ -93,11 +104,11 @@ pub(super) fn letters(&self) -> Option<&str>
 | `mo\|7` | mod | `mod(7,\|` |
 | `mo\|(7,3)` | mod | `mod(7,3)\|` |
 | `2p\|` | pi | `2pi\|` |
-| `p\|30` | pi | `pi×\|30` |
+| `pi\|30` | pi | `pi×\|30` |
 | `Si\|` | sin | `sin(\|` |
 | `2+[lo]` (selected) | log | `2+log(\|` |
 
-  - `letters_that_may_become_a_name`: there for `lo|`, `2lo|`, `2+[lo]`, `x+Si|`; none for an empty line, `2|`, `2e|`, `l|o`, `lo|x`, `lo |`, `(|`, `π|`.
+  - `letters_that_may_become_a_name`: there for `lo|`, `2lo|`, `2+[lo]`, `x+Si|`; none for an empty line, `2|`, `l|`, `2e|`, `l|o`, `lo|x`, `lo |`, `(|`, `π|`.
 
 - [ ] **Step 2: Run them.** `cargo test -p abacus-app --test session name`. Expected: FAIL to compile, since `Edit::Complete` is missing.
 
@@ -120,8 +131,10 @@ pub(super) fn letters(&self) -> Option<&str>
 pub struct Suggestion {
     /// The name.
     pub name: &'static str,
-    /// The ways to write it.
+    /// The ways to write a function. A constant has none.
     pub forms: &'static [&'static str],
+    /// What a constant is, as a decimal or as its answer was shown.
+    pub value: Option<String>,
     /// What it means.
     pub help: &'static str,
 }
@@ -129,13 +142,17 @@ pub struct Suggestion {
 /// What can complete the name that is being typed in the REPL, the best first.
 pub fn suggestions(&self) -> Vec<Suggestion>
 
+/// The best suggestion, if completing it would change the line.
+pub fn completion(&self) -> Option<&'static str>
+
 /// Closes the suggestions until something is typed.
 Action::CloseSuggestions
 ```
 
 - [ ] **Step 1: Write the failing tests.**
-  - `names_are_suggested_in_order`: `sin` gives `sin, sinh, asin, asinh`; `lo` gives `log, floor`; `a` starts with `ans` if there is an answer, and never has it without one; `SI` gives the same names as `si`; `xyz` gives none. The help of `ans` is "The last answer", its form `ans`.
-  - `a_complete_constant_needs_no_suggestion`: none for `pi` and `ans`. For `sin` there are some, since it has no bracket yet.
+  - `names_are_suggested_in_order`: `sin` gives `sin, sinh, asin, asinh`; `lo` gives `log, floor`; `an` starts with `ans` if there is an answer, and never has it without one; `SI` gives the same names as `si`; `xyz` gives none. The help of `ans` is "The last answer".
+  - `constants_show_their_value`: `pi` has the value `3.14159…` and no forms. After `1/3+1/6=`, `ans` has the value `1/2`. A line that was brought back with an older `ans` shows that one. Functions have no value.
+  - `the_first_name_completes`: `Session::completion()` is `log` for `lo`, and none for `pi`, `ans` and `xyz`. For `sin` it is `sin`, since the bracket is missing.
   - `only_typing_opens_the_suggestions`: there after `Insert("lo")`, and after Backspace in `log(`. None after `Action::Step(Older)` to a line that ends in a name, after `Edit::Select`, after `=`, after a change of mode and back, after `Edit::Complete`, in standard mode, and after `CloseSuggestions` until the next letter or Backspace.
   - `suggestions_come_while_a_word_is_composed`: `Edit::Write { text: "2+lo", anchor: 2, cursor: 4 }` gives `log, floor`, and completing `log` leaves `2+log(` with the cursor at the end and nothing selected.
 
@@ -164,6 +181,8 @@ impl Complete {
     pub fn show(&mut self, ui: &mut Ui, above: Rect, session: &Session, colors: &Colors) -> Option<Command>;
     /// Whether it was on the screen in the last frame.
     pub fn is_open(&self) -> bool;
+    /// Whether it was there with more than one entry.
+    pub fn has_choice(&self) -> bool;
 }
 
 /// Completes the name with the chosen entry.
@@ -173,26 +192,29 @@ Command::Choose { is_next: bool }
 ```
 
 - [ ] **Step 1: Write the failing tests** in `tests/window.rs`.
-  - `a_name_completes_with_tab`: `2×lo`, Tab gives `2×log(`; the line still has the focus, and typing goes on there. Without a list, Tab moves the focus as before.
+  - `a_name_completes_with_tab`: `2×lo`, Tab gives `2×log(`; the line still has the focus, and typing goes on there. Without a match, and after `pi`, Tab moves the focus as before.
   - `the_arrows_choose_a_name`: `sin`, Down, Tab gives `sinh(`. Up from the first entry goes to the last. When the letters change, the first is chosen again.
   - `enter_calculates_with_the_list_open`: `ln(1)+si` and Enter shows a mistake and keeps the line; `5+pi` and Enter makes a pair. Letters and Enter in the same frame do the same.
   - `escape_closes_the_list_first`: the first Escape keeps the line, the second clears it.
   - `the_arrows_go_through_lines_without_a_list`: after `1+1=`, `2+pi` and Up brings back `1+1`. After Enter with the list open, Up in the same frame also goes to the earlier line.
   - `a_name_completes_by_click_and_by_touch`: both accept, the line keeps the focus, and in `phone()` the keyboard stays wanted (`output.ime` is there).
   - `names_wait_for_the_answer`: the slow line of `slow_line()`, `=`, `si` and Tab in one frame give a pair and the line `sin(`.
-  - `the_list_needs_room`: at most half of the height above the input, closed where three entries do not fit, and closed while a menu is open. Ten matches in a low window scroll, and Down keeps the chosen one visible.
+  - `the_list_can_be_turned_off`: with `suggests: false` there is no list, `lo` and Tab gives `log(`, Up goes to an earlier line, and Escape clears. The setting is in the settings as "Suggest names", and is kept in the saved file. A file without it has it on.
+  - `the_list_needs_room`: at most half of the height above the input, closed where three entries do not fit, and closed while a menu is open. Five matches where only three fit scroll, and Down keeps the chosen one visible.
 
 - [ ] **Step 2: Run them.** Expected: FAIL.
 
 - [ ] **Step 3: Implement.**
   - An `egui::Area` in `Order::Foreground`, not a `Popup`, since a popup would take the keys. It is as wide as the input, up to 420 points, and its bottom is at the line above the input. Rows are 32 points high: the forms in 14 points at the left, the help in 13 points and `colors.dim` at the right.
+  - `Settings::suggests: bool`, on by default. No new version of the file, since an older Abacus skips it.
+  - The sign of the Tab key is drawn with lines at the right end of the chosen row: a new icon would change `abacus-icons` too.
   - A row is a button named `log(x), log(x, b): Logarithm, base 10 or base b` for screen readers. Pressing it returns `Edit::Complete` with its own name, so that it does not matter if the list changes meanwhile.
-  - `type_keys` turns Tab, Up, Down and Escape into the commands above only while `is_open()`. `Accept` and `Choose` wait like other typing does, and look at `suggestions()` when it is their turn: without any, `Accept` does nothing and `Choose` becomes a step through the lines.
+  - `type_keys` turns Tab, Up, Down and Escape into the commands above. Tab does so while there is a `completion()`, Up and Down while `has_choice()`, Escape while `is_open()`. `Accept` and `Choose` wait like other typing does, and look at `suggestions()` when it is their turn: without any, `Accept` does nothing and `Choose` becomes a step through the lines.
   - egui moves the focus on Tab before the app sees it, unless the text field asks for the key. `display::Look` gets `keeps_tab: bool` for `TextEdit::lock_focus`.
 
 - [ ] **Step 4: Run them again.** Expected: PASS.
 
-- [ ] **Step 5: Pictures.** `2×lo` with two pairs above, dark and light, and `s` in `phone()` with `set_visible(Some(0.0..=380.0))`. Look at each: the chosen entry can be told apart, no text is cut off without `…`, and it looks like the app's own menus.
+- [ ] **Step 5: Pictures.** `2×lo` with two pairs above, dark and light, and `co` in `phone()` with `set_visible(Some(0.0..=380.0))`. Look at each: the chosen entry can be told apart, no text is cut off without `…`, and it looks like the app's own menus.
 
 - [ ] **Step 6: Commit:** `feat(abacus-app): suggest names in the REPL`
 
