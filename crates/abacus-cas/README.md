@@ -50,6 +50,8 @@ value:** `sin(x)^2 + cos(x)^2` is not equal to `1` until it is simplified.
 - `2e3` is 2000, and `2e` is 2 times the constant `e`.
 - Functions: `sqrt cbrt root(x,n) abs sign floor ceil mod gcd lcm exp ln log(x) log(x,base) sin cos
   tan sec csc cot asin acos atan sinh cosh tanh asinh acosh atanh`.
+- `Builtin::ALL` and `Constant::ALL` list all names. With the `help` feature, `forms` and `help` say how
+  each is written and what it does.
 - `root(x,n)` is `x^(1/n)`. The degree can be any number except 0, so `root(8,1/2)` is 64.
 
 ## Decimal results
@@ -82,6 +84,8 @@ For a Pico:
 ```toml
 abacus-cas = { version = "0.1", default-features = false }
 ```
+
+This also leaves out the `help` feature, which small devices rarely need. It is on by default.
 
 Start from `Limits::SMALL` there. The firmware must supply an allocator. The library builds for both
 Picos, but it has not been run on one: its speed and memory use there are unknown.
