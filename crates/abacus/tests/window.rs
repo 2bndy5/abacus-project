@@ -239,6 +239,13 @@ fn the_key_counts_the_open_brackets() {
         type_in(&mut window, "))");
         assert_eq!(line(&window), "((1))", "{mode:?}");
         assert_eq!(count_on_the_key(&window), None, "{mode:?}");
+        // Inside of the brackets, both are closed too.
+        press(&mut window, Key::ArrowLeft);
+        press(&mut window, Key::ArrowLeft);
+        assert_eq!(count_on_the_key(&window), None, "{mode:?}");
+        assert!(is_disabled(&window, "Close bracket"), "{mode:?}");
+        type_in(&mut window, ")");
+        assert_eq!(line(&window), "((1))", "{mode:?}");
     }
 }
 

@@ -65,9 +65,15 @@ fn a_closing_bracket_needs_an_open_one_before_it() {
         ("|(2", "|(2"),
         ("(2|", "(2)|"),
         ("sin((2)|", "sin((2))|"),
-        // The first one is in the wrong place, and is removed next.
-        ("(2+3|×4)", "(2+3)|×4)"),
         ("([2+3]", "()|"),
+        // It would leave the one after it without a partner.
+        ("9×sin(6|)-36", "9×sin(6|)-36"),
+        ("(2+3|×4)", "(2+3|×4)"),
+        ("(1|+(2)", "(1)|+(2)"),
+        ("((1|)", "((1)|)"),
+        ("(1|))+(2", "(1|))+(2"),
+        // The selected one goes away.
+        ("(2[+3)]", "(2)|"),
     ] {
         assert_eq!(after_edit(before, &Close), after, "{before}");
     }
@@ -78,6 +84,22 @@ fn a_closing_bracket_needs_an_open_one_before_it() {
     // Pasted text stays as it is, and `=` tells what is wrong with it.
     assert_eq!(after_edit("|", &insert("2)")), "2)|");
     assert_eq!(after_edit("|", &insert(")")), ")|");
+}
+
+#[test]
+fn a_bracket_that_is_closed_later_is_not_open() {
+    for (before, count) in [
+        ("9×sin(6|)-36", 0),
+        ("sin(|", 1),
+        ("((1|)", 1),
+        ("((1|", 2),
+        ("(1|+(2", 1),
+        ("(1|)+(2", 0),
+        ("(1|))", 0),
+        ("|(1", 0),
+    ] {
+        assert_eq!(line(before).open_brackets(), count, "{before}");
+    }
 }
 
 #[test]

@@ -94,9 +94,11 @@ impl Line {
         (self.anchor, self.cursor)
     }
 
-    /// How many brackets are open at the cursor.
+    /// How many brackets are open at the cursor, without those that are closed after it.
     pub fn open_brackets(&self) -> usize {
-        open_brackets(&self.text[..self.selected().start])
+        let selected = self.selected();
+        let open = open_brackets(&self.text[..selected.start]);
+        open.saturating_sub(count_brackets(&self.text[selected.end..]).0)
     }
 
     /// Whether the number at the cursor already has a decimal point.
@@ -489,13 +491,19 @@ impl Items {
 
 /// How many brackets are still open at the end.
 pub(super) fn open_brackets(text: &str) -> usize {
-    tokens(text)
-        .iter()
-        .fold(0, |open: usize, (kind, _)| match kind {
-            Kind::Open => open + 1,
-            Kind::Close => open.saturating_sub(1),
-            _ => open,
-        })
+    count_brackets(text).1
+}
+
+/// How many brackets close one from before the text, and how many are still open at its end.
+fn count_brackets(text: &str) -> (usize, usize) {
+    let tokens = tokens(text);
+    let kinds = tokens.iter().map(|(kind, _)| kind);
+    kinds.fold((0, 0), |(closed, open), kind| match kind {
+        Kind::Open => (closed, open + 1),
+        Kind::Close if open == 0 => (closed + 1, 0),
+        Kind::Close => (closed, open - 1),
+        _ => (closed, open),
+    })
 }
 
 /// The names in a line, and where they are.
