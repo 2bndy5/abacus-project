@@ -217,7 +217,7 @@ pub fn is_handle_held(ctx: &Context) -> bool {
 
 /// Shows a handle below the cursor of the line, over everything else. Returns where it was dragged.
 pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
-    const RADIUS: f32 = 9.0;
+    const RADIUS: f32 = 8.0;
     /// How far its center is below the text.
     const BELOW: f32 = 12.0;
     /// How close to the edge of the line it scrolls, and how many seconds each character takes.
@@ -247,11 +247,11 @@ pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
     let shown = area.show(ctx, |ui| {
         ui.allocate_exact_size(size, egui::Sense::hover());
         let center = pos2(caret.center().x, top + BELOW);
-        let color = colors.accent[0];
-        let stem = Stroke::new(2.0, color);
+        // A hollow ring in the color of the cursor, like the one of Windows.
+        let outline = Stroke::new(1.5, colors.text);
         ui.painter()
-            .line_segment([pos2(center.x, caret.bottom()), center], stem);
-        ui.painter().circle_filled(center, RADIUS, color);
+            .line_segment([pos2(center.x, caret.bottom()), center], outline);
+        ui.painter().circle(center, RADIUS, colors.panel, outline);
         ui.interact(place, handle_id(), egui::Sense::drag())
     });
     let response = shown.inner;
