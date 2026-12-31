@@ -8,8 +8,8 @@ use proptest::prelude::*;
 
 fn text() -> impl Strategy<Value = String> {
     let parts = vec![
-        "1", "2.5", "3e-4", "x", "e", "pi", "sin(", "√", "π", "−", "é", "+", "-", "×", "÷", "^",
-        "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}",
+        "1", "2.5", "3e-4", "x", "e", "pi", "lo", "sin(", "√", "π", "−", "é", "+", "-", "×", "÷",
+        "^", "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}",
     ];
     let part = proptest::sample::select(parts);
     proptest::collection::vec(part, 0..12).prop_map(|parts| parts.concat())
@@ -22,6 +22,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => (text(), 0..40usize, 0..40usize)
             .prop_map(|(text, anchor, cursor)| Write { text, anchor, cursor }),
         1 => proptest::sample::select(vec![Call("sin"), Call("√"), CallWith("mod")]),
+        2 => proptest::sample::select(vec![Complete("log"), Complete("mod"), Complete("pi")]),
         4 => proptest::sample::select(vec![
             Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Close,
         ]),

@@ -85,7 +85,7 @@ Edit::Complete(&'static str)
 
 /// The letters before the cursor that may become a name. While a phone composes a word, it is
 /// selected, so the end of the selection counts as the cursor.
-pub(super) fn letters(&self) -> Option<&str>
+pub fn letters(&self) -> Option<&str>
 ```
 
 - [ ] **Step 1: Write the failing tests.**
@@ -103,7 +103,7 @@ pub(super) fn letters(&self) -> Option<&str>
 | `lo\|+1` | log | `log(\|+1` |
 | `mo\|7` | mod | `mod(7,\|` |
 | `mo\|(7,3)` | mod | `mod(7,3)\|` |
-| `2p\|` | pi | `2pi\|` |
+| `2an\|` | ans | `2ans\|` |
 | `pi\|30` | pi | `pi×\|30` |
 | `Si\|` | sin | `sin(\|` |
 | `2+[lo]` (selected) | log | `2+log(\|` |

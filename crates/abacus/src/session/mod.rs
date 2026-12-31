@@ -1378,7 +1378,8 @@ impl Session {
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
             Edit::Name(_) | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
-            Edit::Exponent
+            Edit::Complete(_)
+            | Edit::Exponent
             | Edit::Backspace
             | Edit::Delete
             | Edit::Select { .. }

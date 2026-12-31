@@ -1702,3 +1702,50 @@ fn a_line_of_the_converter_can_be_finished_again() {
     keys.type_in("=");
     assert_eq!((keys.line(), pairs(&keys)), ("", vec![pair("5", "5")]));
 }
+
+#[test]
+fn a_name_is_completed() {
+    for (before, name, after) in [
+        ("2×lo|", "log", "2×log(|"),
+        ("lo|30", "log", "log(30)|"),
+        ("lo|30^2", "log", "log(30)|^2"),
+        ("lo|(1+2)", "log", "log(1+2)|"),
+        ("lo|(1+2", "log", "log(|1+2"),
+        ("sq|√4+1", "sqrt", "sqrt(√4)|+1"),
+        ("si|√(4)", "sin", "sin(√(4))|"),
+        ("lo|+1", "log", "log(|+1"),
+        ("lo| 30", "log", "log(| 30"),
+        ("mo|7", "mod", "mod(7,|"),
+        ("mo|(7,3)", "mod", "mod(7,3)|"),
+        ("2an|", "ans", "2ans|"),
+        ("pi|30", "pi", "pi×|30"),
+        ("an|", "ans", "ans|"),
+        ("Si|", "sin", "sin(|"),
+        ("2+[lo]", "log", "2+log(|"),
+        ("2+|", "log", "2+|"),
+    ] {
+        assert_eq!(after_edit(before, &Complete(name)), after, "{before}");
+    }
+}
+
+#[test]
+fn letters_that_may_become_a_name() {
+    for (line, letters) in [
+        ("lo|", Some("lo")),
+        ("2lo|", Some("lo")),
+        ("2+[lo]", Some("lo")),
+        ("x+Si|", Some("Si")),
+        ("lo|30", Some("lo")),
+        ("|", None),
+        ("2|", None),
+        ("l|", None),
+        ("2e|", None),
+        ("lo|g", None),
+        ("lo|_", None),
+        ("lo |", None),
+        ("lo(|", None),
+        ("π|", None),
+    ] {
+        assert_eq!(self::line(line).letters(), letters, "{line}");
+    }
+}
