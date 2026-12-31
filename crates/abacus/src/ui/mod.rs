@@ -1057,6 +1057,7 @@ fn shortcut(key: Key, modifiers: Modifiers, mode: Mode) -> Option<Command> {
             Key::Num6,
             Key::Num7,
             Key::Num8,
+            Key::Num9,
         ];
         let index = digits.iter().position(|&digit| digit == key)?;
         Action::Mode(MODES[index])
@@ -1748,7 +1749,7 @@ impl App {
 }
 
 /// The modes in the order of the menu, and of Alt with a digit.
-const MODES: [Mode; 8] = [
+const MODES: [Mode; 9] = [
     Mode::Standard,
     Mode::Scientific,
     Mode::Graphing,
@@ -1757,6 +1758,7 @@ const MODES: [Mode; 8] = [
     Mode::Converter,
     Mode::TiCalculator,
     Mode::HpCalculator,
+    Mode::Repl,
 ];
 
 fn mode_name(mode: Mode) -> &'static str {

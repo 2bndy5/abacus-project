@@ -819,7 +819,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:10", "version:1099", 1);
+    let newer = text.replacen("version:11", "version:1099", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -1106,8 +1106,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:10", "version:1099", [false, false]),
-        ("version:10", "version:\"four\"", [false, false]),
+        ("version:11", "version:1099", [false, false]),
+        ("version:11", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),
@@ -1599,4 +1599,32 @@ fn steps_do_nothing_elsewhere() {
     assert_eq!(keys.line(), "1+1");
     keys.act(Action::Mode(Mode::Repl));
     assert_eq!(steps(&mut keys, &[Newer]), ["1+1"]);
+}
+
+#[test]
+fn the_repl_is_saved() {
+    let mut keys = repl("1+1=1÷0=ans×2");
+    let (session, is_whole) = Session::read(&keys.0.to_text());
+    assert!(is_whole);
+    assert_eq!(session.mode(), Mode::Repl);
+    let back = Keys(session);
+    assert_eq!(pairs(&back), [pair("1+1", "2")]);
+    keys.0 = back.0;
+    keys.type_in("ans+1=");
+    assert_eq!(pairs(&keys)[1], pair("ans+1", "3"));
+}
+
+#[test]
+fn files_of_the_eleventh_version_still_load() {
+    let text = include_str!("saved-11.ron");
+    let (session, is_whole) = Session::read(text);
+    assert!(is_whole && text.starts_with("(version:11,"));
+    assert_eq!(session.mode(), Mode::Repl);
+    assert_eq!((session.history().len(), session.memory().len()), (4, 1));
+    let expected = [
+        pair("1÷3+1÷6", "1/2"),
+        pair("ans×2", "1"),
+        pair("sin(60)", "sqrt(3)/2"),
+    ];
+    assert_eq!(pairs(&Keys(session)), expected);
 }

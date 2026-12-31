@@ -4736,3 +4736,30 @@ fn arrows_go_through_the_lines_of_the_repl() {
     press(&mut window, Key::ArrowUp);
     assert_eq!(line(&window), "3");
 }
+
+#[test]
+fn the_repl_is_a_mode() {
+    let mut window = window();
+    type_in(&mut window, "1+2");
+    let modes = [
+        (Key::Num9, Mode::Repl),
+        (Key::Num8, Mode::HpCalculator),
+        (Key::Num1, Mode::Standard),
+        (Key::Num9, Mode::Repl),
+    ];
+    for (key, mode) in modes {
+        chord(&mut window, Modifiers::ALT, key);
+        assert_eq!(window.state().session().mode(), mode);
+    }
+    assert_eq!(line(&window), "1+2");
+    act(&mut window, Action::Mode(Mode::Standard));
+    // It is the last one.
+    click(&mut window, &["Menu"]);
+    let place = |name| window.get_by_label(name).rect().top();
+    assert!(place("HP calculator") < place("REPL") && place("REPL") < place("Settings"));
+    click(&mut window, &["REPL"]);
+    assert_eq!(window.state().session().mode(), Mode::Repl);
+    click(&mut window, &["Menu", "Settings", "Start with the REPL"]);
+    let settings = window.state().session().settings();
+    assert_eq!(settings.start_mode, Some(Mode::Repl));
+}
