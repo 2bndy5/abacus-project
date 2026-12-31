@@ -461,6 +461,23 @@ fn mistakes_wait_for_equals() {
 }
 
 #[test]
+fn equals_moves_the_cursor_to_the_mistake() {
+    let mut keys = Keys::new();
+    keys.edit(Insert("1÷0+5".into()));
+    keys.edit(Select {
+        anchor: 0,
+        cursor: 0,
+    });
+    keys.act(Action::Equals);
+    let WordShown::Mistake(mistake) = keys.0.words().shown() else {
+        panic!("{:?}", keys.0.words().shown());
+    };
+    let end = mistake.span.clone().unwrap().end;
+    assert!(end > 0 && end < keys.line().len());
+    assert_eq!(keys.0.line().selection(), (end, end));
+}
+
+#[test]
 fn files_of_the_first_version_still_load() {
     let session = Session::from_text(include_str!("saved-1.ron"));
     let lines: Vec<_> = session.history().iter().map(Entry::line).collect();

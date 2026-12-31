@@ -616,6 +616,17 @@ fn second_functions_replace_six_keys() {
 }
 
 #[test]
+fn typing_goes_on_at_the_mistake() {
+    let mut window = scientific();
+    for key in ["2", "+", "f", "(", "3", ")", "=", "*"] {
+        window.event(Event::Text(key.into()));
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "2+f×(3)");
+    assert!(!is_final(&window));
+}
+
+#[test]
 fn the_menus_type_functions() {
     let mut window = scientific();
     for (switches, names) in [

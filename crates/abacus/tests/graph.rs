@@ -146,6 +146,12 @@ fn half_typed_lines_keep_their_last_curve() {
         keys.0.act(Action::Equals);
         let mistake = keys.graph().mistake(0).unwrap();
         assert!(!mistake.message.is_empty() && mistake.span.is_some());
+        // The cursor is at the mistake, which may be before the end.
+        let end = keys.lines()[0].len();
+        keys.edit(Edit::Select {
+            anchor: end,
+            cursor: end,
+        });
         keys.edit(Edit::Backspace);
         assert!(!keys.graph().lines()[0].is_old());
         assert!(keys.graph().mistake(0).is_none());
@@ -155,6 +161,49 @@ fn half_typed_lines_keep_their_last_curve() {
     keys.0.act(Action::Equals);
     let line = &keys.graph().lines()[0];
     assert!(line.pieces().is_empty() && keys.graph().mistake(0).is_none() && !line.is_old());
+}
+
+const START: Edit = Edit::Select {
+    anchor: 0,
+    cursor: 0,
+};
+
+#[test]
+fn enter_moves_the_cursor_to_the_mistake() {
+    let mut keys = Keys::new(&["x+f(2)+1"]);
+    keys.edit(START);
+    keys.0.act(Action::Equals);
+    let end = keys.graph().mistake(0).unwrap().span.clone().unwrap().end;
+    assert!(end > 0 && end < "x+f(2)+1".len());
+    assert_eq!(keys.0.line().selection(), (end, end));
+    // Once for each Enter.
+    keys.edit(START);
+    keys.act(GraphAction::Size([300.0, 300.0]));
+    assert_eq!(keys.0.line().selection(), (0, 0));
+}
+
+#[test]
+fn enter_waits_for_the_mistake() {
+    let mut keys = Keys::new(&["x"]);
+    // The curve is not read yet.
+    keys.0.act(Action::Edit(Edit::Insert("+f(2)+1".into())));
+    keys.0.act(Action::Edit(START));
+    keys.0.act(Action::Equals);
+    assert_eq!(keys.0.line().selection(), (0, 0));
+    keys.settle();
+    let end = keys.graph().mistake(0).unwrap().span.clone().unwrap().end;
+    assert_eq!(keys.0.line().selection(), (end, end));
+}
+
+#[test]
+fn a_late_mistake_leaves_other_curves_alone() {
+    let mut keys = Keys::new(&["f(3)+x", "x"]);
+    keys.0.act(Action::Edit(Edit::Insert("+f(2)+1".into())));
+    keys.0.act(Action::Equals);
+    keys.0.act(Action::Graph(GraphAction::Choose(0)));
+    keys.0.act(Action::Edit(START));
+    keys.settle();
+    assert_eq!(keys.0.line().selection(), (0, 0));
 }
 
 #[test]

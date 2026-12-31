@@ -150,8 +150,13 @@ impl Words {
         }
         self.closed = None;
         self.show(true);
-        let WordShown::Final(answer) = &self.shown else {
-            return None;
+        let answer = match &self.shown {
+            WordShown::Final(answer) => answer,
+            WordShown::Mistake(mistake) => {
+                self.line.go_to(mistake);
+                return None;
+            }
+            _ => return None,
         };
         self.is_done = true;
         self.latest = Some(answer.word.exact());

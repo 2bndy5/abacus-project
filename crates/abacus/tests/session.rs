@@ -464,6 +464,53 @@ fn unfinished_lines_are_only_mistakes_after_equals() {
 }
 
 #[test]
+fn equals_moves_the_cursor_to_the_mistake() {
+    for (typed, marked) in [
+        ("1÷0+5", "1÷0|+5"),
+        ("2é+3", "2é|+3"),
+        ("π+f(2)", "π+f|(2)"),
+        ("2+", "2+|"),
+        ("sin(", "sin(|"),
+    ] {
+        let mut keys = Keys::default();
+        keys.act(Action::Edit(insert(typed)));
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: 0,
+        }));
+        keys.type_in("=");
+        let (_, span) = keys.mistake();
+        let cursor = marked.find('|').unwrap();
+        assert_eq!(span.unwrap().end, cursor, "{typed}");
+        assert_eq!(keys.0.line().selection(), (cursor, cursor), "{typed}");
+        assert_eq!(keys.line(), typed);
+    }
+}
+
+#[test]
+fn an_answer_leaves_the_cursor_alone() {
+    let mut keys = keys("1+2");
+    keys.act(Action::Edit(Select {
+        anchor: 1,
+        cursor: 1,
+    }));
+    keys.type_in("=");
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    assert_eq!(keys.0.line().selection(), (1, 1));
+}
+
+#[test]
+fn a_late_mistake_leaves_the_cursor_alone() {
+    let mut session = Session::default();
+    session.act(Action::Edit(insert("1÷0+5")));
+    let late = session.act(Action::Equals).unwrap();
+    session.act(Action::Edit(insert("6")));
+    session.finish(calculate(&late));
+    let end = session.line().text().len();
+    assert_eq!(session.line().selection(), (end, end));
+}
+
+#[test]
 fn late_answers_are_ignored() {
     let mut session = Session::default();
     let mut act = |action| session.act(action);

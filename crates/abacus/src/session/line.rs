@@ -1,5 +1,6 @@
 //! The line that is being typed.
 
+use super::Mistake;
 use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
@@ -228,6 +229,13 @@ impl Line {
     fn select(&mut self, anchor: usize, cursor: usize) {
         self.anchor = self.text.floor_char_boundary(anchor);
         self.cursor = self.text.floor_char_boundary(cursor);
+    }
+
+    /// Moves the cursor to what is wrong. Nothing is selected, or typing would remove it.
+    pub(super) fn go_to(&mut self, mistake: &Mistake) {
+        if let Some(span) = &mistake.span {
+            self.select(span.end, span.end);
+        }
     }
 
     /// Replaces part of the text. The cursor goes to the end of the new text, or stays with what

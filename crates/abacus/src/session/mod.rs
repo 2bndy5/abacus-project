@@ -1168,7 +1168,12 @@ impl Session {
                 Shown::Final(answer)
             }
             Ok(answer) => Shown::Preview(answer),
-            Err(mistake) if is_final => Shown::Mistake(mistake),
+            Err(mistake) if is_final => {
+                if is_new {
+                    self.line.go_to(&mistake);
+                }
+                Shown::Mistake(mistake)
+            }
             Err(_) => Shown::Nothing,
         };
     }

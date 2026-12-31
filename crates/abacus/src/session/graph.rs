@@ -238,6 +238,8 @@ struct Pointing {
 pub struct Graph {
     lines: Vec<GraphLine>,
     chosen: usize,
+    /// The line where Enter was pressed, until the cursor went to its mistake.
+    entered: Option<u64>,
     view: Plane,
     /// The number of the newest job or line.
     newest: u64,
@@ -265,6 +267,7 @@ impl Default for Graph {
         Self {
             lines: vec![GraphLine::new(0, "", 0)],
             chosen: 0,
+            entered: None,
             view: first_view([320.0; 2]),
             newest: 0,
             needs_draw: true,
@@ -501,6 +504,8 @@ impl Graph {
     }
 
     pub(super) fn edit(&mut self, edit: &Edit) {
+        // The cursor stays where it is used.
+        self.entered = None;
         let line = &mut self.lines[self.chosen];
         let before = line.text().to_string();
         line.line.edit(edit);
@@ -519,6 +524,18 @@ impl Graph {
 
     pub(super) fn enter(&mut self) {
         self.lines[self.chosen].is_entered = true;
+        self.entered = Some(self.chosen_id());
+        self.go_to_mistake();
+    }
+
+    /// Moves the cursor to the mistake after Enter, once it is known.
+    fn go_to_mistake(&mut self) {
+        if self.entered != Some(self.chosen_id()) {
+            self.entered = None;
+        } else if let Some(mistake) = self.mistake(self.chosen).cloned() {
+            self.entered = None;
+            self.lines[self.chosen].line.go_to(&mistake);
+        }
     }
 
     /// Why a line has no curve. The chosen line says so only after Enter.
@@ -1016,6 +1033,7 @@ impl Graph {
     /// Takes what came of a job, as far as it still fits.
     pub(super) fn finish(&mut self, outcome: GraphOutcome) {
         self.take(outcome);
+        self.go_to_mistake();
         self.tidy();
     }
 
