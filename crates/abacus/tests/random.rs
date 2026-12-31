@@ -62,6 +62,7 @@ fn action() -> impl Strategy<Value = Action> {
         2 => proptest::sample::select(vec![Square, Reciprocal, Negate, Backspace, Clear])
             .prop_map(Action::Edit),
         5 => Just(Action::Equals),
+        1 => Just(Action::CloseSuggestions),
         1 => Just(Action::Mode(Mode::TiCalculator)),
         2 => Just(Action::Mode(Mode::Standard)),
         3 => Just(Action::Mode(Mode::Repl)),
@@ -114,6 +115,29 @@ proptest! {
             let (anchor, cursor) = line.selection();
             prop_assert!(line.text().is_char_boundary(anchor), "{line:?} after {edit:?}");
             prop_assert!(line.text().is_char_boundary(cursor), "{line:?} after {edit:?}");
+        }
+    }
+
+    #[test]
+    fn every_suggestion_can_be_accepted(
+        actions in proptest::collection::vec(action(), 0..12),
+        typed in "[a-z]{2}|lo|si|an|pi",
+    ) {
+        let mut session = Session::default();
+        session.act(Action::Mode(Mode::Repl));
+        for action in actions.into_iter().chain([Action::Edit(Insert(typed))]) {
+            if let Some(job) = session.act(action) {
+                session.finish(calculate(&job));
+            }
+        }
+        for one in session.suggestions() {
+            prop_assert!(session.line().letters().is_some());
+            let mut line = session.line().clone();
+            line.edit(&Complete(one.name));
+            prop_assert_eq!(line.text() == session.line().text(), one.is_typed);
+            prop_assert!(line.text().contains(one.name));
+            let (anchor, cursor) = line.selection();
+            prop_assert!(anchor == cursor && line.text().is_char_boundary(cursor));
         }
     }
 

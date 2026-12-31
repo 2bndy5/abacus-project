@@ -33,7 +33,7 @@
 
 ## Choices of this plan, which the owner saw
 
-1. **Order:** the exact name, then names that start with the letters, then those that contain them. `sin` gives sin, sinh, asin, asinh. Capital letters count as small ones.
+1. **Order:** the exact name, then names that start with the letters, then those that contain them, and of equals the shortest. `sin` gives sin, sinh, asin, asinh. Capital letters count as small ones.
 2. **One row for each entry**, with the help at the right in grey, shortened with `…` if there is no room.
 3. **It stays closed** in the middle of a name.
 4. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`.
@@ -137,13 +137,12 @@ pub struct Suggestion {
     pub value: Option<String>,
     /// What it means.
     pub help: &'static str,
+    /// Whether it is there already, so that completing it would change nothing.
+    pub is_typed: bool,
 }
 
 /// What can complete the name that is being typed in the REPL, the best first.
 pub fn suggestions(&self) -> Vec<Suggestion>
-
-/// The best suggestion, if completing it would change the line.
-pub fn completion(&self) -> Option<&'static str>
 
 /// Closes the suggestions until something is typed.
 Action::CloseSuggestions
@@ -152,7 +151,7 @@ Action::CloseSuggestions
 - [ ] **Step 1: Write the failing tests.**
   - `names_are_suggested_in_order`: `sin` gives `sin, sinh, asin, asinh`; `lo` gives `log, floor`; `an` starts with `ans` if there is an answer, and never has it without one; `SI` gives the same names as `si`; `xyz` gives none. The help of `ans` is "The last answer".
   - `constants_show_their_value`: `pi` has the value `3.14159…` and no forms. After `1/3+1/6=`, `ans` has the value `1/2`. A line that was brought back with an older `ans` shows that one. Functions have no value.
-  - `the_first_name_completes`: `Session::completion()` is `log` for `lo`, and none for `pi`, `ans` and `xyz`. For `sin` it is `sin`, since the bracket is missing.
+  - `a_name_that_is_there_needs_no_completion`: `is_typed` is set for `pi` and `ans`, but not for `lo`, and not for `sin`, since the bracket is missing.
   - `only_typing_opens_the_suggestions`: there after `Insert("lo")`, and after Backspace in `log(`. None after `Action::Step(Older)` to a line that ends in a name, after `Edit::Select`, after `=`, after a change of mode and back, after `Edit::Complete`, in standard mode, and after `CloseSuggestions` until the next letter or Backspace.
   - `suggestions_come_while_a_word_is_composed`: `Edit::Write { text: "2+lo", anchor: 2, cursor: 4 }` gives `log, floor`, and completing `log` leaves `2+log(` with the cursor at the end and nothing selected.
 
@@ -209,7 +208,7 @@ Command::Choose { is_next: bool }
   - `Settings::suggests: bool`, on by default. No new version of the file, since an older Abacus skips it.
   - The sign of the Tab key is drawn with lines at the right end of the chosen row: a new icon would change `abacus-icons` too.
   - A row is a button named `log(x), log(x, b): Logarithm, base 10 or base b` for screen readers. Pressing it returns `Edit::Complete` with its own name, so that it does not matter if the list changes meanwhile.
-  - `type_keys` turns Tab, Up, Down and Escape into the commands above. Tab does so while there is a `completion()`, Up and Down while `has_choice()`, Escape while `is_open()`. `Accept` and `Choose` wait like other typing does, and look at `suggestions()` when it is their turn: without any, `Accept` does nothing and `Choose` becomes a step through the lines.
+  - `type_keys` turns Tab, Up, Down and Escape into the commands above. Tab does so while the chosen entry is not `is_typed`, Up and Down while `has_choice()`, Escape while `is_open()`. `Accept` and `Choose` wait like other typing does, and look at `suggestions()` when it is their turn: without any, `Accept` does nothing and `Choose` becomes a step through the lines.
   - egui moves the focus on Tab before the app sees it, unless the text field asks for the key. `display::Look` gets `keeps_tab: bool` for `TextEdit::lock_focus`.
 
 - [ ] **Step 4: Run them again.** Expected: PASS.

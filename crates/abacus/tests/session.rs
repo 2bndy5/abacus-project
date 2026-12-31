@@ -6,7 +6,7 @@ use abacus::session::{
     Action, DecimalText, Fetching, Job, Line, MemoryKey, Mode, Outcome, Session, Settings, Shown,
     Source,
     Step::{self, Newer, Older},
-    Theme, TiPage, Work, Worker, calculate,
+    Suggestion, Theme, TiPage, Work, Worker, calculate,
 };
 use abacus_cas::AngleUnit;
 use std::ops::Range;
@@ -1748,4 +1748,131 @@ fn letters_that_may_become_a_name() {
     ] {
         assert_eq!(self::line(line).letters(), letters, "{line}");
     }
+}
+
+/// The names that are suggested.
+fn names(keys: &Keys) -> Vec<&'static str> {
+    let all = keys.0.suggestions().into_iter();
+    all.map(|suggestion| suggestion.name).collect()
+}
+
+fn suggestion(keys: &Keys, name: &str) -> Suggestion {
+    let mut all = keys.0.suggestions().into_iter();
+    all.find(|suggestion| suggestion.name == name).unwrap()
+}
+
+#[test]
+fn names_are_suggested_in_order() {
+    for (typed, expected) in [
+        ("sin", vec!["sin", "sinh", "asin", "asinh"]),
+        ("SI", vec!["sin", "sign", "sinh", "asin", "asinh"]),
+        ("2×lo", vec!["log", "floor"]),
+        ("pi", vec!["pi"]),
+        ("xyz", vec![]),
+        ("e", vec![]),
+        ("s", vec![]),
+    ] {
+        assert_eq!(names(&repl(typed)), expected, "{typed}");
+    }
+    assert!(!names(&repl("an")).contains(&"ans"));
+    let keys = repl("1+1=an");
+    assert_eq!(names(&keys)[0], "ans");
+    assert_eq!(suggestion(&keys, "ans").help, "The last answer");
+}
+
+#[test]
+fn constants_show_their_value() {
+    let pi = suggestion(&repl("pi"), "pi");
+    assert_eq!(pi.value.as_deref(), Some("3.14159…"));
+    assert!(pi.forms.is_empty());
+    let log = suggestion(&repl("log"), "log");
+    assert_eq!(log.value, None);
+    assert_eq!(log.forms, ["log(x)", "log(x, b)"]);
+
+    let mut keys = repl("1÷3+1÷6=ans+1=ans");
+    assert_eq!(suggestion(&keys, "ans").value.as_deref(), Some("3/2"));
+    // The line that is brought back has the answer before it.
+    keys.act(Action::Step(Step::Older));
+    keys.type_in("+ans");
+    assert_eq!(suggestion(&keys, "ans").value.as_deref(), Some("1/2"));
+}
+
+#[test]
+fn a_name_that_is_there_needs_no_completion() {
+    for (typed, name, is_typed) in [
+        ("pi", "pi", true),
+        ("1+1=ans", "ans", true),
+        ("lo", "log", false),
+        ("sin", "sin", false),
+        ("SIN", "sin", false),
+    ] {
+        assert_eq!(suggestion(&repl(typed), name).is_typed, is_typed, "{typed}");
+    }
+}
+
+#[test]
+fn only_typing_opens_the_suggestions() {
+    let is_open = |keys: &Keys| !names(keys).is_empty();
+    let mut keys = repl("2+pi=lo");
+    assert!(is_open(&keys));
+    keys.act(Action::Step(Step::Older));
+    assert_eq!(keys.line(), "2+pi");
+    assert!(!is_open(&keys));
+
+    for action in [
+        Action::Edit(Select {
+            anchor: 1,
+            cursor: 1,
+        }),
+        Action::Edit(Complete("log")),
+        Action::CloseSuggestions,
+    ] {
+        let mut keys = repl("lo");
+        keys.act(action.clone());
+        assert!(!is_open(&keys), "{action:?}");
+    }
+    let mut keys = repl("lo");
+    keys.act(Action::Mode(Mode::Standard));
+    assert!(!is_open(&keys));
+    keys.act(Action::Mode(Mode::Repl));
+    assert!(!is_open(&keys));
+    keys.act(Action::Edit(insert("g")));
+    assert!(is_open(&keys));
+    keys.act(Action::CloseSuggestions);
+    keys.act(Action::Edit(Backspace));
+    assert!(is_open(&keys));
+
+    // The mistake is shown now.
+    assert!(!is_open(&repl("lo=")));
+    let mut keys = repl("log(");
+    assert!(!is_open(&keys));
+    keys.act(Action::Edit(Backspace));
+    assert!(is_open(&keys));
+
+    let mut keys = Keys::default();
+    keys.type_in("lo");
+    assert!(!is_open(&keys));
+}
+
+#[test]
+fn suggestions_come_while_a_word_is_composed() {
+    let mut keys = repl("2+");
+    let composed = Write {
+        text: "2+lo".into(),
+        anchor: 2,
+        cursor: 4,
+    };
+    keys.act(Action::Edit(composed));
+    assert_eq!(names(&keys), ["log", "floor"]);
+    // The keyboard is done with the word.
+    keys.act(Action::Edit(Select {
+        anchor: 4,
+        cursor: 4,
+    }));
+    assert_eq!(names(&keys), ["log", "floor"]);
+    keys.act(Action::Edit(Select {
+        anchor: 4,
+        cursor: 2,
+    }));
+    assert!(names(&keys).is_empty());
 }
