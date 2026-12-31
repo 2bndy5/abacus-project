@@ -5146,7 +5146,7 @@ fn the_repl_stays_above_the_keyboard() {
         assert!(shown[1].bottom() <= shown[2].top());
     }
     // Nothing would fit there, or it is no keyboard.
-    for visible in [Some(Rangef::new(0.0, 100.0)), None] {
+    for visible in [Some(Rangef::new(0.0, 90.0)), None] {
         window.state_mut().set_visible(visible);
         settle(&mut window);
         assert_eq!(places(&window), before);
@@ -5171,5 +5171,25 @@ fn the_list_stays_at_its_end_while_it_grows() {
         let input = window.get_by_label("Calculation");
         let between = input.rect().top() - pair.rect().bottom();
         assert!((0.0..20.0).contains(&between), "{number}: {between}");
+    }
+}
+
+#[test]
+fn a_phone_on_its_side_has_room_for_the_input() {
+    let mut window = phone();
+    window.set_size(vec2(780.0, 330.0));
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "1+1=");
+    type_in(&mut window, "1/3");
+    for bottom in [100.0, 120.0, 150.0, 200.0] {
+        window
+            .state_mut()
+            .set_visible(Some(Rangef::new(0.0, bottom)));
+        settle(&mut window);
+        let input = window.get_by_label("Calculation").rect();
+        let preview = window.get_by_label("Answer: 1/3").rect();
+        assert!(input.top() >= 40.0 && input.height() >= 30.0, "{bottom}");
+        assert!(preview.height() >= 14.0, "{bottom}: {preview}");
+        assert!(input.bottom() <= preview.top() + 0.5 && preview.bottom() <= bottom);
     }
 }

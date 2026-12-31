@@ -1208,7 +1208,7 @@ impl App {
     /// Says which part of the height is not behind the keyboard of a phone, in points.
     pub fn set_visible(&mut self, visible: Option<Rangef>) {
         /// The REPL needs so much for the title, the input and its preview.
-        const LEAST: f32 = 160.0;
+        const LEAST: f32 = 100.0;
         self.view.visible = visible.filter(|visible| visible.span() >= LEAST);
     }
 
@@ -1479,13 +1479,15 @@ impl App {
     /// Everything below the title of the REPL.
     fn repl(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
         let mut commands = Vec::new();
-        let height = (rect.height() / 4.0).min(64.0).round();
+        // On a phone on its side, the list gives way to the preview.
+        let least = (rect.height() - LINE).clamp(0.0, 28.0);
+        let height = (rect.height() / 4.0).min(64.0).max(least).round();
         let (rest, below) = rect.split_top_bottom_at_y(rect.bottom() - height);
         let (list, line) = rest.split_top_bottom_at_y(rest.bottom() - LINE);
         let edge = Stroke::new(1.0, colors.edge);
         commands.extend((self.view.repl).list(
             ui,
-            list.with_max_y(list.bottom() - 6.0),
+            list.with_max_y((list.bottom() - 6.0).max(list.top())),
             &self.session,
             colors,
         ));

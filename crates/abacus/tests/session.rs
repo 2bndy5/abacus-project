@@ -1628,3 +1628,55 @@ fn files_of_the_eleventh_version_still_load() {
     ];
     assert_eq!(pairs(&Keys(session)), expected);
 }
+
+#[test]
+fn the_angle_of_an_old_line_ends_with_it() {
+    let end: [fn(&mut Keys); 2] = [
+        |keys| keys.act(Action::Edit(Clear)),
+        |keys| keys.act(Action::Equals),
+    ];
+    for end in end {
+        let mut keys = repl("sin(30)=");
+        keys.act(Action::Angle(AngleUnit::Radians));
+        steps(&mut keys, &[Older]);
+        assert_eq!(keys.0.angle(), AngleUnit::Degrees);
+        end(&mut keys);
+        assert_eq!(keys.0.angle(), AngleUnit::Radians);
+        assert_eq!(keys.0.pairs()[0].1.answer.angle, AngleUnit::Degrees);
+        // One that was chosen meanwhile stays.
+        steps(&mut keys, &[Older]);
+        keys.act(Action::Angle(AngleUnit::Gradians));
+        end(&mut keys);
+        assert_eq!(keys.0.angle(), AngleUnit::Gradians);
+    }
+}
+
+#[test]
+fn an_old_line_can_use_the_latest_answer() {
+    let mut keys = repl("5=1+1=");
+    steps(&mut keys, &[Older, Older]);
+    keys.type_in("+ans=");
+    assert_eq!(pairs(&keys)[2], pair("5+ans", "7"));
+}
+
+#[test]
+fn the_repl_goes_on_after_a_restart() {
+    for mode in [Mode::Repl, Mode::Standard] {
+        let mut keys = repl("1+1=");
+        keys.act(Action::Mode(mode));
+        let mut back = Keys(Session::from_text(&keys.0.to_text()));
+        back.act(Action::Mode(Mode::Repl));
+        back.type_in("×2=");
+        assert_eq!(pairs(&back)[1], pair("ans×2", "4"), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_line_of_the_converter_can_be_finished_again() {
+    let mut keys = Keys::default();
+    keys.act(Action::Mode(Mode::Converter));
+    keys.type_in("5=");
+    keys.act(Action::Mode(Mode::Repl));
+    keys.type_in("=");
+    assert_eq!((keys.line(), pairs(&keys)), ("", vec![pair("5", "5")]));
+}

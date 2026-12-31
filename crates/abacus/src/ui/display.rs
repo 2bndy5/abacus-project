@@ -560,11 +560,18 @@ pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors:
     if is_repl && is_empty {
         return;
     }
-    let (height, largest) = if is_repl { (22.0, 24.0) } else { (34.0, 40.0) };
+    // In a low window, it only has room for the main form.
+    let is_low = is_repl && rect.height() < 40.0;
+    let (height, largest) = match (is_repl, is_low) {
+        (_, true) => (0.0, 20.0),
+        (true, _) => (22.0, 24.0),
+        _ => (34.0, 40.0),
+    };
     let (above, below) = rect.split_top_bottom_at_y((rect.bottom() - height).max(rect.top()));
     if is_slow {
         let form = Form::Text("Working…".into());
-        show(ui, below, &form, 15.0, 15.0, colors.dim, "Working");
+        let place = if is_low { above } else { below };
+        show(ui, place, &form, 15.0, 15.0, colors.dim, "Working");
     }
     match session.shown() {
         Shown::Nothing if is_empty => {
@@ -597,7 +604,7 @@ pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors:
                     &answer_name(session, &name(answer, form)),
                 );
             }
-            if let Some(form) = other.filter(|_| !is_slow) {
+            if let Some(form) = other.filter(|_| !is_slow && !is_low) {
                 let name = format!("Also: {}", name(answer, &form));
                 show(ui, below, &form, 16.0, 13.0, colors.dim, &name);
             }

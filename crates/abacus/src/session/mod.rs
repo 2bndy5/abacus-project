@@ -808,6 +808,9 @@ impl Session {
             }
             Action::Angle(angle) => {
                 self.angle = angle;
+                if let Some(at) = &mut self.stepped {
+                    at.draft.angle = angle;
+                }
                 if self.is_done || self.is_working {
                     return None;
                 }
@@ -907,7 +910,16 @@ impl Session {
         self.closed = None;
         self.angle = entry.answer.angle;
         self.line_angle = self.angle;
-        self.set_known(entry.known);
+        let mut known = entry.known;
+        if let Some(value) = &self.latest
+            && !known.iter().any(|known| known.name == "ans")
+        {
+            known.push(Known {
+                name: "ans".into(),
+                value: value.clone(),
+            });
+        }
+        self.set_known(known);
         self.shown = Shown::Final(entry.answer);
         self.is_recalled = true;
         self.left_pair = None;
@@ -976,6 +988,14 @@ impl Session {
         self.recall(entry)
     }
 
+    /// Forgets what was typed before the first step. The angle unit from then is back, since that
+    /// of an old line belongs only to it.
+    fn end_steps(&mut self) {
+        if let Some(at) = self.stepped.take() {
+            self.angle = at.draft.angle;
+        }
+    }
+
     /// Goes on with what was typed before the first step.
     fn back_to_draft(&mut self) -> Option<Job> {
         let draft = self.stepped.take()?.draft;
@@ -1023,6 +1043,7 @@ impl Session {
         let was_repl = std::mem::replace(&mut self.mode, mode) == Mode::Repl;
         if mode == Mode::Repl {
             self.empty_line();
+            self.go_on();
         } else if was_repl && self.is_done && self.is_empty() {
             self.bring_back();
         }
@@ -1031,8 +1052,12 @@ impl Session {
     /// The REPL shows a finished line in its list, so the next one can be typed. An operator still
     /// goes on from the answer.
     fn empty_line(&mut self) {
-        let is_pair = self.finished.as_ref().is_some_and(ExactEntry::is_pair);
-        if !self.is_done || !is_pair || self.is_empty() {
+        if !self.is_done || self.is_empty() {
+            return;
+        }
+        if !self.finished.as_ref().is_some_and(ExactEntry::is_pair) {
+            // The list does not have it. It can be finished once more.
+            (self.is_done, self.is_recalled) = (false, true);
             return;
         }
         self.line = Line::default();
@@ -1040,6 +1065,26 @@ impl Session {
         // Only a change of the digits can still be under way.
         self.newest += 1;
         self.is_waiting = false;
+    }
+
+    /// Lets an operator go on from the pair above an empty line, also after a restart.
+    fn go_on(&mut self) {
+        if self.is_done || self.is_working || !self.is_empty() {
+            return;
+        }
+        let latest = self.history.iter().rev().find_map(|entry| match entry {
+            Entry::Exact(entry) => Some(entry),
+            Entry::Word(_) => None,
+        });
+        if let Some(entry) = latest
+            .or(self.finished.as_ref())
+            .filter(|entry| entry.is_pair())
+        {
+            let entry = entry.clone();
+            self.shown = Shown::Final(entry.answer.clone());
+            self.finished = Some(entry);
+            self.is_done = true;
+        }
     }
 
     /// The other modes show a finished line until the next one is typed.
@@ -1269,7 +1314,7 @@ impl Session {
     fn edit(&mut self, edit: &Edit) -> Option<Job> {
         let before = self.line.clone();
         if *edit == Edit::Clear {
-            self.stepped = None;
+            self.end_steps();
         }
         if self.is_done {
             // Neither can start a line.
@@ -1408,7 +1453,7 @@ impl Session {
             Err(_) => Shown::Nothing,
         };
         if self.is_done {
-            self.stepped = None;
+            self.end_steps();
         }
         if is_new && self.mode == Mode::Repl {
             self.empty_line();
