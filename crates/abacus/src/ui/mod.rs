@@ -21,6 +21,7 @@ mod ti_files;
 mod ti_input;
 mod ti_menu;
 mod ti_mode;
+mod ti_wide;
 mod units;
 mod words;
 
@@ -863,7 +864,7 @@ impl App {
             .ti_model
             .as_deref()
             .and_then(crate::ti::model_from_id);
-        let commands = self.ti.update(ctx, rect, settings.ti_speed, remembered);
+        let commands = self.ti.update(ctx, rect, settings, remembered);
         let model = self.ti.model();
         if settings.ti_model.as_deref() != Some(crate::ti::model_id(model)) {
             let settings = Settings {
@@ -1218,11 +1219,14 @@ impl App {
             self.view.is_open = false;
             // The page without a calculator has the whole width.
             let header = match self.ti.ti() {
-                Some(_) => ti::places(rect).header,
+                Some(ti) => {
+                    let page = self.session.settings().ti_page;
+                    ti::places(rect, ti.model(), page).header
+                }
                 None => rect.with_max_y(rect.top() + ti::HEADER),
             };
             commands.extend(self.header(ui, header, colors));
-            commands.extend(self.ti.draw(ui, rect, colors, self.session.settings().lcd));
+            commands.extend(self.ti.draw(ui, rect, colors, self.session.settings()));
             return commands;
         }
         if !is_small && self.session.mode() == Mode::HpCalculator {

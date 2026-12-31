@@ -4,7 +4,8 @@ use super::theme::Colors;
 use super::ti::{self, Picture};
 use super::ti_files::{self, Contents, File};
 use super::ti_input::TiInput;
-use super::{Command, shortcuts, ti_menu};
+use super::{Command, shortcuts, ti_menu, ti_wide};
+use crate::session::{Action, Settings};
 use crate::ti::store::{Event, Kept, Store};
 use crate::ti::{MODELS, Pace, Ti};
 use eframe::egui::{self, Context, Key, Popup, Rect, Ui};
@@ -219,7 +220,7 @@ impl TiMode {
         &mut self,
         ctx: &Context,
         rect: Rect,
-        speed: u32,
+        settings: &Settings,
         remembered_model: Option<CalculatorModel>,
     ) -> Vec<Command> {
         if self.stage == Stage::Closed {
@@ -267,11 +268,12 @@ impl TiMode {
         let Some(ti) = &mut self.ti else {
             return shortcuts(ctx);
         };
-        if ti.speed() != speed {
-            ti.set_speed(speed);
+        if ti.speed() != settings.ti_speed {
+            ti.set_speed(settings.ti_speed);
         }
+        let places = ti::places(rect, ti.model(), settings.ti_page);
         let is_covered = is_asked || Popup::is_any_open(ctx);
-        let commands = self.input.follow(ctx, &ti::places(rect), is_covered, ti);
+        let commands = self.input.follow(ctx, &places, is_covered, ti);
         if self.had_focus && !has_focus {
             // Nobody tells when a key goes up from now on.
             self.input.let_go(ti);
@@ -965,8 +967,13 @@ impl TiMode {
     }
 
     /// Draws everything below the title. Returns what was pressed there.
-    pub fn draw(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors, lcd: bool) -> Option<Command> {
-        let places = ti::places(rect);
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        colors: &Colors,
+        settings: &Settings,
+    ) -> Option<Command> {
         let Some(ti) = &mut self.ti else {
             // Loading takes a moment. A page that goes away at once would only flicker.
             let is_there = self.stage == Stage::Ready;
@@ -988,8 +995,19 @@ impl TiMode {
                 .then(|| ti_menu::start(ui, below, message, colors))
                 .flatten();
         };
-        ti::screen(ui, places.screen, ti, &mut self.picture, lcd, colors);
+        let places = ti::places(rect, ti.model(), settings.ti_page);
+        ti::screen(
+            ui,
+            places.screen,
+            ti,
+            &mut self.picture,
+            settings.lcd,
+            colors,
+        );
         let pressed = ti::keys(ui, &places, ti, self.input.down(), colors);
+        let page = places
+            .switch
+            .and_then(|place| ti_wide::switch(ui, place, settings.ti_page, colors));
         let command = if let Some(question) = &self.question {
             let [text, yes] = question.texts();
             let buttons = [
@@ -1005,7 +1023,14 @@ impl TiMode {
             let buttons = [("OK", TiCommand::CloseMessage)];
             text.and_then(|text| ti_menu::card(ui, places.screen, text, &buttons, colors))
         };
-        command.map(Command::Ti)
+        let page = page.map(|ti_page| {
+            let settings = settings.clone();
+            Command::Act(Action::Change(Settings {
+                ti_page,
+                ..settings
+            }))
+        });
+        command.map(Command::Ti).or(page)
     }
 }
 
@@ -1162,10 +1187,10 @@ mod tests {
         });
         let ctx = Context::default();
 
-        mode.update(&ctx, Rect::NOTHING, 1, None);
+        mode.update(&ctx, Rect::NOTHING, &Settings::default(), None);
         assert!(mode.ti.is_none());
         mode.is_legacy_loaded = true;
-        mode.update(&ctx, Rect::NOTHING, 1, None);
+        mode.update(&ctx, Rect::NOTHING, &Settings::default(), None);
         assert_eq!(mode.ti.as_ref().unwrap().model(), CalculatorModel::Ti89);
     }
 

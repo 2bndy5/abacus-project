@@ -83,7 +83,7 @@ Tried on both systems (2.09 and 3.10), key by key. "Dead" keys put an accent on 
 - OPEN, NEW, CUT, COPY, PASTE are from the system's own F1 menu, and DEL is as on the TI-89. The plan tries those that did nothing visible on
   the home screen. A label that a test does not confirm is left out.
 - Letters are shown as capitals, as they are printed, though they type small ones. ⇧ does not change them (call).
-- **Keys narrower than 40** show no small labels at rest. While a modifier is active, they show the new label large, as small as it
+- **Keys narrower than 48** show no small labels at rest. While a modifier is active, they show the new label large, as small as it
   has to be, and their own in the corner (call, told to the owner).
 
 ## Modifiers

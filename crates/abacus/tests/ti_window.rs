@@ -1,7 +1,7 @@
 //! The TI calculator in the window.
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
-use abacus::session::{Action, Mode, Session, Settings, Theme};
+use abacus::session::{Action, Mode, Session, Settings, Theme, TiPage};
 use abacus::start::Start;
 use abacus::ti::store::Store;
 use abacus::ti::{MODELS, Pace, Ti, keys};
@@ -48,7 +48,11 @@ fn pedrom_as(model: CalculatorModel) -> Ti {
 
 /// PedroM with a modifier that is active.
 fn pedrom_with(modifier: Option<Modifier>) -> Ti {
-    let mut ti = pedrom();
+    model_with(CalculatorModel::Ti89, modifier)
+}
+
+fn model_with(model: CalculatorModel, modifier: Option<Modifier>) -> Ti {
+    let mut ti = pedrom_as(model);
     let keys: &[KeyMask] = match modifier {
         None => &[],
         Some(Modifier::Second) => &[KeyMask::SECOND],
@@ -78,6 +82,10 @@ const EVERY: [Option<Modifier>; 7] = [
 ];
 
 fn window_with(ti: Ti, size: (f32, f32), theme: Theme) -> Window {
+    window_at(TiPage::Numbers, ti, size, theme)
+}
+
+fn window_at(ti_page: TiPage, ti: Ti, size: (f32, f32), theme: Theme) -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(size.0, size.1))
         .with_os(eframe::egui::os::OperatingSystem::Windows)
@@ -86,6 +94,7 @@ fn window_with(ti: Ti, size: (f32, f32), theme: Theme) -> Window {
             let mut session = Session::default();
             let settings = Settings {
                 theme,
+                ti_page,
                 ..Settings::default()
             };
             session.act(Action::Change(settings));
@@ -237,14 +246,30 @@ fn only_active_modifier_keys_are_filled() {
 
 #[test]
 fn no_label_is_cut_off() {
-    for size in [
-        (300.0, 460.0),
-        (340.0, 580.0),
-        (800.0, 360.0),
-        (627.0, 243.0),
+    let narrow = EVERY.map(|modifier| (CalculatorModel::Ti89, TiPage::Numbers, modifier));
+    let mut all = narrow.to_vec();
+    for model in WIDE {
+        for page in [TiPage::Numbers, TiPage::Letters] {
+            all.extend(EVERY[..4].iter().map(|&modifier| (model, page, modifier)));
+        }
+    }
+    for (size, is_for_all) in [
+        ((300.0, 460.0), true),
+        ((340.0, 580.0), true),
+        ((800.0, 360.0), true),
+        ((627.0, 243.0), true),
+        ((412.0, 915.0), false),
+        ((720.0, 580.0), false),
+        ((850.0, 390.0), false),
+        ((932.0, 430.0), false),
+        ((1000.0, 700.0), false),
+        ((608.0, 428.0), false),
     ] {
-        for modifier in EVERY {
-            let window = window_with(pedrom_with(modifier), size, Theme::Dark);
+        for &(model, page, modifier) in &all {
+            if model == CalculatorModel::Ti89 && !is_for_all {
+                continue;
+            }
+            let window = window_at(page, model_with(model, modifier), size, Theme::Dark);
             let boxes = boxes(&window);
             let texts = painted(&window);
             let mut on_keys = 0;
@@ -266,7 +291,12 @@ fn no_label_is_cut_off() {
                     );
                 }
             }
-            assert!(on_keys > 120, "{on_keys}");
+            let least = if model == CalculatorModel::Ti89 {
+                120
+            } else {
+                73
+            };
+            assert!(on_keys > least, "{on_keys} {model} {page:?} {size:?}");
         }
     }
 }
@@ -348,6 +378,30 @@ fn with_each(modifiers: &[Modifier]) -> Vec<(String, Ti, (f32, f32), Theme)> {
         (name, pedrom_with(Some(modifier)), UPRIGHT, Theme::Dark)
     });
     all.collect()
+}
+
+#[test]
+fn pictures_of_the_wide_models() {
+    use TiPage::{Letters, Numbers};
+    let model = CalculatorModel::Ti92Plus;
+    let of = |modifier| model_with(model, modifier);
+    let (second, diamond) = (Some(Modifier::Second), Some(Modifier::Diamond));
+    let landscape = (720.0, 580.0);
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (name, page, modifier, size, theme) in [
+        ("numbers", Numbers, None, UPRIGHT, Theme::Dark),
+        ("letters", Letters, None, UPRIGHT, Theme::Dark),
+        ("letters-light", Letters, None, UPRIGHT, Theme::Light),
+        ("second", Letters, second, UPRIGHT, Theme::Dark),
+        ("diamond", Letters, diamond, UPRIGHT, Theme::Dark),
+        ("landscape", Numbers, None, landscape, Theme::Dark),
+        ("low", Letters, None, (627.0, 243.0), Theme::Dark),
+        ("smallest", Letters, second, (300.0, 460.0), Theme::Dark),
+    ] {
+        let mut window = window_at(page, of(modifier), size, theme);
+        window.snapshot(format!("ti-92-{name}"));
+        results.extend_harness(&mut window);
+    }
 }
 
 #[test]
@@ -658,9 +712,76 @@ fn further_function_keys_need_second() {
     assert!(still(ti(&window)) == still(&expected));
 }
 
+const WIDE: [CalculatorModel; 2] = [CalculatorModel::Ti92Plus, CalculatorModel::TiV200];
+
+fn is_chosen(window: &Window, name: &str) -> bool {
+    let node = window.get_by_label(name);
+    node.accesskit_node().toggled() == Some(eframe::egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn the_switch_changes_the_page() {
+    let mut window = upright(pedrom_as(CalculatorModel::Ti92Plus));
+    assert!(is_chosen(&window, "Numbers") && !is_chosen(&window, "Letters"));
+    window.get_by_label("SIN");
+    assert!(window.query_by_label("Q").is_none());
+    window.get_by_label("Letters").click();
+    window.run_steps(2);
+    let page = window.state().session().settings().ti_page;
+    assert_eq!(page, TiPage::Letters);
+    assert!(!is_chosen(&window, "Numbers") && is_chosen(&window, "Letters"));
+    window.get_by_label("Q").click();
+    wait(&mut window, 1.0);
+    let mut expected = pedrom_as(CalculatorModel::Ti92Plus);
+    expected.tap(KeyMask::Q);
+    expected.run(1.0, || true);
+    comes_to(&mut window, &expected);
+    // The TI-89 has none.
+    assert!(upright(pedrom()).query_by_label("Letters").is_none());
+}
+
+#[test]
+fn a_page_that_goes_away_lets_go() {
+    let model = CalculatorModel::TiV200;
+    let mut window = upright(pedrom_as(model));
+    let shift = place(&window, "Shift");
+    window.event(touch(0, TouchPhase::Start, place(&window, "7")));
+    window.event(touch(1, TouchPhase::Start, shift));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::D7 | KeyMask::SHIFT);
+    window.get_by_label("Letters").click_accesskit();
+    window.run_steps(3);
+    // What is still under its finger stays down.
+    assert_eq!(ti(&window).held(), KeyMask::SHIFT);
+
+    // The window turns.
+    let mut window = window_at(
+        TiPage::Letters,
+        pedrom_as(model),
+        (340.0, 580.0),
+        Theme::Dark,
+    );
+    window.event(touch(0, TouchPhase::Start, place(&window, "Z")));
+    window.step();
+    assert_eq!(ti(&window).held(), KeyMask::Z);
+    window.set_size(vec2(800.0, 360.0));
+    window.run_steps(3);
+    assert_eq!(ti(&window).held(), KeyMask::empty());
+}
+
+#[test]
+fn the_hand_is_filled() {
+    let model = CalculatorModel::Ti92Plus;
+    let mut window = upright(pedrom_as(model));
+    assert!(!is_chosen(&window, "Hand"));
+    window.get_by_label("Hand").click();
+    wait(&mut window, 0.3);
+    assert!(is_chosen(&window, "Hand"));
+}
+
 #[test]
 fn computer_keys_of_the_wide_models() {
-    for model in [CalculatorModel::Ti92Plus, CalculatorModel::TiV200] {
+    for model in WIDE {
         let mut window = upright(pedrom_as(model));
         for (key, mask) in [
             (Key::F1, KeyMask::F1),

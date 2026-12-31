@@ -25,8 +25,8 @@ enum Shift {
 /// Everything that is down.
 #[derive(Default)]
 pub struct TiInput {
-    fingers: Vec<((TouchDeviceId, TouchId), KeyMask)>,
-    mouse: Option<KeyMask>,
+    fingers: Vec<((TouchDeviceId, TouchId), KeyMask, Pos2)>,
+    mouse: Option<(KeyMask, Pos2)>,
     keys: Vec<(Key, KeyMask)>,
     shift: Shift,
     /// Whether the next text is only there because its key is still down.
@@ -55,6 +55,11 @@ impl TiInput {
             };
             return Vec::new();
         }
+        // Another page, or a window that turned, can have moved a key away.
+        let is_there = |key, pos| key_at(places, pos) == key;
+        self.fingers.retain(|&(_, key, pos)| is_there(key, pos));
+        self.mouse = self.mouse.filter(|&(key, pos)| is_there(key, pos));
+        ti.hold(self.down());
         let mut commands = Vec::new();
         for event in events {
             commands.extend(self.event(event, places, is_on_key, ti));
@@ -76,7 +81,7 @@ impl TiInput {
 
     /// The keys that are down.
     pub fn down(&self) -> KeyMask {
-        let fingers = self.fingers.iter().map(|&(_, key)| key);
+        let fingers = self.fingers.iter().map(|&(_, key, _)| key);
         let keys = self.keys.iter().map(|&(_, key)| key);
         let shift = if self.shift == Shift::Held {
             KeyMask::SHIFT
@@ -84,7 +89,7 @@ impl TiInput {
             KeyMask::empty()
         };
         fingers.chain(keys).fold(
-            self.mouse.unwrap_or(KeyMask::empty()) | shift,
+            self.mouse.map_or(KeyMask::empty(), |(key, _)| key) | shift,
             |all, key| all | key,
         )
     }
@@ -110,11 +115,15 @@ impl TiInput {
                 let id = (device_id, id);
                 let is_new = phase == TouchPhase::Start;
                 let is_there = |key| key_at(places, pos) == key;
-                self.fingers.retain(|&(other, key)| {
-                    other != id || phase == TouchPhase::Move && is_there(key)
+                self.fingers.retain_mut(|(other, key, place)| {
+                    if *other != id {
+                        return true;
+                    }
+                    *place = pos;
+                    phase == TouchPhase::Move && is_there(*key)
                 });
                 if is_new {
-                    self.fingers.push((id, key_at(places, pos)));
+                    self.fingers.push((id, key_at(places, pos), pos));
                 }
             }
             Event::PointerButton {
@@ -125,10 +134,11 @@ impl TiInput {
             } => {
                 self.use_shift();
                 let is_down = pressed && self.fingers.is_empty();
-                self.mouse = is_down.then(|| key_at(places, pos));
+                self.mouse = is_down.then(|| (key_at(places, pos), pos));
             }
-            Event::PointerMoved(pos) if self.mouse != Some(key_at(places, pos)) => {
-                self.mouse = None;
+            Event::PointerMoved(pos) => {
+                let is_there = |&(key, _): &(KeyMask, _)| key_at(places, pos) == key;
+                self.mouse = self.mouse.filter(is_there).map(|(key, _)| (key, pos));
             }
             Event::ModifiersChanged(modifiers) => {
                 if !modifiers.shift {
