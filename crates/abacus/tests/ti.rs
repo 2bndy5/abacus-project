@@ -710,6 +710,36 @@ fn on_does_not_wait_while_it_works() {
     }
 }
 
+/// A key that is pressed while text still waits comes after it.
+#[test]
+fn a_modifier_held_behind_text_does_not_change_it() {
+    for model in MODELS {
+        let mut plain = started(model);
+        type_in(&mut plain, "aQ7");
+        let expected = without_cursor(&mut plain);
+        let own = if keys::is_wide(model) {
+            KeyMask::HAND
+        } else {
+            KeyMask::ALPHA
+        };
+        for key in [KeyMask::SECOND, KeyMask::DIAMOND, KeyMask::SHIFT, own] {
+            let mut ti = started(model);
+            for character in "aQ7".chars() {
+                assert!(ti.type_character(character));
+            }
+            ti.hold(key);
+            while ti.is_typing() {
+                ti.run(0.1, || true);
+            }
+            ti.run(0.5, || true);
+            assert!(ti.active().is_some());
+            ti.hold(KeyMask::empty());
+            ti.run(0.5, || true);
+            assert_eq!(without_cursor(&mut ti), expected, "{model} {key:?}");
+        }
+    }
+}
+
 #[test]
 fn held_modifiers_are_active() {
     let mut ti = ti89();

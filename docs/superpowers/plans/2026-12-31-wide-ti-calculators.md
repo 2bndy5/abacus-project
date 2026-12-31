@@ -67,16 +67,7 @@ const WIDE_ORDERS: [(&[KeyMask], Option<Modifier>); 8] = [
   `pedrom_shows_the_active_modifier_on_wide_models`: `WIDE_ORDERS` on both models, plus `[HAND]` → `Alpha`, `[HAND, HAND]` → `None`.
   Ignored `ti_os_shows_the_active_modifier_on_the_ti92_plus` and `…_on_the_voyage_200` (from `TI_92_PLUS_ROM`, `TI_V200_ROM`): `WIDE_ORDERS`, plus `[HAND]`, `[SECOND, HAND]`, `[SHIFT, HAND]`, `[DIAMOND, HAND]` → `Hand`, `[HAND, HAND]` → `None`, then `check_busy`. Start: 45 s, tap ESC, DIAMOND, Q, wait 3 s, CLEAR.
 - [ ] **Step 2:** `cargo test -p ti-emu-m68k --test modifier` fails: no `Hand`.
-- [ ] **Step 3: Implement.** Give `Marks` and the busy mark the screen width they belong to. TI, 240 wide: `left: 47, width: 22`; the TI-89's pictures of Second, Diamond and Shift, and Hand:
-
-```
-""
-"                 ###"
-"                    #"
-"                 ## #"
-"                # # #"
-"                 ###"
-```
+- [ ] **Step 3: Implement.** Give `Marks` and the busy mark the screen width they belong to. TI, 240 wide: `left: 47, width: 22`; the TI-89's pictures of Second, Diamond and Shift, and Hand. The picture of Hand is only in `status.rs` of `ti-emu-m68k`.
 
   This was measured on both systems. PedroM, 240 wide: the TI-89's marks unchanged (`left: 41, width: 20`). Busy, 240 wide: left 220, the first 20 columns of `BUSY`.
 - [ ] **Step 4:** The same command passes, and with both variables set and `-- --include-ignored ti92_plus voyage_200` too. Then `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.

@@ -386,6 +386,12 @@ impl Ti {
         self.held
     }
 
+    /// The held keys that the calculator has. Others still wait behind typed text.
+    fn down(&self) -> KeyMask {
+        let waiting = self.typed.iter().map(|typed| typed.key);
+        self.held & !waiting.fold(KeyMask::empty(), |all, key| all | key)
+    }
+
     /// Presses keys and lets them go. They wait behind typed text.
     pub fn tap(&mut self, keys: KeyMask) {
         self.note_key();
@@ -442,7 +448,7 @@ impl Ti {
         let now = self.clock();
         match self.typing {
             Typing::Down(key, until) if now >= until => {
-                if !self.held.contains(key) {
+                if !self.down().contains(key) {
                     self.calculator.release(key);
                 }
                 self.typing = Typing::Up(now + self.clocks(UP));
@@ -476,11 +482,12 @@ impl Ti {
 
     /// The key that brings the calculator closer to the next typed one, or that itself.
     fn next_key(&mut self, next: Typed) -> KeyMask {
-        let is_held = MODIFIERS.iter().any(|(key, _)| self.held.contains(*key));
+        let down = self.down();
+        let is_held = MODIFIERS.iter().any(|(key, _)| down.contains(*key));
         if let Needs::Exactly(needed) = next.needs
             && !is_held
         {
-            let active = self.active();
+            let active = self.calculator.modifier();
             let is_right = active == needed
                 || matches!(
                     (needed, active),
