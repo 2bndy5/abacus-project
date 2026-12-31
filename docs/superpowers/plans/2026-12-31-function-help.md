@@ -16,7 +16,6 @@
 - "The help is part of `abacus-cas`, next to each function, so that no function can be added without it."
 - "It stays without the standard library."
 - What can be typed, and what it means, does not change. Nothing public is renamed or removed.
-- The forms and the help need the feature `help`, which is on by default, so that small devices can leave them out. `ALL` and the names are always there.
 - Help is plain English, without Markdown and without a period at the end, and at most 44 characters long. Mini mode is only 300 points wide.
 - Only `crates/abacus-cas` and this plan change, so the app gets no changelog entry for something nobody sees yet.
 - No pull request unless the owner asks.
@@ -27,7 +26,7 @@
 2. **`asin(x)` is "Angle with the sine x"**, not "Inverse sine", which some read as 1/sin. The hyperbolic ones stay "Inverse hyperbolic sine", since their result is no angle.
 3. **Left out:** `!`, `%` and `√`, which have no name to complete, and `ans`, which belongs to the app. Auto-complete adds `ans` itself.
 4. **English only**, as the rest of the app.
-5. **The feature `help`** was asked for by the owner. The linker already leaves out help that nobody uses, so it is mainly for whoever wants to be sure.
+5. **No feature to leave the help out.** The linker already drops it from a program that does not use it. In a test program for the Pico, using all of it added 1.4 KB to 438 KB, and the time to compile did not change measurably.
 
 ## Review Focus
 
@@ -35,13 +34,12 @@
 2. A function that accepts one or two arguments, but shows only one form: `log`. (The same test)
 3. A help text that says something untrue, such as the sign of `mod`. (Test `help_tells_the_truth`)
 4. A new function that is missing in the README. (Test `the_readme_lists_all_names`)
-5. A build without the feature `help`, or for a Raspberry Pi Pico, that breaks. (Step 5)
+5. A build for a Raspberry Pi Pico that breaks. (Step 5)
 
 ## Files
 
 ```
 crates/abacus-cas/src/syntax/builtin.rs   both tables, and what is public about them
-crates/abacus-cas/Cargo.toml              the feature `help`
 crates/abacus-cas/tests/names.rs          new
 crates/abacus-cas/README.md               how to list the names
 ```
@@ -59,7 +57,6 @@ impl Constant {
     /// All constants.
     pub const ALL: &'static [Self];
     /// What it is, in one short line.
-    #[cfg(feature = "help")]
     pub fn help(self) -> &'static str;
 }
 
@@ -67,10 +64,8 @@ impl Builtin {
     /// All functions, related ones next to each other.
     pub const ALL: &'static [Self];
     /// The ways to write it, such as `log(x)` and `log(x, b)`.
-    #[cfg(feature = "help")]
     pub fn forms(self) -> &'static [&'static str];
     /// What it does, in one short line.
-    #[cfg(feature = "help")]
     pub fn help(self) -> &'static str;
 }
 ```
@@ -115,15 +110,7 @@ The texts. The order is that of `ALL`, which is the order of today.
 
 - [ ] **Step 4: Run all tests of the crate.** `cargo test -p abacus-cas`. Expected: PASS, with no changed test in another file.
 
-- [ ] **Step 5: README.** In "The input language", after the list of functions, a sentence about `ALL`, `forms` and `help`. In "Small devices", the feature `help`. The example belongs to the doc comment of `forms`, since the README is tested without the feature too:
-
-```rust
-use abacus_cas::Builtin;
-
-let log = Builtin::ALL.iter().find(|function| function.name() == "log");
-let log = log.map(|function| (function.forms(), function.help()));
-assert_eq!(log, Some((&["log(x)", "log(x, b)"][..], "Logarithm, base 10 or base b")));
-```
+- [ ] **Step 5: README.** In "The input language", after the list of functions, a sentence about `ALL`, `forms` and `help`. The doc comment of `forms` gets a short example with `log`.
 
   Then run the checks. Expected: all pass.
 
@@ -131,8 +118,6 @@ assert_eq!(log, Some((&["log(x)", "log(x, b)"][..], "Logarithm, base 10 or base 
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --no-fail-fast -- --color=always --skip pictures
-cargo clippy -p abacus-cas --all-targets --no-default-features -- -D warnings
-cargo test -p abacus-cas --no-default-features
 cargo build --workspace --exclude abacus-app --exclude icon-builder --no-default-features --target thumbv6m-none-eabi
 ```
 

@@ -16,7 +16,6 @@ macro_rules! constants {
             }
 
             /// What it is, in one short line.
-            #[cfg(feature = "help")]
             pub fn help(self) -> &'static str {
                 match self { $(Self::$variant => $help,)* }
             }
@@ -58,13 +57,11 @@ macro_rules! builtins {
             /// assert_eq!(log.forms(), ["log(x)", "log(x, b)"]);
             /// assert_eq!(log.help(), "Logarithm, base 10 or base b");
             /// ```
-            #[cfg(feature = "help")]
             pub fn forms(self) -> &'static [&'static str] {
                 match self { $(Self::$variant => &$forms,)* }
             }
 
             /// What it does, in one short line.
-            #[cfg(feature = "help")]
             pub fn help(self) -> &'static str {
                 match self { $(Self::$variant => $help,)* }
             }

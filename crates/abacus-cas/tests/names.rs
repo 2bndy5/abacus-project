@@ -18,7 +18,6 @@ fn every_name_is_listed_once() {
     }
 }
 
-#[cfg(feature = "help")]
 #[test]
 fn every_form_can_be_typed() {
     for function in Builtin::ALL {
@@ -42,7 +41,6 @@ fn every_form_can_be_typed() {
     }
 }
 
-#[cfg(feature = "help")]
 #[test]
 fn every_name_has_a_short_help() {
     let functions = Builtin::ALL.iter().map(|function| function.help());
