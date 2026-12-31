@@ -49,7 +49,7 @@ change, say so and do not renew them.
 - **Saved files stay readable.** After a change of the format, `tests/saved-*.ron` must still load. When an older
   version could misread the new format, raise `VERSION` in `session/saved.rs` and add a file for it.
 - **Nothing of TI in the repository:** no ROM, and no picture or text of its system. Pictures and tests use PedroM. The
-  tests with TI's systems are ignored, and read `TI_89_ROM` and `TI_89_TITANIUM_ROM`.
+  tests with TI's systems are ignored, and read `TI_89_ROM`, `TI_89_TITANIUM_ROM`, `TI_92_PLUS_ROM` and `TI_V200_ROM`.
 - **Never change the character of an existing icon.** Append new ones to `characters.txt`.
 - **Every public item has a doc comment.** Comments are short, in plain English, and say why, not what.
 

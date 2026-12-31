@@ -89,15 +89,23 @@ The dates are not kept when you close Abacus. It starts with today.
 |---|---|
 | ![The TI-89 with PedroM](tests/snapshots/ti-dark.png) | ![What the keys do after 2nd](tests/snapshots/ti-second.png) |
 
-The mode *TI calculator* runs a TI-89 or a TI-89 Titanium with the emulator `ti-emu-m68k`.
+The mode *TI calculator* runs a TI-89, TI-89 Titanium, TI-92 Plus or Voyage 200 with the emulator `ti-emu-m68k`.
 The large label of a key is what it does now, so it changes with 2nd, ◆, ⇧ and alpha.
 Choose the model from the title in the app bar. Each model keeps its own ROM and state, so an inactive
 model does not run while another one is shown.
 
-It needs a ROM: a copy of your own calculator, or an upgrade of its system from TI, such as `.89u`. **Abacus has nothing
+It needs a ROM: a copy of your own calculator, or an upgrade of its system from TI, such as `.89u`, `.9xu` or `.v2u`. **Abacus has nothing
 of TI in it, and cannot give you a ROM.** To look around without one, try PedroM. That is a free system with a command
 line, but without the menus and the algebra of TI. Its [license](assets/pedrom/pedrom.txt) and
 [source](assets/pedrom/pedrom-src.tar.bz2) are in this repository.
+
+| TI-92 Plus, `123` | TI-92 Plus, `abc` |
+|---|---|
+| ![The digits of the TI-92 Plus](tests/snapshots/ti-92-numbers.png) | ![The letters of the TI-92 Plus](tests/snapshots/ti-92-letters.png) |
+
+The TI-92 Plus and the Voyage 200 have 77 keys. Upright, and on a phone on its side, the switch `123` / `abc` chooses
+which of them the lower rows show. A larger window that is wider than high shows all of them, without the switch.
+Capital lock (2nd Z) works there, but nothing on the screen of the calculator tells that it is on.
 
 - Open a ROM with `⋯`, or drop the file on the window.
 - Everything in the calculator's memory is there again next time. It stands still while you are in another mode, and
@@ -186,10 +194,10 @@ In the mode with the TI calculator, characters are typed with whatever keys they
 |---|---|
 | Enter, Escape, Backspace, arrows | The same |
 | Shift, tapped alone or with an arrow | ⇧ |
-| Page Up, Page Down, Insert | 2nd, ◆, alpha |
+| Page Up, Page Down, Insert | 2nd, ◆, alpha, or ✋ on the TI-92 Plus and Voyage 200 |
 | Delete | CLEAR |
-| Home, End | HOME, ON |
-| F1 to F8 | The same. F6 to F8 are 2nd with F1 to F3 |
+| Home, End | HOME (◆ Q on the TI-92 Plus and Voyage 200), ON |
+| F1 to F8 | The same. On the TI-89, F6 to F8 are 2nd with F1 to F3 |
 
 ## The saved file
 

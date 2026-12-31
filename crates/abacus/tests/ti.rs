@@ -555,6 +555,89 @@ fn the_wide_systems_of_ti_type_too() {
     }
 }
 
+/// The labels of ◆ that show nothing on an empty home screen.
+#[test]
+#[ignore = "needs TI's systems, which cannot be in the repository"]
+fn labels_of_ti_do_something() {
+    for mut ti in wide_systems_of_ti() {
+        let model = ti.model();
+        let start = ti.state();
+        let tap = |ti: &mut Ti, key: KeyMask| {
+            ti.tap(key);
+            ti.run(1.0, || true);
+        };
+        let press = |ti: &mut Ti, modifier: Modifier, label: &str| {
+            let key = keys::all(model).find(|key| key.shown(Some(modifier)).name == label);
+            ti.type_key(key.unwrap().mask, Some(modifier));
+            ti.run(1.5, || true);
+        };
+        let written = |ti: &mut Ti, text: &str| {
+            ti.load(&start).unwrap();
+            type_in(ti, text);
+            entry(ti)
+        };
+        let [xy, xz, xyz, xyzz, xyzzz] =
+            ["xy", "xz", "xyz", "xyzz", "xyzzz"].map(|text| written(&mut ti, text));
+
+        written(&mut ti, "xyz");
+        tap(&mut ti, KeyMask::LEFT);
+        tap(&mut ti, KeyMask::LEFT);
+        press(&mut ti, Modifier::Diamond, "DEL");
+        assert_eq!(entry(&mut ti), xz, "{model}");
+
+        written(&mut ti, "xyz");
+        ti.type_key(KeyMask::LEFT, Some(Modifier::Shift));
+        ti.run(1.0, || true);
+        press(&mut ti, Modifier::Diamond, "CUT");
+        assert_eq!(entry(&mut ti), xy, "{model}");
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyz, "{model}");
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyzz, "{model}");
+
+        written(&mut ti, "xyzz");
+        ti.type_key(KeyMask::LEFT, Some(Modifier::Shift));
+        ti.run(1.0, || true);
+        press(&mut ti, Modifier::Diamond, "COPY");
+        tap(&mut ti, KeyMask::RIGHT);
+        press(&mut ti, Modifier::Diamond, "PASTE");
+        assert_eq!(entry(&mut ti), xyzzz, "{model}");
+
+        // The text editor, with a new text.
+        ti.load(&start).unwrap();
+        tap(&mut ti, KeyMask::APPS);
+        if model == CalculatorModel::TiV200 {
+            tap(&mut ti, KeyMask::DOWN);
+            tap(&mut ti, KeyMask::ENTER);
+        } else {
+            tap(&mut ti, KeyMask::D8);
+        }
+        tap(&mut ti, KeyMask::D3);
+        tap(&mut ti, KeyMask::DOWN);
+        tap(&mut ti, KeyMask::DOWN);
+        type_in(&mut ti, "t");
+        tap(&mut ti, KeyMask::ENTER);
+        tap(&mut ti, KeyMask::ENTER);
+        ti.run(2.0, || true);
+        // Below the menus and above the line of the modifiers.
+        let middle = |ti: &Ti| -> Vec<String> {
+            let screen = picture(ti);
+            screen.lines().skip(40).take(70).map(Into::into).collect()
+        };
+        type_in(&mut ti, "q");
+        let editor = ti.state();
+        let before = middle(&ti);
+        ti.type_key(KeyMask::J, Some(Modifier::Diamond));
+        ti.run(1.5, || true);
+        assert_eq!(middle(&ti), before, "{model}");
+        for label in ["OPEN", "NEW"] {
+            ti.load(&editor).unwrap();
+            press(&mut ti, Modifier::Diamond, label);
+            assert_ne!(middle(&ti), before, "{model} {label}");
+        }
+    }
+}
+
 #[test]
 fn only_so_much_text_waits() {
     let mut ti = ti89();
