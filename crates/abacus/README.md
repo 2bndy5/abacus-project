@@ -68,6 +68,7 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
   then completes with the first match.
 - Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
 - A `)` without a partner can be typed here. Enter then says what is wrong.
+- Lines of programmer mode and the converter are not shown.
 
 ## Mini mode
 
@@ -82,7 +83,6 @@ from before.
   mode too.
 - In a browser, it is the whole page in large letters, to be read from across a room. It uses the full screen if the browser
   allows that. Escape leaves it too: in full screen at once, and otherwise when the line is empty.
-- Lines of programmer mode and the converter are not shown.
 
 ## Graphs
 

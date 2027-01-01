@@ -5800,13 +5800,18 @@ fn mini_mode_brings_back_each_mode() {
 }
 
 #[test]
-fn an_address_in_mini_mode_is_for_later() {
+fn another_mode_in_mini_mode_is_for_later() {
     let mut window = mini((300.0, 240.0), "");
     chord(&mut window, Modifiers::ALT, Key::Num4);
     window.get_by_label("Back to full view");
     assert_eq!(window.state().session().mode(), Mode::Repl);
+    let ctx = window.ctx.clone();
+    window.state_mut().follow_address(&ctx, "#graphing");
+    settle(&mut window);
+    window.get_by_label("Back to full view");
+    assert_eq!(window.state().session().mode(), Mode::Repl);
     click(&mut window, &["Back to full view"]);
-    assert_eq!(window.state().session().mode(), Mode::Programmer);
+    assert_eq!(window.state().session().mode(), Mode::Graphing);
 }
 
 #[test]
@@ -5822,7 +5827,7 @@ fn an_unfinished_line_moves_along_to_mini_mode() {
 }
 
 #[test]
-fn mini_mode_waits_for_the_answer() {
+fn a_calculation_moves_along_to_mini_mode() {
     let mut window = window();
     window.event(Event::Paste(slow_line()));
     window.step();
@@ -6195,6 +6200,20 @@ fn the_keyboard_leaves_room_in_mini_mode() {
     for name in ["Back to full view", "1÷3 = 1/3", "Calculation"] {
         let place = window.get_by_label(name).rect() * scale;
         assert!(place.top() >= 40.0 && place.bottom() <= 400.0, "{name}");
+    }
+
+    // On a tablet, the letters are larger.
+    let page = (1024.0, 768.0);
+    let mut window = mini_page(page, "1/3+1/6=");
+    type_in(&mut window, "5!");
+    let visible = Some(Rangef::new(0.0, 400.0));
+    window.state_mut().set_visible(visible);
+    fit_page(&mut window, page);
+    let scale = window.ctx.zoom_factor();
+    assert!((scale - 1.3).abs() < 0.001, "{scale}");
+    for name in ["Calculation", "Answer: 120"] {
+        let place = window.get_by_label(name).rect() * scale;
+        assert!(place.bottom() <= 400.0, "{name}: {place}");
     }
 }
 
