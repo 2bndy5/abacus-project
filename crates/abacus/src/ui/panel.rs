@@ -158,15 +158,17 @@ fn value(
     colors: &Colors,
 ) -> Option<Command> {
     let words = session.words();
-    let (answer, text) = if session.mode() == Mode::Programmer {
+    let (stored_as, answer, text) = if session.mode() == Mode::Programmer {
         let stored = *words.memory().get(index)?;
-        (None, words::stored(stored, words.base(), words.kind()))
+        let text = words::stored(stored, words.base(), words.kind());
+        (words.memory_name(index)?, None, text)
     } else {
         let answer = session.memory().get(index)?;
-        (Some(answer), display::main_name(answer))
+        let text = display::main_name(answer);
+        (session.memory_name(index)?, Some(answer), text)
     };
     let mut command = None;
-    let name = format!("Recall {text}");
+    let name = format!("Recall {text} as {stored_as}");
     if Button::new(Label::Text(""), &name)
         .show(ui, rect, colors)
         .clicked()
@@ -179,21 +181,29 @@ fn value(
         Some(answer) => display::in_list(ui, above, answer, colors.text),
         None => words::in_list(ui, above, &text, colors.text),
     }
+    let font = fonts::text(12.0);
+    (ui.painter()).text(
+        below.left_center(),
+        Align2::LEFT_CENTER,
+        stored_as.as_str(),
+        font,
+        colors.dim,
+    );
     let keys = Rect::from_min_max(pos2(below.right() - 132.0, below.top()), below.max);
     for (column, (label, name, key)) in [
         (
             Label::Text("M+"),
-            format!("Add to {text}"),
+            format!("Add to {stored_as}"),
             MemoryKey::Add(index),
         ),
         (
             Label::Text("M−"),
-            format!("Subtract from {text}"),
+            format!("Subtract from {stored_as}"),
             MemoryKey::Subtract(index),
         ),
         (
             Label::Icon(icons::DELETE),
-            format!("Remove {text}"),
+            format!("Remove {stored_as}"),
             MemoryKey::Forget(index),
         ),
     ]
