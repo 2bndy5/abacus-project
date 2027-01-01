@@ -6134,10 +6134,15 @@ fn escape_leaves_mini_mode_on_a_page() {
 
     // It first stops what is being calculated.
     let mut window = mini_page((1280.0, 720.0), "");
-    window.event(Event::Paste(slow_line() + "="));
+    window.event(Event::Paste(slow_line()));
+    window.event(Event::Text("=".into()));
     window.step();
+    assert!(window.state().session().is_working());
     press(&mut window, Key::Escape);
+    assert!(!window.state().session().is_working());
     window.get_by_label("Back to full view");
+    assert!(pairs(&window).is_empty());
+    assert_eq!(line(&window), "");
 }
 
 #[test]
