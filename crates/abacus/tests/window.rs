@@ -6712,7 +6712,7 @@ fn the_handles_go_away() {
     }
 }
 
-const BAR: [&str; 3] = ["Brackets", "Cut", "Copy"];
+const BAR: [&str; 4] = ["Brackets", "Cut", "Copy", "Paste"];
 
 /// Where the bar is, if it is shown.
 fn bar(window: &Window) -> Option<Rect> {
@@ -6997,4 +6997,98 @@ fn the_bar_finds_its_place_above_a_keyboard() {
             }
         }
     }
+}
+
+/// Taps "Paste". Returns whether the system was asked for its clipboard.
+fn tap_paste(window: &mut Window) -> bool {
+    let at = window.get_by_label("Paste").rect().center();
+    let mut is_asked = false;
+    for event in tap_events(at) {
+        window.event(event);
+        window.step();
+        assert!(wants_keyboard(window));
+        let viewports = window.output().viewport_output.values();
+        let mut commands = viewports.flat_map(|viewport| &viewport.commands);
+        is_asked |= commands.any(|command| format!("{command:?}") == "RequestPaste");
+    }
+    is_asked
+}
+
+fn offers_paste(window: &Window) -> bool {
+    window.query_by_label("Paste").is_some()
+}
+
+#[test]
+fn a_selection_can_be_replaced_by_pasting() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let mut window = selected(mode, ITEMS, 9);
+        assert!(tap_paste(&mut window));
+        window.event(Event::Paste("45".into()));
+        pause(&mut window);
+        assert_eq!(edited(&window), "12.5+sin(45)×7", "{mode:?}");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_tap_on_the_ring_offers_to_paste() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, "1+2");
+        let at = character(&window, "1+2", 2);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        assert!(!offers_paste(&window));
+        let ring = handle(&window).center();
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(offers_paste(&window), "{mode:?}");
+        for other in ["Brackets", "Cut", "Copy"] {
+            assert!(window.query_by_label(other).is_none(), "{other}");
+        }
+        // Again, and it is gone. So it is after the cursor was moved.
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(!offers_paste(&window));
+        let to = field(&window).right_center();
+        drag_handle(&mut window, to);
+        assert!(!offers_paste(&window));
+        let ring = handle(&window).center();
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(tap_paste(&mut window));
+        window.event(Event::Paste("45".into()));
+        pause(&mut window);
+        assert_eq!(line(&window), "1+245");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_long_press_on_an_empty_line_offers_to_paste() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Programmer] {
+        let mut window = quick_phone(mode, "");
+        let at = field(&window).center();
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        press_at(&mut window, at, false);
+        pause(&mut window);
+        assert!(offers_paste(&window), "{mode:?}");
+        type_in(&mut window, "1");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_tap_elsewhere_takes_the_offer_back() {
+    let mut window = quick_phone(Mode::Standard, "1+2");
+    let at = character(&window, "1+2", 2);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    let ring = handle(&window).center();
+    tap_at(&mut window, ring);
+    pause(&mut window);
+    assert!(offers_paste(&window));
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert!(!offers_paste(&window));
 }

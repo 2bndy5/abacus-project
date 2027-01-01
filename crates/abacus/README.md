@@ -22,7 +22,11 @@ A line keeps the value it was given, even if you add to the stored one later. Re
 
 On a touch screen, touch the line and drag the handle below the cursor to move it. A double tap or a long press selects a
 number, a name, or a function with its brackets. Then there is a handle at each end, and a small bar to put brackets around
-the selection, cut it or copy it. A double click with a mouse selects in the same way.
+the selection, cut it, copy it or paste over it. Without a selection, tap the handle, or press long on an empty line, to
+paste. A double click with a mouse selects in the same way.
+
+A browser lets the app read the clipboard only if the page came over `https`, and may ask first. Without `https` there is no
+*Paste* in the bar, but the paste key of a keyboard works.
 
 `(` goes around what is selected, as the function keys do.
 

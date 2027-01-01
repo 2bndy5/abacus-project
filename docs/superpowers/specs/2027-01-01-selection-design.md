@@ -77,9 +77,9 @@ A **double tap, a double click or a long press** selects the item at that place:
 ## The bar (call)
 
 ```
-      ┌──────┬───────┬────────┐
-      │  ( ) │  Cut  │  Copy  │
-      └──────┴───────┴────────┘
+      ┌──────┬───────┬────────┬─────────┐
+      │  ( ) │  Cut  │  Copy  │  Paste  │
+      └──────┴───────┴────────┴─────────┘
    12.5+ sin(60) ×7
         ○       ○
 ```
@@ -87,6 +87,10 @@ A **double tap, a double click or a long press** selects the item at that place:
 It is above the line while the handles are there and none is dragged, or below the handles if there is no room above. It has
 the frame and shadow of the app's menus. `( )` saves the way to the signs of the phone's keyboard, since the REPL has no keys.
 After *Copy*, the selection stays.
+
+*Paste* was added after the owner tried it on a phone. Without a selection, a tap on the handle or a long press on an empty
+line offers it alone. Browsers let a page read the clipboard only over `https`, so without that it is not shown. Copying has
+an older way, which works there too.
 
 ## Done when
 

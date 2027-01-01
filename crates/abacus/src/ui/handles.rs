@@ -2,7 +2,7 @@
 
 use super::display::{self, Drawn};
 use super::keypad::{Button, Label};
-use super::{Command, theme::Colors};
+use super::{Command, clipboard, theme::Colors};
 use crate::session::{Action, Edit, Line};
 use eframe::egui::text::CCursor;
 use eframe::egui::{
@@ -64,6 +64,8 @@ struct Grip {
     start: f32,
     /// When the line was scrolled last.
     scrolled: f64,
+    /// Whether the finger has gone anywhere.
+    is_moved: bool,
 }
 
 /// Whether a finger is on a handle or the bar, or has just left it.
@@ -89,9 +91,17 @@ fn is_part_held(ctx: &Context, part: Part) -> bool {
     })
 }
 
+/// Whether a finger has just left a handle without moving it.
+fn is_tapped(ctx: &Context, part: Part) -> bool {
+    let is_over = (ctx.read_response(part.id())).is_some_and(|handle| handle.drag_stopped());
+    let grip: Option<Grip> = ctx.data(|data| data.get_temp(part.id()));
+    is_over && grip.is_some_and(|grip| !grip.is_moved)
+}
+
 /// Shows a handle below the cursor of the line, or one below each end of the selection, over
-/// everything else. Returns where one was dragged.
-pub fn show(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
+/// everything else. Returns where one was dragged. A tap on that of the cursor offers to paste, or
+/// takes the offer back.
+pub fn show(ctx: &Context, line: &Line, offers_paste: bool, colors: &Colors) -> Option<Command> {
     let drawn: Drawn = ctx.data(|data| data.get_temp(display::line_id()))?;
     let text = line.text();
     let (anchor, cursor) = line.selection();
@@ -121,6 +131,9 @@ pub fn show(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
         let to = handle.show(ctx, &drawn, colors);
         moved = to.map(|to| (handle.part, to)).or(moved);
     }
+    if is_tapped(ctx, Part::Cursor) {
+        return Some(Command::OfferPaste(!offers_paste));
+    }
     let (part, to) = moved?;
     let to_byte = |index: usize| {
         let mut starts = text.char_indices().map(|(byte, _)| byte);
@@ -137,7 +150,7 @@ pub fn show(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
         Part::Cursor | Part::Start => cursor != to_byte(start),
         Part::End => cursor != to_byte(end),
     };
-    is_new.then_some(Action::Edit(Edit::Select { anchor, cursor }))
+    is_new.then_some(Command::Act(Action::Edit(Edit::Select { anchor, cursor })))
 }
 
 impl Handle {
@@ -197,10 +210,15 @@ impl Handle {
                 beside: finger.x - caret.center().x,
                 start: finger.x,
                 scrolled: now,
+                is_moved: false,
             };
             ctx.data_mut(|data| data.insert_temp(id, grip));
         }
-        let grip: Grip = ctx.data(|data| data.get_temp(id))?;
+        let mut grip: Grip = ctx.data(|data| data.get_temp(id))?;
+        if !grip.is_moved && (finger.x - grip.start).abs() > STILL {
+            grip.is_moved = true;
+            ctx.data_mut(|data| data.insert_temp(id, grip));
+        }
         // A browser that cancels a touch does not say that the pointer is gone.
         if !ctx.input(|input| input.any_touches()) {
             return None;
@@ -238,15 +256,22 @@ impl Handle {
     }
 }
 
-/// Shows what can be done with the selection, near it but inside `visible`. There is nothing while
-/// a handle is dragged. Returns what was pressed.
-pub fn bar(ctx: &Context, line: &Line, visible: Rect, colors: &Colors) -> Option<Command> {
+/// Shows what can be done with the selection, near it but inside `visible`. Without one, it can
+/// offer to paste. There is nothing while a handle is dragged. Returns what was pressed.
+pub fn bar(
+    ctx: &Context,
+    line: &Line,
+    visible: Rect,
+    offers_paste: bool,
+    colors: &Colors,
+) -> Option<Command> {
     /// The size of a button, which is enough for a finger.
-    const BUTTON: Vec2 = vec2(60.0, 36.0);
+    const BUTTON: Vec2 = vec2(50.0, 36.0);
     /// The space between the bar and the line or the rings.
     const GAP: f32 = 4.0;
 
-    if !line.is_chosen() || Part::ALL.into_iter().any(|part| is_part_held(ctx, part)) {
+    let is_chosen = line.is_chosen();
+    if !(is_chosen || offers_paste) || Part::ALL.into_iter().any(|part| is_part_held(ctx, part)) {
         return None;
     }
     let drawn: Drawn = ctx.data(|data| data.get_temp(display::line_id()))?;
@@ -256,11 +281,17 @@ pub fn bar(ctx: &Context, line: &Line, visible: Rect, colors: &Colors) -> Option
         let caret = drawn.galley.pos_from_cursor(CCursor::new(at));
         caret.translate(drawn.at.to_vec2())
     });
-    let buttons = [
+    let mut buttons = vec![
         ("( )", "Brackets", Command::Act(Action::Edit(Edit::Open))),
         ("Cut", "Cut", Command::Cut),
         ("Copy", "Copy", Command::Copy),
     ];
+    if !is_chosen {
+        buttons.clear();
+    }
+    if clipboard::can_paste() {
+        buttons.push(("Paste", "Paste", Command::Paste));
+    }
     let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(4));
     let inside = vec2(BUTTON.x * buttons.len() as f32, BUTTON.y);
     let size = inside + frame.total_margin().sum();
