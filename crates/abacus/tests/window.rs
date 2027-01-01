@@ -806,6 +806,23 @@ fn history_opens_over_the_keys_or_beside_them() {
 }
 
 #[test]
+fn pictures_of_the_memory() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        for line in ["10", "1/3", "√(8)/6"] {
+            type_in(&mut window, line);
+            click(&mut window, &["Memory store", "Clear"]);
+        }
+        click(&mut window, &["Memory list", "Recall 10 as m1"]);
+        type_in(&mut window, "+");
+        click(&mut window, &["Memory list"]);
+        window.snapshot(format!("memory-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
+#[test]
 fn memory_keys_and_list() {
     let mut window = window();
     assert!(
@@ -819,11 +836,18 @@ fn memory_keys_and_list() {
         &mut window,
         &["Memory store", "Clear", "5", "Memory store", "Memory list"],
     );
-    let rows = ["Recall 5", "Recall 1/3"].map(|name| window.get_by_label(name).rect());
+    let rows = ["Recall 5 as m2", "Recall 1/3 as m1"].map(|name| window.get_by_label(name).rect());
     assert!(rows[0].top() < rows[1].top());
-    click(&mut window, &["Add to 1/3", "Subtract from 5"]);
-    window.get_by_label("Recall 16/3");
-    click(&mut window, &["Remove 0", "Recall 16/3"]);
+    for (row, name) in rows.into_iter().zip(["m2", "m1"]) {
+        let texts = painted(&window);
+        let mut texts = texts
+            .iter()
+            .filter(|(text, place, _)| text == name && row.contains_rect(*place));
+        assert!(texts.next().is_some(), "{name}");
+    }
+    click(&mut window, &["Add to m1", "Subtract from m2"]);
+    window.get_by_label("Recall 16/3 as m1");
+    click(&mut window, &["Remove m2", "Recall 16/3 as m1"]);
     assert_eq!(
         (line(&window).as_str(), answer(&window).as_str()),
         ("5×m1", "80/3")
@@ -1171,9 +1195,9 @@ fn typed_signs_and_copies_work_in_programmer_mode() {
     assert_eq!(copied(&mut window).as_deref(), Some("0x9"));
     window.key_press_modifiers(Modifiers::COMMAND, Key::M);
     settle(&mut window);
-    click(&mut window, &["Memory list", "Recall 9"]);
+    click(&mut window, &["Memory list", "Recall 9 as m1"]);
     assert_eq!(line(&window), "m1");
-    click(&mut window, &["Memory list", "Add to 9"]);
+    click(&mut window, &["Memory list", "Add to m1"]);
     assert_eq!(
         window.state().session().words().memory()[0].to_string(),
         "18"

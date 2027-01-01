@@ -768,7 +768,7 @@ fn memory_keeps_exact_values() {
     session.type_in("2+");
     session.act(Action::Memory(MemoryKey::Recall(0)));
     session.act(Action::Memory(MemoryKey::Recall(1)));
-    assert_eq!(session.line(), "2+m1×m2");
+    assert_eq!(session.line(), "2+m2×m1");
     assert_eq!(session.forms().0, "7/3");
     session.act(Action::Memory(MemoryKey::Forget(0)));
     assert_eq!(memory(&session), ["1/3"]);
@@ -776,6 +776,136 @@ fn memory_keeps_exact_values() {
     assert!(memory(&session).is_empty());
     session.type_in("=");
     assert_eq!(session.forms().0, "7/3");
+}
+
+/// The names of the stored values, newest first.
+fn memory_names(session: &Session) -> Vec<String> {
+    (0..)
+        .map_while(|index| session.memory_name(index))
+        .collect()
+}
+
+/// Stores the answers of some lines, one after the other.
+fn stored(lines: &[&str]) -> Keys {
+    let mut keys = Keys::default();
+    for line in lines {
+        keys.type_in(line);
+        keys.act(Action::Memory(MemoryKey::Store));
+        keys.act(Action::Edit(Clear));
+    }
+    keys
+}
+
+#[test]
+fn stored_values_keep_their_names() {
+    let mut keys = stored(&["10", "20", "30"]);
+    assert_eq!(memory_names(&keys.0), ["m3", "m2", "m1"]);
+    keys.act(Action::Memory(MemoryKey::Recall(2)));
+    keys.type_in("+");
+    keys.act(Action::Memory(MemoryKey::Recall(0)));
+    assert_eq!(keys.line(), "m1+m3");
+    assert_eq!(keys.forms().0, "40");
+    // Neither adding to one nor removing another changes them.
+    keys.act(Action::Memory(MemoryKey::Add(1)));
+    keys.act(Action::Memory(MemoryKey::Forget(2)));
+    assert_eq!(memory(&keys), ["30", "60"]);
+    assert_eq!(memory_names(&keys.0), ["m3", "m2"]);
+    // A new one never gets a name that is still in the list.
+    keys.act(Action::Memory(MemoryKey::Forget(1)));
+    keys.act(Action::Memory(MemoryKey::Store));
+    assert_eq!(memory_names(&keys.0), ["m4", "m3"]);
+    keys.act(Action::Memory(MemoryKey::Clear));
+    keys.act(Action::Memory(MemoryKey::Store));
+    assert_eq!(memory_names(&keys.0), ["m1"]);
+}
+
+#[test]
+fn a_line_keeps_the_value_of_a_name() {
+    let mut keys = stored(&["5", "7"]);
+    keys.act(Action::Memory(MemoryKey::Recall(1)));
+    keys.act(Action::Memory(MemoryKey::Add(1)));
+    assert_eq!(memory(&keys), ["7", "10"]);
+    // `m1` is 5 in this line. `m2` would be wrong too, since that is 7.
+    keys.type_in("+");
+    keys.act(Action::Memory(MemoryKey::Recall(1)));
+    assert_eq!(keys.line(), "m1+m3");
+    assert_eq!(keys.forms().0, "15");
+    // The same one again needs no other name.
+    keys.type_in("+");
+    keys.act(Action::Memory(MemoryKey::Recall(1)));
+    assert_eq!(keys.line(), "m1+m3+m3");
+
+    // Once the line no longer has it, the name is free.
+    let mut keys = stored(&["5"]);
+    keys.act(Action::Memory(MemoryKey::Recall(0)));
+    keys.act(Action::Memory(MemoryKey::Add(0)));
+    keys.type_in("+");
+    for _ in 0.."m1+".len() {
+        keys.act(Action::Edit(Backspace));
+    }
+    assert_eq!(keys.line(), "");
+    keys.act(Action::Memory(MemoryKey::Recall(0)));
+    assert_eq!(keys.line(), "m1");
+    assert_eq!(keys.forms().0, "10");
+}
+
+#[test]
+fn names_of_stored_values_are_saved() {
+    let mut keys = stored(&["10", "20", "30"]);
+    keys.act(Action::Memory(MemoryKey::Forget(1)));
+    keys.act(Action::Mode(Mode::Programmer));
+    for digit in ["4", "5", "6"] {
+        keys.type_in(digit);
+        keys.act(Action::Memory(MemoryKey::Store));
+        keys.act(Action::Edit(Clear));
+    }
+    keys.act(Action::Memory(MemoryKey::Forget(0)));
+    keys.act(Action::Memory(MemoryKey::Forget(1)));
+    let names = |session: &Session| {
+        let words = session.words();
+        let of_words = (0..).map_while(|index| words.memory_name(index));
+        (memory_names(session), of_words.collect::<Vec<_>>())
+    };
+    let text = keys.0.to_text();
+    let (back, is_whole) = Session::read(&text);
+    assert!(is_whole);
+    let expected = (vec!["m3".into(), "m1".into()], vec!["m2".into()]);
+    assert_eq!(names(&back), expected);
+
+    // Older files have no numbers, and damaged ones may have some that cannot be. All get new ones.
+    for wrong in ["[]", "[3]", "[1,3]", "[3,3]", "[1,0]", "[4294967295,1]"] {
+        let changed = text.replacen(
+            "memory_numbers:[3,1]",
+            &format!("memory_numbers:{wrong}"),
+            1,
+        );
+        assert_ne!(changed, text);
+        assert_eq!(
+            memory_names(&Session::from_text(&changed)),
+            ["m2", "m1"],
+            "{wrong}"
+        );
+    }
+    // The same for programmer mode, without losing the value or the base.
+    for wrong in ["[]", "[0]", "[-1]", "[1.5]", "no list"] {
+        let changed = text.replacen("word_numbers:[2]", &format!("word_numbers:{wrong}"), 1);
+        let changed = changed.replacen("no list", "\"no list\"", 1);
+        assert_ne!(changed, text);
+        let (back, is_whole) = Session::read(&changed);
+        // The app keeps a copy of a file that it could not read whole.
+        assert_eq!(is_whole, ["[]", "[0]"].contains(&wrong), "{wrong}");
+        assert_eq!(names(&back).1, ["m1"], "{wrong}");
+        assert_eq!(back.words().memory(), keys.0.words().memory(), "{wrong}");
+        assert_eq!(back.words().base(), keys.0.words().base(), "{wrong}");
+    }
+    let without = text.replacen(",word_numbers:[2]", "", 1);
+    assert_ne!(without, text);
+    assert!(Session::read(&without).1);
+    let older = Session::from_text(include_str!("saved-4.ron"));
+    assert_eq!(
+        names(&older),
+        (vec!["m2".into(), "m1".into()], vec!["m1".into()])
+    );
 }
 
 #[test]

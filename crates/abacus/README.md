@@ -17,6 +17,9 @@ are still open. While there are none, `)` does nothing.
 A function key such as `sin` takes the number, name or bracket before the cursor: `30` and then `sin` gives `sin(30)`.
 To multiply, type `×` first.
 
+The memory can hold many values. Each has a name, such as `m1`, which it keeps and which the line shows when you recall it.
+A line keeps the value it was given, even if you add to the stored one later. Recalled again, that one gets another name there.
+
 On a touch screen, touch the line and drag the handle below the cursor to move it. A double tap or a long press selects a
 number, a name, or a function with its brackets. Then there is a handle at each end, and a small bar to put brackets around
 the selection, cut it or copy it. A double click with a mouse selects in the same way.

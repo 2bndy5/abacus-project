@@ -30,7 +30,7 @@ pub use words::{WordEntry, WordShown, Words};
 pub use worker::{Work, Worker};
 
 use abacus_cas::{AngleUnit, Expr, Limits, Typed};
-use memory::Addition;
+use memory::{Addition, Stored};
 use rates::{Exchange, is_money};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -480,7 +480,7 @@ pub struct Session {
     revision: u64,
     trimmed: usize,
     /// The newest is first.
-    memory: Vec<Answer>,
+    memory: Stored<Answer>,
     /// What is still to be added to it. The oldest is first.
     additions: VecDeque<Addition>,
     /// Where the sum goes that is being calculated.
@@ -523,7 +523,7 @@ impl Default for Session {
             stepped: None,
             revision: 0,
             trimmed: 0,
-            memory: Vec::new(),
+            memory: Stored::default(),
             additions: VecDeque::new(),
             adding_to: None,
         }
@@ -726,7 +726,12 @@ impl Session {
 
     /// The stored values of standard and scientific mode, newest first.
     pub fn memory(&self) -> &[Answer] {
-        &self.memory
+        self.memory.values()
+    }
+
+    /// The name of a stored value, such as `m1`. It never changes.
+    pub fn memory_name(&self, index: usize) -> Option<String> {
+        self.memory.name(index)
     }
 
     /// The answer of the line as it is now.
@@ -1220,26 +1225,22 @@ impl Session {
         match key {
             MemoryKey::Store => {
                 if let Some(answer) = self.main_answer() {
-                    self.memory.insert(0, answer.clone());
+                    self.memory.store(answer.clone());
                 }
             }
             MemoryKey::Add(index) => self.add_to_memory(index, false),
             MemoryKey::Subtract(index) => self.add_to_memory(index, true),
             MemoryKey::Recall(index) => {
-                let value = self.memory.get(index)?.value();
+                let value = self.memory().get(index)?.value();
                 if self.is_done {
                     self.line = Line::default();
                     self.forget_known();
                     self.is_done = false;
                 }
-                let name = self.name_for(value);
+                let name = self.name_for(index, value)?;
                 return self.edit(&Edit::Name(name));
             }
-            MemoryKey::Forget(index) => {
-                if index < self.memory.len() {
-                    self.memory.remove(index);
-                }
-            }
+            MemoryKey::Forget(index) => self.memory.forget(index),
             MemoryKey::Clear => self.memory.clear(),
         }
         None
@@ -1274,7 +1275,7 @@ impl Session {
         let addition = self.additions.pop_front()?;
         self.adding_to = Some(addition.index);
         Some(MemoryJob {
-            stored: self.memory.get(addition.index).map(Answer::value),
+            stored: self.memory().get(addition.index).map(Answer::value),
             addition,
         })
     }
@@ -1286,31 +1287,30 @@ impl Session {
         };
         match self.memory.get_mut(index) {
             Some(stored) => *stored = sum,
-            None => self.memory.insert(0, sum),
+            None => self.memory.store(sum),
         }
     }
 
-    /// A name for a value in this line: `m1`, or the next one that is free.
-    fn name_for(&mut self, value: Value) -> String {
-        let is_used = |name: &str| {
-            let in_line = line::names(self.line.text());
-            in_line.iter().any(|(used, _)| *used == name)
+    /// A name for a stored value in this line.
+    fn name_for(&mut self, index: usize, value: Value) -> Option<String> {
+        let in_line = line::names(self.line.text());
+        let is_known = |name: &str| {
+            let mut known = self.known.iter();
+            known.any(|known| known.name == name && known.value == value)
         };
-        let mut number = 1;
-        loop {
-            let name = format!("m{number}");
-            match self.known.iter().find(|known| known.name == name) {
-                Some(known) if known.value == value => return name,
-                None if !is_used(&name) => {
-                    self.known.push(Known {
-                        name: name.clone(),
-                        value,
-                    });
-                    return name;
-                }
-                _ => number += 1,
-            }
+        let name = self.memory.free_name(index, |name| {
+            is_known(name) || !in_line.iter().any(|(used, _)| *used == name)
+        })?;
+        if !is_known(&name) {
+            let mut known = self.known.clone();
+            known.retain(|known| known.name != name);
+            known.push(Known {
+                name: name.clone(),
+                value,
+            });
+            self.set_known(known);
         }
+        Some(name)
     }
 
     /// From here on, only `ans` has a value: the latest answer.

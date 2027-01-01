@@ -4,6 +4,7 @@ use super::{
     Answer, Base, DecimalText, Entry, Exact, ExactEntry, Graph, Kind, Known, Mode, Pair, Plane,
     Quantity, RatesFrom, Session, Settings, Size, Source, Value, WordEntry,
     answer::written,
+    memory::Stored,
     rates::{read_day, write_day},
 };
 use abacus_cas::{AngleUnit, Expr, Limits, parse};
@@ -31,7 +32,9 @@ struct File {
     settings: Settings,
     history: Vec<SavedLine>,
     memory: Vec<SavedAnswer>,
+    memory_numbers: Vec<u32>,
     words: SavedWords,
+    word_numbers: Vec<u32>,
     units: SavedUnits,
     graph: SavedGraph,
 }
@@ -56,7 +59,11 @@ struct Parts {
     #[serde(deserialize_with = "present")]
     memory: Part,
     #[serde(deserialize_with = "present")]
+    memory_numbers: Part,
+    #[serde(deserialize_with = "present")]
     words: Part,
+    #[serde(deserialize_with = "present")]
+    word_numbers: Part,
     #[serde(deserialize_with = "present")]
     units: Part,
     #[serde(deserialize_with = "present")]
@@ -499,11 +506,13 @@ impl Session {
             angle: self.angle.into(),
             settings: self.settings.clone(),
             history: self.history.iter().map(SavedLine::new).collect(),
-            memory: self.memory.iter().map(SavedAnswer::new).collect(),
+            memory: self.memory().iter().map(SavedAnswer::new).collect(),
+            memory_numbers: self.memory.numbers().to_vec(),
             words: SavedWords {
                 kind: SavedKind::new(self.words.base, self.words.kind),
-                memory: self.words.memory.iter().map(Exact::to_string).collect(),
+                memory: (self.words.memory().iter()).map(Exact::to_string).collect(),
             },
+            word_numbers: self.words.memory.numbers().to_vec(),
             units: SavedUnits {
                 quantity: self.units.quantity.name().into(),
                 pairs: self.units.pairs.map(SavedPair::new).into(),
@@ -549,6 +558,7 @@ impl Session {
         let memory = reader.list(parts.memory, |answer| {
             answer.into_rust::<SavedAnswer>().ok()?.read()
         });
+        let numbers = reader.newer_part(parts.memory_numbers);
         let angle = reader
             .part(parts.angle)
             .map_or(AngleUnit::Degrees, Unit::into);
@@ -557,7 +567,7 @@ impl Session {
             exact_mode: Mode::Scientific,
             angle,
             history,
-            memory,
+            memory: Stored::new(memory, numbers),
             latest,
             graph: reader.newer_part::<SavedGraph>(parts.graph).read(),
             ..Self::default()
@@ -575,12 +585,13 @@ impl Session {
         session.units.quantity = quantity.unwrap_or(Quantity::Length);
         session.convert_zero();
         let words: SavedWords = reader.newer_part(parts.words);
+        let numbers = reader.newer_part(parts.word_numbers);
         if let Some((base, kind)) = reader.note(words.kind.read()) {
             (session.words.base, session.words.kind) = (base, kind);
         }
         let memory = words.memory.iter();
         let memory = memory.filter_map(|text| reader.note(read_exact(text)));
-        session.words.memory = memory.collect();
+        session.words.memory = Stored::new(memory.collect(), numbers);
         session.words.set_latest(latest_word);
         session.trim_history();
         session.forget_known();
