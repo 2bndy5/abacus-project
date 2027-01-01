@@ -17,7 +17,11 @@ are still open. While there are none, `)` does nothing.
 A function key such as `sin` takes the number, name or bracket before the cursor: `30` and then `sin` gives `sin(30)`.
 To multiply, type `×` first.
 
-On a touch screen, touch the line and drag the handle below the cursor to move it.
+On a touch screen, touch the line and drag the handle below the cursor to move it. A double tap or a long press selects a
+number, a name, or a function with its brackets. Then there is a handle at each end, and a small bar to put brackets around
+the selection, cut it or copy it. A double click with a mouse selects in the same way.
+
+`(` goes around what is selected, as the function keys do.
 
 Programmer mode calculates with whole numbers of 8 to 64 bits, as a chip does. It shows the answer in four
 bases, and says so when a step did not fit. Bits can be seen and flipped. See
@@ -66,6 +70,8 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
   click or a tap completes the name, and puts the brackets of a function around the number, name or function that
   follows: `ta` before `sin(60)` gives `tan(sin(60))`. Enter always calculates. The settings can turn the list off. Tab
   then completes with the first match.
+- A name can also be typed over a selection. Completing it puts the brackets around what was selected: select `1+2`, type
+  `ta` and press Tab for `tan(1+2)`.
 - Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
 - A `)` without a partner can be typed here. Enter then says what is wrong.
 - Lines of programmer mode and the converter are not shown.

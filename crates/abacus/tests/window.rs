@@ -6878,3 +6878,27 @@ fn a_finished_line_is_not_cut() {
     assert_eq!(line(&window), "1+1");
     assert_eq!(pairs(&window), ["1+1"]);
 }
+
+#[test]
+fn pictures_of_a_selection() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (mode, theme, index, name) in [
+        (Mode::Standard, Theme::Dark, 6, "selection-dark"),
+        (Mode::Standard, Theme::Light, 6, "selection-light"),
+        (Mode::Repl, Theme::Dark, 13, "selection-repl-dark"),
+    ] {
+        let mut window = quick_phone(mode, "");
+        let settings = Settings {
+            theme,
+            ..Settings::default()
+        };
+        act(&mut window, Action::Change(settings));
+        type_in(&mut window, ITEMS);
+        let at = character(&window, "12.5+", index);
+        tap_at(&mut window, at);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        window.snapshot(name);
+        all.extend_harness(&mut window);
+    }
+}
