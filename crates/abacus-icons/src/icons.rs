@@ -146,6 +146,9 @@ pub const ABOUT: &str = "\u{e02e}";
 /// The `hand` icon.
 pub const HAND: &str = "\u{e02f}";
 
+/// The `full-screen` icon.
+pub const FULL_SCREEN: &str = "\u{e030}";
+
 /// Every icon: its name, and the text that shows it.
 #[rustfmt::skip]
 pub const ALL: &[(&str, &str)] = &[
@@ -197,4 +200,5 @@ pub const ALL: &[(&str, &str)] = &[
     ("renew", RENEW),
     ("about", ABOUT),
     ("hand", HAND),
+    ("full-screen", FULL_SCREEN),
 ];

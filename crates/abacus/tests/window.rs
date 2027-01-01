@@ -6013,3 +6013,227 @@ fn pictures_of_mini_mode() {
         all.extend_harness(&mut window);
     }
 }
+
+/// Tells the app the size of its page, and gives the harness the same size. A browser does both,
+/// but the harness does not know that the scale makes its points larger.
+fn fit_page(window: &mut Window, size: (f32, f32)) {
+    window.state_mut().set_page(vec2(size.0, size.1));
+    settle(window);
+    window.set_size(vec2(size.0, size.1) / window.ctx.zoom_factor());
+    settle(window);
+}
+
+/// A page of that size in a browser, in mini mode.
+fn mini_page(size: (f32, f32), text: &str) -> Window {
+    let mut window = window_with(size, Theme::Dark);
+    fit_page(&mut window, size);
+    click(&mut window, &["Mini mode"]);
+    fit_page(&mut window, size);
+    type_in(&mut window, text);
+    window
+}
+
+#[test]
+fn the_scale_follows_the_page() {
+    let mut window = mini_page((1920.0, 1080.0), "");
+    for (size, scale) in [
+        ((1920.0, 1080.0), 3.6),
+        ((3840.0, 2160.0), 7.2),
+        ((768.0, 1024.0), 2.5),
+        ((360.0, 640.0), 1.2),
+        ((320.0, 200.0), 1.0),
+        ((1920.0, 1080.0), 3.6),
+    ] {
+        fit_page(&mut window, size);
+        let zoom = window.ctx.zoom_factor();
+        assert!((zoom - scale).abs() < 0.001, "{size:?}: {zoom}");
+    }
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(window.ctx.zoom_factor(), 1.0);
+
+    // On a computer, it belongs to the user.
+    let mut window = mini((300.0, 240.0), "");
+    window.ctx.set_zoom_factor(1.5);
+    settle(&mut window);
+    type_in(&mut window, "1+1");
+    assert_eq!(window.ctx.zoom_factor(), 1.5);
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(window.ctx.zoom_factor(), 1.5);
+}
+
+#[test]
+fn a_page_shows_the_latest_pairs() {
+    for size in [(1920.0, 1080.0), (768.0, 1024.0)] {
+        let mut window = mini_page(size, "1+1=");
+        type_in(&mut window, "7*8=");
+        type_in(&mut window, "1/3");
+        let title = window.get_by_label("Back to full view").rect().bottom();
+        let inside = window.ctx.content_rect().with_min_y(title);
+        for name in ["1+1 = 2", "7×8 = 56", "Calculation", "Answer: 1/3"] {
+            let place = window.get_by_label(name).rect();
+            assert!(inside.contains_rect(place), "{size:?} {name}: {place}");
+        }
+        assert!(window.query_by_label("7").is_none());
+        press(&mut window, Key::Escape);
+        type_in(&mut window, "√(8)/6+sin(60)=");
+        let place = window.get_by_label_contains("√(8)÷6+sin(60) = ").rect();
+        assert!(inside.contains_rect(place), "{size:?}: {place}");
+    }
+}
+
+#[test]
+fn every_mode_of_a_page_has_mini_mode() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Graphing,
+        Mode::Programmer,
+        Mode::Date,
+        Mode::Converter,
+        Mode::TiCalculator,
+        Mode::HpCalculator,
+        Mode::Repl,
+    ] {
+        for size in [(300.0, 460.0), (568.0, 240.0)] {
+            let mut window = window_with(size, Theme::Dark);
+            act(&mut window, Action::Mode(mode));
+            fit_page(&mut window, size);
+            assert!(window.query_by_label("Keep on top").is_none());
+            let button = window.get_by_label("Mini mode").rect();
+            for other in window.query_all_by_role(Role::Button) {
+                let both = other.rect().shrink(1.0).intersect(button);
+                let is_same = other.rect() == button;
+                assert!(is_same || !both.is_positive(), "{mode:?} {size:?}: {both}");
+            }
+            click(&mut window, &["Mini mode"]);
+            fit_page(&mut window, size);
+            click(&mut window, &["Back to full view"]);
+            assert_eq!(window.state().session().mode(), mode);
+        }
+    }
+}
+
+#[test]
+fn escape_leaves_mini_mode_on_a_page() {
+    let mut window = mini_page((1280.0, 720.0), "2*si");
+    assert!(!suggested(&window).is_empty());
+    press(&mut window, Key::Escape);
+    assert!(suggested(&window).is_empty());
+    assert_eq!(line(&window), "2×si");
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+    window.get_by_label("Back to full view");
+    press(&mut window, Key::Escape);
+    window.get_by_label("Mini mode");
+    assert_eq!(window.state().session().mode(), Mode::Standard);
+
+    // It first stops what is being calculated.
+    let mut window = mini_page((1280.0, 720.0), "");
+    window.event(Event::Paste(slow_line() + "="));
+    window.step();
+    press(&mut window, Key::Escape);
+    window.get_by_label("Back to full view");
+}
+
+#[test]
+fn mini_mode_ends_with_full_screen() {
+    let tell = |window: &mut Window, is_full| {
+        let ctx = window.ctx.clone();
+        let has_to_end = window.state_mut().set_full_screen(&ctx, is_full);
+        settle(window);
+        has_to_end
+    };
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Scientific));
+    fit_page(&mut window, (1280.0, 720.0));
+    click(&mut window, &["Mini mode"]);
+    type_in(&mut window, "12+3");
+    // The browser has not decided yet, or it refused.
+    assert!(!tell(&mut window, false));
+    window.get_by_label("Back to full view");
+    assert!(!tell(&mut window, true));
+    window.get_by_label("Back to full view");
+    assert!(!tell(&mut window, false));
+    window.get_by_label("Mini mode");
+    assert_eq!(window.state().session().mode(), Mode::Scientific);
+    assert_eq!(line(&window), "12+3");
+    assert_eq!(window.ctx.zoom_factor(), 1.0);
+    // It came too late.
+    assert!(tell(&mut window, true));
+    assert!(!tell(&mut window, false));
+    window.get_by_label("Mini mode");
+}
+
+#[test]
+fn the_keyboard_leaves_room_in_mini_mode() {
+    let page = (780.0, 330.0);
+    let mut window = phone();
+    fit_page(&mut window, page);
+    tap(&mut window, "Mini mode");
+    fit_page(&mut window, page);
+    assert!(window.ctx.zoom_factor() > 1.05);
+    type_in(&mut window, "1/3");
+    for bottom in [110.0, 150.0, 200.0] {
+        let visible = Some(Rangef::new(0.0, bottom));
+        window.state_mut().set_visible(visible);
+        fit_page(&mut window, page);
+        assert_eq!(window.ctx.zoom_factor(), 1.0);
+        let input = window.get_by_label("Calculation").rect();
+        assert!(input.top() >= 0.0 && input.bottom() <= bottom, "{input}");
+    }
+
+    let page = (360.0, 640.0);
+    window.state_mut().set_visible(None);
+    fit_page(&mut window, page);
+    type_in(&mut window, "=");
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(40.0, 400.0)));
+    fit_page(&mut window, page);
+    let scale = window.ctx.zoom_factor();
+    assert!(scale > 1.05);
+    for name in ["Back to full view", "1÷3 = 1/3", "Calculation"] {
+        let place = window.get_by_label(name).rect() * scale;
+        assert!(place.top() >= 40.0 && place.bottom() <= 400.0, "{name}");
+    }
+}
+
+#[test]
+fn a_page_starts_again_in_the_mode_from_before() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Converter));
+    fit_page(&mut window, (1280.0, 720.0));
+    let ctx = window.ctx.clone();
+    window.state_mut().follow_address(&ctx, "#converter");
+    click(&mut window, &["Mini mode"]);
+    let written = window.state_mut().follow_address(&ctx, "#converter");
+    assert_eq!(written, None);
+    window.get_by_label("Back to full view");
+    let mut storage = Files::default();
+    eframe::App::save(window.state_mut(), &mut storage);
+    let ctx = eframe::egui::Context::default();
+    let app = App::with_storage(&ctx, Some(&storage));
+    assert_eq!(app.session().mode(), Mode::Converter);
+}
+
+#[test]
+fn pictures_of_mini_mode_on_a_page() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, size, name) in [
+        (Theme::Dark, (1280.0, 720.0), "dark"),
+        (Theme::Light, (1280.0, 720.0), "light"),
+        (Theme::Dark, (360.0, 640.0), "phone-dark"),
+    ] {
+        let mut window = window_with(size, theme);
+        fit_page(&mut window, size);
+        click(&mut window, &["Mini mode"]);
+        fit_page(&mut window, size);
+        type_in(&mut window, "√(8)/6+sin(60)=");
+        type_in(&mut window, "1/3+1/6=");
+        type_in(&mut window, "5!+1");
+        window.remove_cursor();
+        settle(&mut window);
+        window.snapshot(format!("mini-page-{name}"));
+        all.extend_harness(&mut window);
+    }
+}

@@ -248,8 +248,12 @@ struct View {
     has_handle: bool,
     repl: Repl,
     complete: Complete,
-    /// The part of the height that is not behind the keyboard of a phone.
+    /// The size of the page in a browser, at the usual scale. Without one, it is a window.
+    page: Option<Vec2>,
+    /// The part of its height that is not behind the keyboard of a phone.
     visible: Option<Rangef>,
+    /// Whether the browser shows the page in full screen.
+    is_full_screen: bool,
     /// Whether the browser tells when that changes.
     #[cfg(target_arch = "wasm32")]
     is_watching: bool,
@@ -588,6 +592,14 @@ impl App {
             view.has_handle = false;
         }
         match command {
+            // There is nothing left to clear. On a page, Escape also ends full screen.
+            Command::Act(Action::Edit(Edit::Clear))
+                if view.page.is_some()
+                    && view.before.is_some()
+                    && self.session.line().text().is_empty() =>
+            {
+                self.follow(ctx, Command::Mini);
+            }
             Command::Act(Action::Mode(mode)) if let Some(before) = &mut view.before => {
                 before.mode = mode;
             }
@@ -1112,6 +1124,12 @@ fn above_keys(rect: Rect, rows: usize) -> (Rect, Rect) {
     rect.split_top_bottom_at_y(rect.top() + (rect.height() / (rows + 1) as f32).round())
 }
 
+/// How much larger a page is drawn in mini mode: the smaller side has about 300 points, which are 8
+/// lines. In steps, so that the letters are not drawn anew for each pixel.
+fn scale(page: Vec2) -> f32 {
+    ((page.min_elem() / 30.0).floor() / 10.0).max(1.0)
+}
+
 /// Gives the window its full size.
 fn resize(ctx: &Context, size: Vec2) {
     ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
@@ -1260,6 +1278,7 @@ impl eframe::App for App {
         commands.extend(self.handle(&ctx, &colors));
         self.hide_keyboard(&ctx);
         self.catch_up(&ctx, commands);
+        self.set_scale(&ctx);
         if let Some(job) = self.session.memory_job() {
             self.memory_worker.send(job);
         }
@@ -1319,7 +1338,39 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Says which part of the height is not behind the keyboard of a phone, in points.
+    /// Says how large the page is in a browser, in points at the usual scale.
+    pub fn set_page(&mut self, size: Vec2) {
+        self.view.page = Some(size);
+    }
+
+    /// Says whether the browser shows the page in full screen. Returns whether that has to end, as
+    /// it is only for mini mode.
+    pub fn set_full_screen(&mut self, ctx: &Context, is_full: bool) -> bool {
+        let was_full = std::mem::replace(&mut self.view.is_full_screen, is_full);
+        if was_full && !is_full && self.view.before.is_some() {
+            self.catch_up(ctx, vec![Command::Mini]);
+        }
+        is_full && self.view.before.is_none()
+    }
+
+    /// Makes everything larger in mini mode on a page. In a window, the scale belongs to the user.
+    fn set_scale(&self, ctx: &Context) {
+        let Some(page) = self.view.page else {
+            return;
+        };
+        let height = self.view.visible.map_or(page.y, Rangef::span);
+        let scale = match self.view.before {
+            Some(_) => scale(vec2(page.x, height)),
+            None => 1.0,
+        };
+        if scale != ctx.zoom_factor() {
+            ctx.set_zoom_factor(scale);
+            ctx.request_discard("another scale");
+        }
+    }
+
+    /// Says which part of the height is not behind the keyboard of a phone, in points at the usual
+    /// scale.
     pub fn set_visible(&mut self, visible: Option<Rangef>) {
         /// The REPL needs so much for the title, the input and its preview.
         const LEAST: f32 = 100.0;
@@ -1345,9 +1396,10 @@ impl App {
         }
         // Zooming the page with two fingers also shows less of it.
         let is_zoomed = (viewport.scale() - 1.0).abs() > 0.01;
-        let [top, height] =
-            [viewport.offset_top(), viewport.height()].map(|size| size as f32 / ctx.zoom_factor());
-        let is_whole = top < 1.0 && top + height > ctx.content_rect().bottom() - 1.0;
+        let [top, height] = [viewport.offset_top(), viewport.height()].map(|size| size as f32);
+        let page = ctx.content_rect().size() * ctx.zoom_factor();
+        self.set_page(page);
+        let is_whole = top < 1.0 && top + height > page.y - 1.0;
         let visible = (!is_zoomed && !is_whole).then(|| Rangef::new(top, top + height));
         self.set_visible(visible);
     }
@@ -1447,6 +1499,8 @@ impl App {
         if self.session.mode() == Mode::Repl {
             self.view.is_open = false;
             if let Some(visible) = self.view.visible {
+                let scale = ui.ctx().zoom_factor();
+                let visible = Rangef::new(visible.min / scale, visible.max / scale);
                 let visible = visible.shrink(MARGIN);
                 rect = rect.intersect(Rect::everything_below(visible.min).with_max_y(visible.max));
             }
@@ -1498,13 +1552,8 @@ impl App {
         let header = take(HEADER);
         let line = if self.view.is_untitled {
             // Between the menu and the buttons.
-            let buttons = if cfg!(target_arch = "wasm32") {
-                1.0
-            } else {
-                2.0
-            };
             let place = header.with_min_x(header.left() + 38.0);
-            place.with_max_x(header.right() - 36.0 * buttons - 6.0)
+            place.with_max_x(header.right() - 36.0 * 2.0 - 6.0)
         } else {
             take(LINE).shrink2(vec2(10.0, 0.0))
         };
@@ -1591,7 +1640,8 @@ impl App {
     /// Everything below the title of the REPL.
     fn repl(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let mut commands = Vec::new();
-        if self.view.before.is_some() && ui.ctx().content_rect().height() >= WITH_KEYS {
+        let height = ui.ctx().content_rect().height();
+        if self.view.before.is_some() && self.view.page.is_none() && height >= WITH_KEYS {
             let height = (rect.height() * 0.55).min(320.0).round();
             let (above, keys) = rect.split_top_bottom_at_y(rect.bottom() - height);
             rect = above;
@@ -1877,8 +1927,13 @@ impl App {
         if !self.view.is_wide && has_list && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
-        // A page in a browser cannot stay on top.
-        if !cfg!(target_arch = "wasm32") && button(ui, icons::KEEP_ON_TOP, "Keep on top") {
+        // A page in a browser cannot stay on top, but it can be read from far away.
+        let (icon, name) = if self.view.page.is_some() {
+            (icons::FULL_SCREEN, "Mini mode")
+        } else {
+            (icons::KEEP_ON_TOP, "Keep on top")
+        };
+        if button(ui, icon, name) {
             command = Some(Command::Mini);
         }
         if mode == Mode::TiCalculator && self.ti.ti().is_some() {

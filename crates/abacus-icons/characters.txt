@@ -46,3 +46,4 @@ E02C calendar
 E02D renew
 E02E about
 E02F hand
+E030 full-screen
