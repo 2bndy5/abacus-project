@@ -279,6 +279,18 @@ impl Answer {
         }
     }
 
+    /// The main form as it is shown, with `…` if it was rounded.
+    fn marked_text(&self) -> String {
+        let decimal = self.decimal.as_ref().map(DecimalText::marked);
+        let exact = self.exact.clone();
+        let (first, second) = if self.decimal_first {
+            (decimal, exact)
+        } else {
+            (exact, decimal)
+        };
+        first.or(second).unwrap_or_default()
+    }
+
     /// The exact value.
     pub fn value(&self) -> Value {
         Value {
@@ -784,7 +796,7 @@ impl Session {
             let pairs = self.pairs().into_iter().rev();
             let mut answers = pairs.map(|(_, entry)| &entry.answer);
             let answer = answers.find(|answer| answer.value() == known.value)?;
-            answer.text().cloned()
+            Some(answer.marked_text()).filter(|text| !text.is_empty())
         })
     }
 

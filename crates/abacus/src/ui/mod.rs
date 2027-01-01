@@ -840,8 +840,9 @@ impl App {
         self.waiting_since = since(self.session.is_waiting(), self.waiting_since);
     }
 
-    /// Turns what was typed into actions, before the text field sees it.
-    fn type_keys(&mut self, ctx: &Context) {
+    /// Turns what was typed into actions, before the text field sees it. Returns those that must wait
+    /// for the text field: only it knows what the keyboard of a phone composes.
+    fn type_keys(&mut self, ctx: &Context) -> Vec<Command> {
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
         let is_settings = self.view.is_settings || self.view.is_about;
@@ -860,7 +861,8 @@ impl App {
         // The text field keeps this key from moving the focus.
         let has_tab = mode == Mode::Repl && focused == Some(line) && !is_menu && !is_settings;
         let mut is_back = false;
-        let mut commands = Vec::new();
+        let (mut commands, mut late) = (Vec::new(), Vec::new());
+        let mut is_late = false;
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 let command = match event {
@@ -939,8 +941,13 @@ impl App {
                     } => shortcut(*key, *modifiers, mode),
                     _ => None,
                 };
+                is_late |= matches!(event, Event::Ime(_));
                 let is_left = command.is_none();
-                commands.extend(command);
+                if is_late {
+                    late.extend(command);
+                } else {
+                    commands.extend(command);
+                }
                 is_left
             });
         });
@@ -948,11 +955,12 @@ impl App {
             ctx.memory_mut(|memory| memory.move_focus(FocusDirection::Previous));
         }
         let is_edit = |command: &Command| matches!(command, Command::Act(Action::Edit(_)));
-        if is_on_graph && commands.iter().any(is_edit) {
+        if is_on_graph && commands.iter().chain(&late).any(is_edit) {
             // The rest of it goes there too.
             ctx.memory_mut(|memory| memory.request_focus(line));
         }
         self.catch_up(ctx, commands);
+        late
     }
 
     /// Hands the input to the calculator, and lets it run.
@@ -1201,6 +1209,7 @@ impl eframe::App for App {
         self.receive(&ctx);
         let window = ui.max_rect();
         let inside = window.shrink(MARGIN);
+        let mut late = Vec::new();
         if self.session.mode() == Mode::TiCalculator
             && !self.view.is_settings
             && !self.view.is_about
@@ -1220,11 +1229,12 @@ impl eframe::App for App {
             self.hp.pause();
             self.ti.maintain(&ctx);
             self.hp.maintain(&ctx);
-            self.type_keys(&ctx);
+            late = self.type_keys(&ctx);
         }
 
         ui.painter().rect_filled(window, 0.0, colors.background);
         let mut commands = self.draw(ui, inside, &colors);
+        commands.extend(late);
         commands.extend(self.handle(&ctx, &colors));
         self.hide_keyboard(&ctx);
         self.catch_up(&ctx, commands);

@@ -117,6 +117,9 @@ impl Complete {
         if !has_focus || Popup::is_any_open(ui.ctx()) {
             return None;
         }
+        let letters = session.line().letters();
+        // For other letters, the choice starts again, also if these come back.
+        self.chosen = self.chosen.take().filter(|(old, _)| letters == Some(old));
         let chosen = self.index(session, &entries);
         let is_moved = std::mem::take(&mut self.is_moved);
         let height = ROW * entries.len().min(room) as f32 + around;

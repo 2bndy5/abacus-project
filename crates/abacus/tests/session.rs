@@ -1792,6 +1792,16 @@ fn constants_show_their_value() {
     assert_eq!(log.value, None);
     assert_eq!(log.forms, ["log(x)", "log(x, b)"]);
 
+    // A rounded value says so.
+    let keys = repl("0.1÷3=ans");
+    let value = suggestion(&keys, "ans").value.unwrap();
+    assert!(
+        value.starts_with("0.0333") && value.ends_with('…'),
+        "{value}"
+    );
+    let keys = repl("0.1+0.2=ans");
+    assert_eq!(suggestion(&keys, "ans").value.as_deref(), Some("0.3"));
+
     let mut keys = repl("1÷3+1÷6=ans+1=ans");
     assert_eq!(suggestion(&keys, "ans").value.as_deref(), Some("3/2"));
     // The line that is brought back has the answer before it.

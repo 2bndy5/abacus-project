@@ -5366,6 +5366,8 @@ fn the_arrows_choose_a_name() {
     press(&mut window, Key::ArrowDown);
     type_in(&mut window, "n");
     assert_eq!(chosen(&window).as_deref(), Some("sin"));
+    press(&mut window, Key::Backspace);
+    assert_eq!(chosen(&window).as_deref(), Some("sin"));
 }
 
 #[test]
@@ -5708,4 +5710,54 @@ fn a_double_click_on_a_name_does_not_reach_the_lines_behind() {
     }
     settle(&mut window);
     assert_eq!(line(&window), "cos(");
+}
+
+#[test]
+fn what_follows_a_composed_word_comes_after_it() {
+    let composed = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    let commit = |text: &str| Event::Ime(ImeEvent::Commit(text.into()));
+    let delete = Event::Ime(ImeEvent::DeleteSurrounding {
+        before_chars: 2,
+        after_chars: 0,
+    });
+    // All of them in one frame.
+    for (before, events, after) in [
+        ("l", vec![composed("lo"), key(Key::Tab)], "2+log("),
+        ("lo", vec![commit("lo"), key(Key::Tab)], "2+log("),
+        ("lo", vec![commit("lo"), Event::Text("g".into())], "2+log"),
+        // A word that the keyboard offered.
+        (
+            "lo",
+            vec![commit("lo"), delete.clone(), Event::Text("sin".into())],
+            "2+sin",
+        ),
+    ] {
+        let mut window = repl("2+");
+        window.event(composed(before));
+        settle(&mut window);
+        window.input_mut().events.extend(events.clone());
+        settle(&mut window);
+        assert_eq!(line(&window), after, "{before} {events:?}");
+    }
+    let mut window = repl("2+lo");
+    let events = [delete, Event::Text("sin".into())];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert_eq!(line(&window), "2+sin");
+
+    let mut window = repl("2+");
+    window.event(composed("p"));
+    settle(&mut window);
+    window
+        .input_mut()
+        .events
+        .extend([commit("pi"), key(Key::Enter)]);
+    settle(&mut window);
+    assert_eq!(repl_lines(&window), ["2+pi"]);
+    assert_eq!(line(&window), "");
 }
