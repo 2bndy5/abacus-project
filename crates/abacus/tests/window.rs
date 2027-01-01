@@ -5904,3 +5904,112 @@ fn names_have_room_in_mini_mode() {
     settle(&mut window);
     assert!(suggested(&window).is_empty());
 }
+
+/// The names of the keys of standard mode, from the first to the last.
+const STANDARD_KEYS: [&str; 24] = [
+    "Percent",
+    "Clear entry",
+    "Clear",
+    "Backspace",
+    "Reciprocal",
+    "Square",
+    "Square root",
+    "Divide",
+    "7",
+    "8",
+    "9",
+    "Multiply",
+    "4",
+    "5",
+    "6",
+    "Subtract",
+    "1",
+    "2",
+    "3",
+    "Add",
+    "Change sign",
+    "0",
+    "Decimal point",
+    "Equals",
+];
+
+#[test]
+fn a_higher_mini_mode_has_keys() {
+    let window = mini((300.0, 419.0), "5");
+    assert!(window.query_by_label("7").is_none());
+    for size in [
+        (220.0, 420.0),
+        (300.0, 420.0),
+        (900.0, 430.0),
+        (500.0, 1000.0),
+    ] {
+        let mut window = mini(size, "5");
+        let whole = Rect::from_min_size(Default::default(), vec2(size.0, size.1));
+        let preview = window.get_by_label("Answer: 5").rect().bottom();
+        for name in STANDARD_KEYS {
+            let place = window.get_by_label(name).rect();
+            assert!(
+                whole.contains_rect(place) && place.top() >= preview - 1.0,
+                "{size:?} {name}: {place}"
+            );
+            assert!(place.height() >= 28.0, "{size:?} {name}: {place}");
+        }
+        press(&mut window, Key::Escape);
+        click(&mut window, &["7", "Multiply", "8", "Equals"]);
+        window.get_by_label("7×8 = 56");
+        assert_eq!(line(&window), "");
+    }
+}
+
+#[test]
+fn a_key_and_enter_finish_once() {
+    let mut window = mini((300.0, 480.0), "");
+    click(&mut window, &["7"]);
+    type_in(&mut window, "+1");
+    press(&mut window, Key::Enter);
+    assert_eq!(pairs(&window), ["7+1"]);
+    click(&mut window, &["7"]);
+    press(&mut window, Key::Enter);
+    assert_eq!(pairs(&window), ["7+1", "7"]);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn the_list_keeps_room_above_the_keys() {
+    for size in [(300.0, 420.0), (300.0, 600.0), (900.0, 430.0)] {
+        let mut window = mini(size, "1/3+1/6=");
+        let title = window.get_by_label("Back to full view").rect().bottom();
+        let pair = window.get_by_label_contains("1÷3+1÷6 = ").rect();
+        let input = window.get_by_label("Calculation").rect().top();
+        assert!(
+            pair.top() >= title && pair.bottom() <= input,
+            "{size:?}: {pair}"
+        );
+        // The names have the place of the list, not that of the keys.
+        type_in(&mut window, "co");
+        if let Some(first) = window.query_by_label_contains("): Cosine") {
+            assert!(first.rect().bottom() <= input + 1.0, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn pictures_of_mini_mode() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, size, name) in [
+        (Theme::Dark, (300.0, 240.0), "dark"),
+        (Theme::Light, (300.0, 240.0), "light"),
+        (Theme::Dark, (300.0, 480.0), "keys-dark"),
+    ] {
+        let mut window = window_with((340.0, 580.0), theme);
+        click(&mut window, &["Keep on top"]);
+        window.set_size(vec2(size.0, size.1));
+        type_in(&mut window, "√(8)/6+sin(60)=");
+        type_in(&mut window, "1/3+1/6=");
+        type_in(&mut window, "5!+1");
+        window.remove_cursor();
+        settle(&mut window);
+        window.snapshot(format!("mini-{name}"));
+        all.extend_harness(&mut window);
+    }
+}

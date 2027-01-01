@@ -31,9 +31,9 @@ use crate::fetch::{Fetch, Offline, Online};
 use crate::hp::store::Store as HpStore;
 use crate::hp::{Hp, HpModel};
 use crate::session::{
-    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form,
-    GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote,
-    Session, Settings, Size, Source, Worker,
+    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Fetching, Form, GraphAction,
+    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
+    Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -89,6 +89,8 @@ const LEAST_CONVERTED: f32 = 34.0;
 pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
 /// The window in mini mode, and how far it can shrink.
 const MINI: [Vec2; 2] = [vec2(300.0, 240.0), vec2(220.0, 200.0)];
+/// From this height on, it has the keys of standard mode.
+const WITH_KEYS: f32 = 420.0;
 
 /// What a key or a menu asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -1587,8 +1589,22 @@ impl App {
     }
 
     /// Everything below the title of the REPL.
-    fn repl(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+    fn repl(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let mut commands = Vec::new();
+        if self.view.before.is_some() && ui.ctx().content_rect().height() >= WITH_KEYS {
+            let height = (rect.height() * 0.55).min(320.0).round();
+            let (above, keys) = rect.split_top_bottom_at_y(rect.bottom() - height);
+            rect = above;
+            commands.extend(keypad::grid(
+                ui,
+                keys,
+                &keypad::STANDARD,
+                false,
+                |key| keypad::is_on(key, &self.session),
+                self.session.open_brackets(),
+                colors,
+            ));
+        }
         // On a phone on its side, the list gives way to the preview.
         let least = (rect.height() - LINE).clamp(0.0, 28.0);
         let height = (rect.height() / 4.0).min(64.0).max(least).round();
