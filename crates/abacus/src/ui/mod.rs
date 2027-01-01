@@ -13,6 +13,8 @@ mod hp_input;
 mod hp_menu;
 mod hp_mode;
 pub mod keypad;
+#[cfg(target_arch = "wasm32")]
+mod page;
 mod panel;
 mod repl;
 mod settings;
@@ -757,6 +759,8 @@ impl App {
                     });
                     ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MINI[1]));
                     ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI[0]));
+                    #[cfg(target_arch = "wasm32")]
+                    page::ask_full_screen(true);
                     (Mode::Repl, WindowLevel::AlwaysOnTop)
                 };
                 self.act(ctx, Action::Mode(mode));
@@ -1298,6 +1302,7 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         {
             self.use_address(ctx);
+            self.use_page(ctx);
             self.use_viewport(ctx);
         }
         self.ti.maintain(ctx);
@@ -1377,6 +1382,15 @@ impl App {
         self.view.visible = visible.filter(|visible| visible.span() >= LEAST);
     }
 
+    /// Looks how large the page is, and whether it is in full screen.
+    #[cfg(target_arch = "wasm32")]
+    fn use_page(&mut self, ctx: &Context) {
+        self.set_page(ctx.content_rect().size() * ctx.zoom_factor());
+        if self.set_full_screen(ctx, page::is_full_screen()) {
+            page::ask_full_screen(false);
+        }
+    }
+
     /// Looks which part of the page is not behind the keyboard of a phone. The page itself keeps
     /// its size then.
     #[cfg(target_arch = "wasm32")]
@@ -1388,6 +1402,7 @@ impl App {
         };
         if !self.view.is_watching {
             self.view.is_watching = true;
+            page::watch_full_screen(ctx);
             let ctx = ctx.clone();
             let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
             let changed = changed.into_js_value();
@@ -1398,7 +1413,6 @@ impl App {
         let is_zoomed = (viewport.scale() - 1.0).abs() > 0.01;
         let [top, height] = [viewport.offset_top(), viewport.height()].map(|size| size as f32);
         let page = ctx.content_rect().size() * ctx.zoom_factor();
-        self.set_page(page);
         let is_whole = top < 1.0 && top + height > page.y - 1.0;
         let visible = (!is_zoomed && !is_whole).then(|| Rangef::new(top, top + height));
         self.set_visible(visible);

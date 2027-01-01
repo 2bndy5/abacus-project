@@ -136,10 +136,11 @@ In each mode with a line of math:
 | Keys | Those of standard mode, from 420 points of height on (call) | None (call) |
 | Text | The usual size | Grows with the page: about 8 lines fit its height (call) |
 | Full screen | | If the browser allows it. If not, it fills the page |
-| Leaving | "Back to full view" | The same, or Escape. Leaving full screen leaves mini mode too |
+| Leaving | "Back to full view" | The same, or Escape with an empty line. Leaving full screen leaves mini mode too, and there Escape always does so |
 
 - With keys, `=` does what Enter does: the pair joins the list.
-- Auto-complete works if it has room.
+- The angle unit stays in the title bar, since the answers depend on it.
+- Auto-complete works if it has room. It may cover the whole list here, since half of it would have no room for three names.
 
 ## How it works
 
