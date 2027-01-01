@@ -8,10 +8,12 @@ use abacus::session::{
 };
 use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
+use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::epaint::ColorMode;
 use eframe::egui::{
-    Color32, Event, FontFamily, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
-    Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId, vec2,
+    Color32, Event, FontFamily, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
+    PointerButton, Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId,
+    vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -5017,6 +5019,26 @@ fn pictures_of_the_repl() {
     press(&mut window, Key::ArrowUp);
     window.snapshot("repl-wide-dark");
     all.extend_harness(&mut window);
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        act(&mut window, Action::Mode(Mode::Repl));
+        type_in(&mut window, "1/3+1/6=0.1+0.2=2*lo");
+        window.snapshot(format!("complete-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = repl("1/3+1/6=5+an");
+    window.snapshot("complete-ans-dark");
+    all.extend_harness(&mut window);
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 380.0)));
+    type_in(&mut window, "1/3+1/6=");
+    tap(&mut window, "Calculation");
+    type_in(&mut window, "co");
+    window.snapshot("complete-phone-dark");
+    all.extend_harness(&mut window);
     let mut window = phone();
     act(&mut window, Action::Mode(Mode::Repl));
     type_in(&mut window, "1/3+1/6=");
@@ -5264,5 +5286,519 @@ fn the_list_stays_out_of_the_input_in_a_low_window() {
     let input = window.get_by_label("Calculation").rect();
     if let Some(pair) = window.query_by_label("5+1 = 6") {
         assert!(pair.rect().bottom() <= input.top(), "{:?}", pair.rect());
+    }
+}
+
+/// The entries of the list of names, from the top. The first word is the name.
+fn suggested(window: &Window) -> Vec<String> {
+    let rows = window.query_all_by_role(Role::Button);
+    let names = rows.filter_map(|row| {
+        let label = row.accesskit_node().label()?;
+        let (name, _) = label.split_once(": ")?;
+        let is_row = name.contains('(') || name.contains(" = ") || name == "ans";
+        is_row.then(|| name.split(['(', ' ']).next().unwrap().to_string())
+    });
+    names.collect()
+}
+
+/// The chosen entry.
+fn chosen(window: &Window) -> Option<String> {
+    let mut rows = window.query_all_by_role(Role::Button);
+    let row = rows.find(|row| {
+        let node = row.accesskit_node();
+        let label = node.label().unwrap_or_default();
+        label.contains(": ") && node.toggled() == Some(Toggled::True)
+    })?;
+    let label = row.accesskit_node().label()?;
+    Some(label.split(['(', ' ']).next().unwrap().to_string())
+}
+
+fn has_line_focus(window: &Window) -> bool {
+    is_focused(window, "Calculation")
+}
+
+#[test]
+fn a_name_completes_with_tab() {
+    let mut window = repl("2×lo");
+    assert_eq!(suggested(&window), ["log", "floor"]);
+    assert_eq!(chosen(&window).as_deref(), Some("log"));
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "2×log(");
+    assert!(suggested(&window).is_empty());
+    assert!(has_line_focus(&window));
+    type_in(&mut window, "8)");
+    assert_eq!(line(&window), "2×log(8)");
+
+    // Nothing is left to complete.
+    for text in ["2", "pi", "xyz", "l"] {
+        let mut window = repl(text);
+        press(&mut window, Key::Tab);
+        assert_eq!(line(&window), text);
+        assert!(!has_line_focus(&window), "{text}");
+    }
+    let mut window = repl("lo");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    settle(&mut window);
+    assert_eq!(line(&window), "lo");
+    assert!(!has_line_focus(&window));
+
+    let mut window = self::window();
+    type_in(&mut window, "lo");
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "lo");
+    assert!(!has_line_focus(&window));
+}
+
+#[test]
+fn the_arrows_choose_a_name() {
+    let mut window = repl("sin");
+    assert_eq!(suggested(&window), ["sin", "sinh", "asin", "asinh"]);
+    press(&mut window, Key::ArrowDown);
+    assert_eq!(chosen(&window).as_deref(), Some("sinh"));
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "sinh(");
+
+    let mut window = repl("si");
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(chosen(&window).as_deref(), Some("asinh"));
+    press(&mut window, Key::ArrowDown);
+    assert_eq!(chosen(&window).as_deref(), Some("sin"));
+    press(&mut window, Key::ArrowDown);
+    type_in(&mut window, "n");
+    assert_eq!(chosen(&window).as_deref(), Some("sin"));
+    press(&mut window, Key::Backspace);
+    assert_eq!(chosen(&window).as_deref(), Some("sin"));
+}
+
+#[test]
+fn enter_calculates_with_the_list_open() {
+    let mut window = repl("ln(1)+sin");
+    assert!(!suggested(&window).is_empty());
+    press(&mut window, Key::Enter);
+    assert_eq!(line(&window), "ln(1)+sin");
+    assert!(matches!(
+        window.state().session().shown(),
+        Shown::Mistake(_)
+    ));
+    assert!(suggested(&window).is_empty());
+
+    let mut window = repl("5+pi");
+    assert_eq!(suggested(&window), ["pi"]);
+    press(&mut window, Key::Enter);
+    assert_eq!(repl_lines(&window), ["5+pi"]);
+
+    // In one frame.
+    let mut window = repl("5+p");
+    let events = [Event::Text("i".into()), key(Key::Enter)];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert_eq!(repl_lines(&window), ["5+pi"]);
+}
+
+/// A key that is pressed.
+fn key(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn escape_closes_the_list_first() {
+    let mut window = repl("2+lo");
+    press(&mut window, Key::Escape);
+    assert!(suggested(&window).is_empty());
+    assert_eq!(line(&window), "2+lo");
+    type_in(&mut window, "g");
+    assert_eq!(suggested(&window), ["log"]);
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn the_arrows_go_through_lines_without_a_list() {
+    // With one entry, there is nothing to choose.
+    for text in ["2+pi", "2", "2+xy"] {
+        let mut window = repl(&format!("1+1={text}"));
+        press(&mut window, Key::ArrowUp);
+        assert_eq!(line(&window), "1+1", "{text}");
+        assert!(suggested(&window).is_empty());
+        press(&mut window, Key::ArrowDown);
+        assert_eq!(line(&window), text);
+        assert!(suggested(&window).is_empty());
+    }
+    let mut window = repl("1+1=pi+sin(2");
+    type_in(&mut window, "+si");
+    let events = [key(Key::Escape), key(Key::ArrowUp)];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert_eq!(line(&window), "1+1");
+}
+
+#[test]
+fn a_name_completes_by_click_and_by_touch() {
+    let mut window = repl("2×lo");
+    window.get_by_label_contains("floor(x): ").click();
+    settle(&mut window);
+    assert_eq!(line(&window), "2×floor(");
+    assert!(has_line_focus(&window));
+
+    let mut window = phone();
+    act(&mut window, Action::Mode(Mode::Repl));
+    tap(&mut window, "Calculation");
+    type_in(&mut window, "2×lo");
+    let row = window.get_by_label_contains("floor(x): ");
+    let name = row.accesskit_node().label().unwrap();
+    assert!(tap(&mut window, &name));
+    assert_eq!(line(&window), "2×floor(");
+    assert!(wants_keyboard(&window));
+}
+
+#[test]
+fn names_wait_for_the_answer() {
+    let mut window = repl("");
+    let slow = slow_line();
+    let texts = [&slow, "=", "si"].map(|text| Event::Text(text.into()));
+    window.input_mut().events.extend(texts);
+    window.input_mut().events.push(key(Key::Tab));
+    settle(&mut window);
+    assert_eq!(repl_lines(&window).len(), 1);
+    assert_eq!(line(&window), "sin(");
+    assert!(has_line_focus(&window));
+}
+
+#[test]
+fn the_list_can_be_turned_off() {
+    let mut window = repl("1+1=2");
+    let settings = Settings {
+        suggests: false,
+        ..window.state().session().settings().clone()
+    };
+    act(&mut window, Action::Change(settings));
+    type_in(&mut window, "+lo");
+    assert!(suggested(&window).is_empty());
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "2+log(");
+    press(&mut window, Key::Escape);
+    assert_eq!(line(&window), "");
+    type_in(&mut window, "lo");
+    press(&mut window, Key::ArrowUp);
+    assert_eq!(line(&window), "1+1");
+
+    click(&mut window, &["Menu", "Settings"]);
+    let suggests = |window: &Window| window.state().session().settings().suggests;
+    let text = window.state().session().to_text();
+    assert!(!Session::from_text(&text).settings().suggests);
+    // A file from before has no such setting.
+    let old = text.replace("suggests:false,", "");
+    assert_ne!(old, text);
+    assert!(Session::from_text(&old).settings().suggests);
+    let on = "Show a list of names in the REPL";
+    window.get_by_label(on).scroll_to_me();
+    settle(&mut window);
+    click(&mut window, &[on]);
+    assert!(suggests(&window));
+}
+
+#[test]
+fn the_list_needs_room() {
+    let mut window = repl("2×co");
+    let top = |window: &Window| {
+        let rows = window.query_all_by_role(Role::Button);
+        let rows = rows.filter(|row| {
+            let label = row.accesskit_node().label();
+            label.is_some_and(|label| label.contains("): "))
+        });
+        rows.map(|row| row.rect().top()).fold(f32::MAX, f32::min)
+    };
+    let input = window.get_by_label("Calculation").rect().top();
+    assert!(top(&window) >= 44.0 + (input - 44.0) / 2.0);
+    assert!(suggested(&window).len() >= 4);
+
+    // On a phone with its keyboard there is room for three. The others can be reached.
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 380.0)));
+    settle(&mut window);
+    let count = window.state().session().suggestions().len();
+    for _ in 1..count {
+        press(&mut window, Key::ArrowDown);
+    }
+    let last = window.state().session().suggestions()[count - 1].name;
+    assert_eq!(chosen(&window).as_deref(), Some(last));
+    let row = window.get_by_label_contains(&format!("{last}(x): ")).rect();
+    let input = window.get_by_label("Calculation").rect();
+    assert!(row.bottom() <= input.top() + 1.0, "{row} {input}");
+
+    window
+        .state_mut()
+        .set_visible(Some(Rangef::new(0.0, 220.0)));
+    settle(&mut window);
+    assert!(suggested(&window).is_empty());
+    // It still completes.
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "2×cos(");
+}
+
+#[test]
+fn a_menu_closes_the_list() {
+    let mut window = repl("2+si");
+    assert!(!suggested(&window).is_empty());
+    click(&mut window, &["Menu"]);
+    assert!(suggested(&window).is_empty());
+    press(&mut window, Key::Escape);
+    assert!(!suggested(&window).is_empty());
+    assert_eq!(line(&window), "2+si");
+}
+
+/// Whether the cursor of the line can be seen.
+fn has_cursor(window: &Window) -> bool {
+    let place = window.get_by_label("Calculation").rect().expand(4.0);
+    let mut shapes = window.output().shapes.iter();
+    shapes.any(|clipped| {
+        let Shape::LineSegment { points: [a, b], .. } = clipped.shape else {
+            return false;
+        };
+        a.x == b.x && (a.y - b.y).abs() > 12.0 && place.contains(a) && place.contains(b)
+    })
+}
+
+#[test]
+fn the_list_does_not_cover_the_line() {
+    for text in ["2+pi", "2+flo", "2+lo", "2+co"] {
+        let window = repl(text);
+        let rows = window.query_all_by_role(Role::Button).filter(|row| {
+            let label = row.accesskit_node().label().unwrap_or_default();
+            label.contains(": ")
+        });
+        let bottom = rows.map(|row| row.rect().bottom()).fold(0.0, f32::max);
+        let input = window.get_by_label("Calculation").rect().top();
+        // Below the last entry is only the edge.
+        assert!(
+            (2.0..8.0).contains(&(input - bottom)),
+            "{text}: {bottom} {input}"
+        );
+        let panel = window.ctx.layer_id_at(vec2(100.0, input + 4.0).to_pos2());
+        let panel = panel.map(|layer| layer.order);
+        assert_ne!(panel, Some(eframe::egui::Order::Foreground), "{text}");
+    }
+}
+
+#[test]
+fn a_composed_word_is_completed_once() {
+    for by_tap in [false, true] {
+        let mut window = phone();
+        act(&mut window, Action::Mode(Mode::Repl));
+        tap(&mut window, "Calculation");
+        let composed = |text: &str| {
+            Event::Ime(ImeEvent::Preedit {
+                text: text.into(),
+                active_range_chars: None,
+            })
+        };
+        for text in ["l", "lo"] {
+            window.event(composed(text));
+            settle(&mut window);
+        }
+        assert_eq!(suggested(&window), ["log", "floor"]);
+        // The keyboard must forget the word, or it would send it again.
+        let mut is_ended = false;
+        if by_tap {
+            let place = window.get_by_label_contains("log(x), ").rect().center();
+            for pressed in [true, false] {
+                window.event(Event::PointerButton {
+                    pos: place,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+        } else {
+            window.event(key(Key::Tab));
+        }
+        for _ in 0..6 {
+            window.step();
+            let ime = window.output().platform_output.ime;
+            is_ended |= ime.is_some_and(|ime| ime.should_interrupt_composition);
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "log(");
+        assert!(has_cursor(&window), "by tap: {by_tap}");
+        assert!(is_ended, "by tap: {by_tap}");
+        for event in [composed("5"), Event::Ime(ImeEvent::Commit("5".into()))] {
+            window.event(event);
+            settle(&mut window);
+        }
+        assert_eq!(line(&window), "log(5");
+    }
+}
+
+#[test]
+fn a_double_click_on_a_name_does_not_reach_the_lines_behind() {
+    let lines = "1+1=2+2=3+3=4+4=5+5=6+6=7+7=8+8=9+9=";
+    for clicks in [2, 3] {
+        let mut window = repl(&format!("{lines}2×si"));
+        let pos = window
+            .get_by_label("sin(x): Sine of an angle")
+            .rect()
+            .center();
+        for _ in 0..clicks {
+            for pressed in [true, false] {
+                window.event(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            // Until the list is gone.
+            window.run_steps(5);
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "2×sin(", "{clicks}");
+    }
+    // The same on a finished line brings it back.
+    let mut window = repl(&format!("{lines}2"));
+    let pos = window.get_by_label("9+9 = 18").rect().center();
+    for pressed in [true, false, true, false] {
+        window.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "9+9");
+
+    let mut window = Harness::builder()
+        .with_size(vec2(360.0, 640.0))
+        // As fast as real taps.
+        .with_step_dt(0.01)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
+    act(&mut window, Action::Mode(Mode::Repl));
+    for text in lines.split_inclusive('=') {
+        type_in(&mut window, text);
+    }
+    type_in(&mut window, "co");
+    let row = window.get_by_label("cos(x): Cosine of an angle");
+    let pos = row.rect().center();
+    let touch = |phase| Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for _ in 0..2 {
+        window.event(button(true));
+        window.event(touch(TouchPhase::Start));
+        window.event(button(false));
+        window.event(touch(TouchPhase::End));
+        window.run_steps(5);
+    }
+    settle(&mut window);
+    assert_eq!(line(&window), "cos(");
+}
+
+#[test]
+fn what_follows_a_composed_word_comes_after_it() {
+    let composed = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    let commit = |text: &str| Event::Ime(ImeEvent::Commit(text.into()));
+    let delete = Event::Ime(ImeEvent::DeleteSurrounding {
+        before_chars: 2,
+        after_chars: 0,
+    });
+    // All of them in one frame.
+    for (before, events, after) in [
+        ("l", vec![composed("lo"), key(Key::Tab)], "2+log("),
+        ("lo", vec![commit("lo"), key(Key::Tab)], "2+log("),
+        ("lo", vec![commit("lo"), Event::Text("g".into())], "2+log"),
+        // A word that the keyboard offered.
+        (
+            "lo",
+            vec![commit("lo"), delete.clone(), Event::Text("sin".into())],
+            "2+sin",
+        ),
+    ] {
+        let mut window = repl("2+");
+        window.event(composed(before));
+        settle(&mut window);
+        window.input_mut().events.extend(events.clone());
+        settle(&mut window);
+        assert_eq!(line(&window), after, "{before} {events:?}");
+    }
+    let mut window = repl("2+lo");
+    let events = [delete, Event::Text("sin".into())];
+    window.input_mut().events.extend(events);
+    settle(&mut window);
+    assert_eq!(line(&window), "2+sin");
+
+    // Text between two events of the keyboard.
+    for (events, after) in [
+        (
+            vec![commit("lo"), Event::Text("+".into()), composed("g")],
+            "2+lo+g",
+        ),
+        (
+            vec![
+                commit("lo"),
+                Event::Text("g".into()),
+                Event::Ime(ImeEvent::DeleteSurrounding {
+                    before_chars: 1,
+                    after_chars: 0,
+                }),
+                Event::Text("n".into()),
+            ],
+            "2+lon",
+        ),
+    ] {
+        let mut window = repl("2+");
+        window.event(composed("lo"));
+        settle(&mut window);
+        window.input_mut().events.extend(events.clone());
+        settle(&mut window);
+        assert_eq!(line(&window), after, "{events:?}");
+    }
+
+    let mut window = repl("2+");
+    window.event(composed("p"));
+    settle(&mut window);
+    window
+        .input_mut()
+        .events
+        .extend([commit("pi"), key(Key::Enter)]);
+    settle(&mut window);
+    assert_eq!(repl_lines(&window), ["2+pi"]);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn a_name_completes_before_a_function() {
+    for before in ["", " "] {
+        let mut window = repl(&format!("{before}sin(60)"));
+        press(&mut window, Key::Home);
+        type_in(&mut window, "ta");
+        assert_eq!(chosen(&window).as_deref(), Some("tan"), "{before:?}");
+        press(&mut window, Key::Tab);
+        assert_eq!(line(&window), "tan(sin(60))", "{before:?}");
+        type_in(&mut window, "+1");
+        assert_eq!(line(&window), "tan(sin(60))+1", "{before:?}");
     }
 }

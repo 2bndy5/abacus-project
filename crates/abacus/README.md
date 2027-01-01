@@ -54,12 +54,18 @@ touch screen.
 |---|---|
 | ![Finished lines above the next one](tests/snapshots/repl-dark.png) | ![A line with a missing value](tests/snapshots/repl-mistake-dark.png) |
 
+![Names that complete what is typed](tests/snapshots/complete-dark.png)
+
 This mode has no keys. You type a line below the finished ones, and Enter moves it up with its answer. It shares the history,
 `ans`, the memory and the angle unit with standard and scientific mode.
 
 - Start with an operator to go on from the last answer. After Escape, `-` is a sign instead.
 - Up and Down go through the earlier lines, and a click brings one back too. A line that comes back keeps the `ans` and the
   angle unit it had. Down after the newest line brings back what you were typing.
+- After two letters, a list shows the names that match: functions with what they take, constants with their value. Tab, a
+  click or a tap completes the name, and puts the brackets of a function around the number, name or function that
+  follows: `ta` before `sin(60)` gives `tan(sin(60))`. Enter always calculates. The settings can turn the list off. Tab
+  then completes with the first match.
 - Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
 - A `)` without a partner can be typed here. Enter then says what is wrong.
 - Lines of programmer mode and the converter are not shown.
@@ -198,6 +204,8 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Alt+1 to Alt+9 | Standard, scientific, graphing, programmer, date, converter, TI calculator, HP calculator, REPL |
 | Tab, then Space or Enter | Reach and press any key or menu |
 | Up, Down | Move in an open list of units, or go through the earlier lines of the REPL |
+| Tab | Complete the name before the cursor, in the REPL |
+| Up, Down, Escape | Choose from the list of names in the REPL, close it |
 | Page Up, Page Down | Scroll the REPL |
 | Shift+F10 | Open the menu of the line that Up brought back, in the REPL |
 | Arrows | Go to another day or week in the calendar of a date |

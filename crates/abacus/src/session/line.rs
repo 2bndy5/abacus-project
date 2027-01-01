@@ -1,6 +1,7 @@
 //! The line that is being typed.
 
 use super::Mistake;
+use abacus_cas::{Builtin, Constant};
 use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
@@ -26,6 +27,9 @@ pub enum Edit {
     Call(&'static str),
     /// The same for a function of two values, which takes the item before the cursor as the first.
     CallWith(&'static str),
+    /// Puts a constant or a function in place of the letters before the cursor. A function gets its
+    /// bracket, around the number, name, function call, bracket or root that follows.
+    Complete(&'static str),
     /// Squares the item before the cursor.
     Square,
     /// Cubes the item before the cursor.
@@ -125,6 +129,19 @@ impl Line {
         Some(items.tokens[first].1.start..self.cursor)
     }
 
+    /// The letters before the cursor that may become a name, if there are at least two. While a
+    /// phone composes a word, it is selected, so the end of the selection counts as the cursor.
+    pub fn letters(&self) -> Option<&str> {
+        let end = self.selected().end;
+        let name = self.name_ending_at(end).filter(|name| name.len() >= 2)?;
+        let rest = &self.text[end..];
+        let rest = &rest[..count(rest, |c| c.is_ascii_alphanumeric() || c == '_')];
+        let is_inside = rest.starts_with(|c: char| !c.is_ascii_digit());
+        // In `tasin(60)`, the `ta` was typed before a name that was there. `asin` is one name.
+        let is_before = is_known(rest) && !is_known(&format!("{name}{rest}"));
+        (!is_inside || is_before).then_some(name)
+    }
+
     /// The name that ends at the cursor.
     pub(super) fn name_before(&self) -> Option<&str> {
         self.name_ending_at(self.selected().start)
@@ -192,6 +209,7 @@ impl Line {
                     self.replace(selected.clone(), &start(self, selected.start));
                 }
             }
+            Edit::Complete(name) => self.complete(name),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -304,6 +322,48 @@ impl Line {
             self.wrap(item, name, "");
         } else {
             self.wrap(item, &format!("{name}("), ")");
+        }
+    }
+
+    fn complete(&mut self, name: &str) {
+        let Some(letters) = self.letters().map(str::len) else {
+            return;
+        };
+        let end = self.selected().end;
+        let range = end - letters..end;
+        // From here on, the cursor is after what was replaced.
+        self.select(end, end);
+        let Some(function) = Builtin::ALL.iter().find(|function| function.name() == name) else {
+            let joins =
+                self.text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '(');
+            let times = if joins { "×" } else { "" };
+            self.replace(range, &format!("{name}{times}"));
+            return;
+        };
+        let takes_two = function.forms().iter().all(|form| form.contains(','));
+        let rest = self.text[end..].trim_start();
+        if rest.starts_with('(') || item_at_start(rest).is_some() {
+            let spaces = self.text.len() - end - rest.len();
+            self.text.replace_range(end..end + spaces, "");
+        }
+        match item_at_start(&self.text[end..]) {
+            // It has its brackets already.
+            Some((length, true)) => {
+                self.replace(range, name);
+                self.select(self.cursor + length, self.cursor + length);
+            }
+            Some((length, false)) => {
+                let item = &self.text[end..end + length];
+                let close = if takes_two { ',' } else { ')' };
+                let new = format!("{name}({item}{close}");
+                self.select(end + length, end + length);
+                self.replace(range.start..end + length, &new);
+            }
+            None if self.text[end..].starts_with('(') => {
+                self.replace(range, name);
+                self.select(self.cursor + 1, self.cursor + 1);
+            }
+            None => self.replace(range, &format!("{name}(")),
         }
     }
 
@@ -492,6 +552,52 @@ impl Items {
 /// How many brackets are still open at the end.
 pub(super) fn open_brackets(text: &str) -> usize {
     count_brackets(text).1
+}
+
+/// Whether the app has a constant or a function of that name.
+fn is_known(name: &str) -> bool {
+    name == "ans"
+        || Constant::ALL.iter().any(|one| one.name() == name)
+        || Builtin::ALL.iter().any(|one| one.name() == name)
+}
+
+/// The length of the number, name, function call or closed pair of brackets that the text starts
+/// with, with any roots before it. Also says whether it is just the brackets.
+fn item_at_start(text: &str) -> Option<(usize, bool)> {
+    let tokens = tokens(text);
+    if tokens.first()?.1.start > 0 {
+        return None;
+    }
+    let first = tokens.iter().position(|(kind, _)| *kind != Kind::Root)?;
+    let (kind, range) = &tokens[first];
+    let is_function = Builtin::ALL
+        .iter()
+        .any(|one| one.name() == &text[range.clone()]);
+    // Only the bracket of a function may come after spaces. `x (2)` is a product.
+    let is_call = *kind == Kind::Name
+        && tokens.get(first + 1).is_some_and(|(next, open)| {
+            *next == Kind::Open && (is_function || open.start == range.end)
+        });
+    let length = match kind {
+        Kind::Open | Kind::Name if is_call || *kind == Kind::Open => {
+            let mut open = 0_usize;
+            let brackets = first + usize::from(is_call);
+            let close = tokens[brackets..].iter().find(|(kind, _)| {
+                match kind {
+                    Kind::Open => open += 1,
+                    Kind::Close => open -= 1,
+                    _ => {}
+                }
+                open == 0
+            })?;
+            close.1.end
+        }
+        Kind::Number | Kind::Constant => range.end,
+        // The name of a function is no value without its bracket.
+        Kind::Name if !is_function => range.end,
+        _ => return None,
+    };
+    Some((length, first == 0 && tokens[0].0 == Kind::Open))
 }
 
 /// How many brackets close one from before the text, and how many are still open at its end.

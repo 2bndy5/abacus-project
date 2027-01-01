@@ -1,6 +1,7 @@
 //! Everything the calculator remembers, and how keys change it.
 
 mod answer;
+mod complete;
 mod dates;
 mod graph;
 mod graph_work;
@@ -17,6 +18,7 @@ pub use abacus_plot::{Found, Look, Measured, Number, Plane, Refused, Slope, Spec
 pub use abacus_units::{Quantity, Unit};
 pub use abacus_words::{Answer as WordAnswer, Base, Exact, Kind, Note, Size, Word};
 pub use answer::{Job, Known, Outcome, Value, calculate};
+pub use complete::Suggestion;
 pub use dates::{DateField, Dates, DatesAction, DatesAnswer, Form, Part};
 pub use graph::{Area, Asked, CURVES, Graph, GraphAction, GraphLine, Place, read_number};
 pub use graph_work::{GraphJob, GraphOutcome};
@@ -109,6 +111,8 @@ pub struct Settings {
     pub digits: usize,
     /// How many entries the history keeps, within [`HISTORY`].
     pub history_limit: usize,
+    /// Whether the REPL shows a list of names that complete what is typed.
+    pub suggests: bool,
     /// How many times as fast as the real one the TI calculator is, one of [`TI_SPEEDS`].
     pub ti_speed: u32,
     /// How many times as fast as the real one the HP calculator is, one of [`HP_SPEEDS`].
@@ -134,6 +138,7 @@ impl Default for Settings {
             start_mode: None,
             digits: 16,
             history_limit: 200,
+            suggests: true,
             ti_speed: 1,
             hp_speed: 1,
             ti_page: TiPage::Numbers,
@@ -206,6 +211,8 @@ pub enum Action {
     Edit(Edit),
     /// Finishes the calculation.
     Equals,
+    /// Closes the suggestions until something is typed.
+    CloseSuggestions,
     /// Sets the unit of angles for what is typed next.
     Angle(AngleUnit),
     /// Changes the mode. Programmer mode has its own line, answer and memory.
@@ -270,6 +277,18 @@ impl Answer {
         } else {
             self.exact.as_ref().or(decimal)
         }
+    }
+
+    /// The main form as it is shown, with `…` if it was rounded.
+    fn marked_text(&self) -> String {
+        let decimal = self.decimal.as_ref().map(DecimalText::marked);
+        let exact = self.exact.clone();
+        let (first, second) = if self.decimal_first {
+            (decimal, exact)
+        } else {
+            (exact, decimal)
+        };
+        first.or(second).unwrap_or_default()
     }
 
     /// The exact value.
@@ -455,6 +474,8 @@ pub struct Session {
     /// The latest finished line, also if no history is kept.
     finished: Option<ExactEntry>,
     stepped: Option<Stepped>,
+    /// Whether the line was typed in last, which opens the suggestions.
+    is_typing: bool,
     /// How often the finished lines changed.
     revision: u64,
     trimmed: usize,
@@ -479,6 +500,7 @@ impl Default for Session {
             newest: 0,
             latest: None,
             known: Vec::new(),
+            is_typing: false,
             renames: 0,
             angle: AngleUnit::Degrees,
             line_angle: AngleUnit::Degrees,
@@ -744,7 +766,43 @@ impl Session {
     /// Does what a key or a menu says. Returns a job if something must be calculated. Give its
     /// outcome to [`Session::finish`].
     pub fn act(&mut self, action: Action) -> Option<Job> {
+        let before = self.line.clone();
+        let edit = match &action {
+            Action::Edit(edit) => Some(edit.clone()),
+            _ => None,
+        };
+        let job = self.act_on(action);
+        self.is_typing = match edit {
+            Some(Edit::Insert(_) | Edit::Backspace | Edit::Write { .. }) => {
+                self.line.text() != before.text()
+            }
+            // When a phone finished a word, it is not selected any more.
+            Some(Edit::Select { .. }) => {
+                let (anchor, cursor) = before.selection();
+                let end = anchor.max(cursor);
+                self.is_typing && self.line.selection() == (end, end)
+            }
+            _ => false,
+        };
+        job
+    }
+
+    /// What can complete the name that is being typed in the REPL, the best first.
+    pub fn suggestions(&self) -> Vec<Suggestion> {
+        if self.mode != Mode::Repl || !self.is_typing {
+            return Vec::new();
+        }
+        complete::suggestions(&self.line, &self.known, |known| {
+            let pairs = self.pairs().into_iter().rev();
+            let mut answers = pairs.map(|(_, entry)| &entry.answer);
+            let answer = answers.find(|answer| answer.value() == known.value)?;
+            Some(answer.marked_text()).filter(|text| !text.is_empty())
+        })
+    }
+
+    fn act_on(&mut self, action: Action) -> Option<Job> {
         match action {
+            Action::CloseSuggestions => None,
             Action::Edit(_) | Action::Equals | Action::Memory(_)
                 if matches!(self.mode, Mode::TiCalculator | Mode::Date) =>
             {
@@ -1378,7 +1436,8 @@ impl Session {
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
             Edit::Name(_) | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
-            Edit::Exponent
+            Edit::Complete(_)
+            | Edit::Exponent
             | Edit::Backspace
             | Edit::Delete
             | Edit::Select { .. }

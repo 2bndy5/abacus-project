@@ -126,7 +126,10 @@ impl Repl {
                     let chosen = menu(&response, is_by_key, *place, entry, colors);
                     // Without a history, there is only the latest one.
                     let back = place.map_or(Action::Step(Step::To(index)), Action::Recall);
-                    chosen.or_else(|| response.clicked().then_some(Command::Act(back)))
+                    // The first click of several may have been on a list of names above it.
+                    let is_first = !response.double_clicked() && !response.triple_clicked();
+                    chosen
+                        .or_else(|| (response.clicked() && is_first).then_some(Command::Act(back)))
                 });
                 if pressed.inner.is_some() {
                     // What is typed next goes to the line.

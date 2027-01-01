@@ -155,6 +155,7 @@ impl Forms<'_> {
                 name,
                 align: Align2::LEFT_CENTER,
                 keeps_focus: false,
+                keeps_tab: false,
                 size: 16.0,
                 mistake: None,
                 closed: None,
