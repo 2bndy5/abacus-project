@@ -1,6 +1,6 @@
 //! The state of programmer mode. It calculates at once, since that takes microseconds.
 
-use super::{Edit, Line, MemoryKey, Mistake};
+use super::{Edit, Line, MemoryKey, Mistake, memory::Stored};
 use abacus_words::{Answer, Base, Exact, Kind, Known, Size, calculate, repaired, rewrite};
 use std::ops::Range;
 
@@ -50,8 +50,8 @@ pub struct Words {
     pub(super) latest: Option<Exact>,
     /// What `ans` and recalled memory stand for in the line.
     known: Vec<(String, Exact)>,
-    /// The newest is first. They are never cut, only when a line uses them.
-    pub(super) memory: Vec<Exact>,
+    /// They are never cut, only when a line uses them.
+    pub(super) memory: Stored<Exact>,
     /// A number that was a mistake until the base changed: as it was typed, and as it is now.
     repaired: Option<(String, String)>,
     /// How often older lines lost their meaning.
@@ -76,7 +76,12 @@ impl Words {
 
     /// The stored values, newest first.
     pub fn memory(&self) -> &[Exact] {
-        &self.memory
+        self.memory.values()
+    }
+
+    /// The name of a stored value, such as `m1`. It never changes.
+    pub fn memory_name(&self, index: usize) -> Option<String> {
+        self.memory.name(index)
     }
 
     /// The answer of the line.
@@ -188,14 +193,18 @@ impl Words {
     pub(super) fn use_memory(&mut self, key: MemoryKey) {
         let answer = self.answer().map(|answer| answer.word.exact());
         match key {
-            MemoryKey::Store => self.memory.splice(0..0, answer).for_each(drop),
+            MemoryKey::Store => {
+                if let Some(answer) = answer {
+                    self.memory.store(answer);
+                }
+            }
             MemoryKey::Add(index) => self.add_to_memory(index, answer),
             MemoryKey::Subtract(index) => {
                 let negative = |exact: Exact| Exact::new(!exact.is_negative(), exact.magnitude());
                 self.add_to_memory(index, answer.map(negative));
             }
             MemoryKey::Recall(index) => {
-                let Some(value) = self.memory.get(index).copied() else {
+                let Some(value) = self.memory().get(index).copied() else {
                     return;
                 };
                 if self.is_done {
@@ -204,14 +213,11 @@ impl Words {
                     self.forget_known();
                     self.is_done = false;
                 }
-                let name = self.name_for(value);
-                self.edit(&Edit::Name(name));
-            }
-            MemoryKey::Forget(index) => {
-                if index < self.memory.len() {
-                    self.memory.remove(index);
+                if let Some(name) = self.name_for(index, value) {
+                    self.edit(&Edit::Name(name));
                 }
             }
+            MemoryKey::Forget(index) => self.memory.forget(index),
             MemoryKey::Clear => self.memory.clear(),
         }
     }
@@ -222,25 +228,27 @@ impl Words {
         match self.memory.get_mut(index) {
             // Not even the longest life is enough to add up more than fits.
             Some(stored) => *stored = stored.checked_add(value).unwrap_or(*stored),
-            None => self.memory.insert(0, value),
+            None => self.memory.store(value),
         }
     }
 
-    /// A name for a value in this line: `m1`, or the next one that is free.
-    fn name_for(&mut self, value: Exact) -> String {
-        let mut number = 1;
-        loop {
-            let name = format!("m{number}");
-            let line = self.line.text();
-            match self.known.iter().find(|(known, _)| *known == name) {
-                Some((_, known)) if *known == value => return name,
-                None if !runs(line).any(|run| line[run] == name) => {
-                    self.known.push((name.clone(), value));
-                    return name;
-                }
-                _ => number += 1,
-            }
+    /// A name for a stored value in this line.
+    fn name_for(&mut self, index: usize, value: Exact) -> Option<String> {
+        let line = self.line.text();
+        let is_known = |name: &str| {
+            let mut known = self.known.iter();
+            known.any(|(known, meaning)| known == name && *meaning == value)
+        };
+        let name = self.memory.free_name(index, |name| {
+            is_known(name) || !runs(line).any(|run| &line[run] == name)
+        })?;
+        if !is_known(&name) {
+            let mut known = self.known.clone();
+            known.retain(|(known, _)| *known != name);
+            known.push((name.clone(), value));
+            self.set_known(known);
         }
+        Some(name)
     }
 
     /// From here on, only `ans` has a value: the latest answer.

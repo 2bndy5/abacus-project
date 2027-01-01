@@ -219,6 +219,27 @@ fn values_from_larger_words_are_cut_with_a_note() {
 }
 
 #[test]
+fn stored_words_keep_their_names() {
+    let mut keys = Keys::new();
+    for number in ["5", "7"] {
+        keys.type_in(number);
+        keys.act(Action::Memory(MemoryKey::Store));
+        keys.edit(Clear);
+    }
+    keys.act(Action::Memory(MemoryKey::Recall(0)));
+    keys.type_in("+");
+    keys.act(Action::Memory(MemoryKey::Recall(1)));
+    assert_eq!(keys.line(), "m2+m1");
+    // `m1` stays 5 in this line.
+    keys.act(Action::Memory(MemoryKey::Add(1)));
+    assert_eq!(keys.0.words().memory()[1].to_string(), "17");
+    keys.type_in("+");
+    keys.act(Action::Memory(MemoryKey::Recall(1)));
+    assert_eq!(keys.line(), "m2+m1+m3");
+    assert_eq!(keys.answer().0, "29");
+}
+
+#[test]
 fn memory_adds_without_cutting() {
     let mut keys = Keys::new();
     keys.kind(Size::Bits8, false);
