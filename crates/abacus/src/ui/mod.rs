@@ -8,6 +8,7 @@ mod display;
 mod fonts;
 mod graph;
 mod grid;
+mod handles;
 mod hp;
 mod hp_input;
 mod hp_menu;
@@ -1049,7 +1050,7 @@ impl App {
         if !is_wanted || is_covered || self.field.is_some() || !self.has_line() {
             return None;
         }
-        display::handle(ctx, self.session.line(), colors).map(Command::Act)
+        handles::show(ctx, self.session.line(), colors).map(Command::Act)
     }
 
     /// The line always has the focus, for which a phone would always show its keyboard, over our
@@ -1072,11 +1073,11 @@ impl App {
         let pressed = ctx.input(|input| input.pointer.interact_pos());
         let is_on_list = self.session.mode() == Mode::Repl
             && pressed.is_some_and(|at| view.repl.has(at) || view.complete.has(at))
-            && !display::is_handle_held(ctx);
+            && !handles::is_held(ctx);
         if is_pressed && !is_on_list {
             let line = ctx.read_response(display::line_id());
             let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
-            view.is_typing = line.is_some_and(is_on_line) || display::is_handle_held(ctx);
+            view.is_typing = line.is_some_and(is_on_line) || handles::is_held(ctx);
             view.has_handle = view.is_typing;
             ctx.request_repaint();
         }
