@@ -886,6 +886,16 @@ fn names_of_stored_values_are_saved() {
             "{wrong}"
         );
     }
+    // The same for programmer mode, without losing the value or the base.
+    for wrong in ["[]", "[0]", "[-1]", "[1.5]", "no list"] {
+        let changed = text.replacen("numbers:[2]", &format!("numbers:{wrong}"), 1);
+        let changed = changed.replacen("no list", "\"no list\"", 1);
+        assert_ne!(changed, text);
+        let back = Session::from_text(&changed);
+        assert_eq!(names(&back).1, ["m1"], "{wrong}");
+        assert_eq!(back.words().memory(), keys.0.words().memory(), "{wrong}");
+        assert_eq!(back.words().base(), keys.0.words().base(), "{wrong}");
+    }
     let older = Session::from_text(include_str!("saved-4.ron"));
     assert_eq!(
         names(&older),

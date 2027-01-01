@@ -72,6 +72,12 @@ fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Part, D::Error>
     Box::<RawValue>::deserialize(deserializer).map(Some)
 }
 
+/// Reads the numbers of stored values. Without good ones, the values get new numbers.
+fn numbers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u32>, D::Error> {
+    let numbers = Box::<RawValue>::deserialize(deserializer)?;
+    Ok(numbers.into_rust().unwrap_or_default())
+}
+
 /// Reads parts, and notes whether all of them could be read.
 struct Reader {
     is_whole: bool,
@@ -162,7 +168,7 @@ struct SavedWords {
     kind: SavedKind,
     memory: Vec<String>,
     /// Older files have none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "numbers")]
     numbers: Vec<u32>,
 }
 
