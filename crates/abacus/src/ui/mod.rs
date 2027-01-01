@@ -1148,6 +1148,7 @@ fn typed(text: &str, mode: Mode) -> Command {
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
+        "(" => Action::Edit(Edit::Open),
         // The REPL explains one without a partner.
         ")" if mode != Mode::Repl => Action::Edit(Edit::Close),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),

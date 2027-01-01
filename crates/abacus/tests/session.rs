@@ -1934,3 +1934,51 @@ fn suggestions_come_while_a_word_is_composed() {
     }));
     assert!(names(&keys).is_empty());
 }
+
+#[test]
+fn a_bracket_goes_around_the_selection() {
+    for (text, anchor, cursor, after) in [
+        ("1+2×3", 0, 3, "(1+2)|×3"),
+        ("1+2×3", 3, 0, "(1+2)|×3"),
+        ("2π", 1, 3, "2(π)|"),
+        ("1+2", 1, 1, "1(|+2"),
+    ] {
+        let mut line = Line::new(text);
+        line.edit(&Select { anchor, cursor });
+        line.edit(&Open);
+        let (start, end) = line.selection();
+        assert_eq!(start, end, "{text}");
+        let (left, right) = line.text().split_at(end);
+        assert_eq!(format!("{left}|{right}"), after);
+    }
+    // Composed letters are selected, but not by the user.
+    let mut line = Line::default();
+    line.edit(&Write {
+        text: "lo".into(),
+        anchor: 0,
+        cursor: 2,
+    });
+    assert!(!line.is_chosen());
+}
+
+#[test]
+fn a_selection_in_a_finished_line_is_used() {
+    for (edit, after) in [
+        (Open, "(1+2)×3"),
+        (Call("sin"), "sin(1+2)×3"),
+        (Square, "(1+2)^2×3"),
+        (Negate, "-(1+2)×3"),
+    ] {
+        let mut keys = keys("1+2×3=");
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: 3,
+        }));
+        keys.act(Action::Edit(edit.clone()));
+        assert_eq!(keys.line(), after, "{edit:?}");
+    }
+    // Without a selection, they start the next line as before.
+    let mut keys = keys("1+2=");
+    keys.act(Action::Edit(Open));
+    assert_eq!(keys.line(), "(");
+}

@@ -6261,3 +6261,82 @@ fn pictures_of_mini_mode_on_a_page() {
         all.extend_harness(&mut window);
     }
 }
+
+/// The line that is being edited, also if it is a curve.
+fn edited(window: &Window) -> String {
+    let session = window.state().session();
+    match session.mode() {
+        Mode::Graphing => session.graph().lines()[0].line().text().into(),
+        _ => line(window),
+    }
+}
+
+fn select_all(window: &mut Window) {
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(window);
+}
+
+#[test]
+fn an_open_bracket_keeps_what_is_selected() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+        Mode::Repl,
+    ] {
+        for by_key in [false, true] {
+            if by_key && matches!(mode, Mode::Standard | Mode::Repl) {
+                // They have no key for it.
+                continue;
+            }
+            let mut window = window();
+            act(&mut window, Action::Mode(mode));
+            if by_key && mode == Mode::Graphing {
+                click(&mut window, &["Keypad"]);
+            }
+            type_in(&mut window, "1+2");
+            select_all(&mut window);
+            if by_key {
+                click(&mut window, &["Open bracket"]);
+            } else {
+                type_in(&mut window, "(");
+            }
+            assert_eq!(edited(&window), "(1+2)", "{mode:?} {by_key}");
+            type_in(&mut window, "×2");
+            assert_eq!(edited(&window), "(1+2)×2", "{mode:?} {by_key}");
+        }
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        type_in(&mut window, "1+2");
+        select_all(&mut window);
+        window.event(Event::Paste("(".into()));
+        settle(&mut window);
+        assert_eq!(edited(&window), "(", "{mode:?}");
+    }
+}
+
+#[test]
+fn a_composed_word_gets_no_brackets() {
+    let composed = Event::Ime(ImeEvent::Preedit {
+        text: "lo".into(),
+        active_range_chars: None,
+    });
+    let events = [
+        composed,
+        Event::Ime(ImeEvent::Commit("lo".into())),
+        Event::Text("(".into()),
+    ];
+    for at_once in [true, false] {
+        let mut window = repl("");
+        for event in events.clone() {
+            window.event(event);
+            if !at_once {
+                settle(&mut window);
+            }
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "lo(", "{at_once}");
+    }
+}

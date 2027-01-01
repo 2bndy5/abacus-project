@@ -172,7 +172,7 @@ const ABSOLUTE: Key = other!(
 );
 const EXPONENT: Key = other!(Label::Text("exp"), "Exponent", edit(Edit::Exponent));
 const MOD: Key = other!(Label::Text("mod"), "Remainder", edit(Edit::CallWith("mod")));
-const OPEN: Key = other!(Label::Text("("), "Open bracket", insert("("));
+const OPEN: Key = other!(Label::Text("("), "Open bracket", edit(Edit::Open));
 const CLOSE: Key = other!(Label::Text(")"), "Close bracket", edit(Edit::Close));
 const FACTORIAL: Key = other!(Label::Icon(icons::FACTORIAL), "Factorial", insert("!"));
 const POWER: Key = other!(Label::Icon(icons::POWER), "Power", insert("^"));

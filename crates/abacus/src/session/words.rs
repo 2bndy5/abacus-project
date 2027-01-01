@@ -295,9 +295,12 @@ impl Words {
             Edit::ClearEntry => clear_entry(&mut self.line),
             Edit::Backspace => backspace(&mut self.line),
             Edit::Name(name) => self.insert_name(name),
-            Edit::Close | Edit::Delete | Edit::Clear | Edit::Select { .. } | Edit::Write { .. } => {
-                self.line.edit(edit)
-            }
+            Edit::Open
+            | Edit::Close
+            | Edit::Delete
+            | Edit::Clear
+            | Edit::Select { .. }
+            | Edit::Write { .. } => self.line.edit(edit),
             // They belong to the other modes.
             Edit::Call(_)
             | Edit::CallWith(_)
@@ -377,6 +380,7 @@ impl Words {
     /// Makes room for the next line, unless the edit repairs the finished one.
     fn start_line(&mut self, edit: &Edit) {
         let start = match edit {
+            Edit::Open | Edit::Negate if self.line.is_chosen() => return,
             Edit::Insert(text) => {
                 let text = text.trim_start();
                 let signs = "+-−×*·÷/%&|^<>";
@@ -390,11 +394,11 @@ impl Words {
                 }
             }
             Edit::Negate => "ans",
-            Edit::Name(_) | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Name(_) | Edit::Open | Edit::ClearEntry | Edit::Clear => "",
             _ => return,
         };
         self.line = Line::new(start);
-        self.is_after_answer = start.is_empty() && matches!(edit, Edit::Insert(_));
+        self.is_after_answer = start.is_empty() && matches!(edit, Edit::Insert(_) | Edit::Open);
         self.repaired = None;
         self.forget_known();
     }

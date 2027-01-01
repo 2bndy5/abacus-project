@@ -24,7 +24,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => proptest::sample::select(vec![Call("sin"), Call("√"), CallWith("mod")]),
         2 => proptest::sample::select(vec![Complete("log"), Complete("mod"), Complete("pi")]),
         4 => proptest::sample::select(vec![
-            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Close,
+            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Open, Close,
         ]),
         1 => Just(Clear),
     ]

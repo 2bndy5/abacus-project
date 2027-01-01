@@ -6,12 +6,22 @@ use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
 /// positions in bytes, always between two characters.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Line {
     text: String,
     anchor: usize,
     cursor: usize,
+    /// Whether the last edit was [`Edit::Select`].
+    is_moved: bool,
 }
+
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.selection() == other.selection()
+    }
+}
+
+impl Eq for Line {}
 
 /// A change to a [`Line`]. All but the last two replace what is selected, or act on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +30,8 @@ pub enum Edit {
     Insert(String),
     /// Types a name, with `×` in between if it would join a name or number before it.
     Name(String),
+    /// Types an opening bracket, or puts brackets around what the user selected.
+    Open,
     /// Types a closing bracket, if one is open. Pasted text is inserted instead, and stays as it is.
     Close,
     /// Puts a function around the selection, or around the item before the cursor. Without one, it
@@ -85,6 +97,7 @@ impl Line {
             text: text.into(),
             anchor: text.len(),
             cursor: text.len(),
+            is_moved: false,
         }
     }
 
@@ -96,6 +109,12 @@ impl Line {
     /// Where the selection starts and where the cursor is. Either may be first.
     pub fn selection(&self) -> (usize, usize) {
         (self.anchor, self.cursor)
+    }
+
+    /// Whether the user selected something. The word that a phone composes is selected too, but not
+    /// by the user.
+    pub fn is_chosen(&self) -> bool {
+        self.is_moved && self.anchor != self.cursor
     }
 
     /// How many brackets are open at the cursor, without those that are closed after it.
@@ -181,7 +200,11 @@ impl Line {
     /// Changes the line.
     pub fn edit(&mut self, edit: &Edit) {
         let selected = self.selected();
+        let is_chosen = self.is_chosen();
+        self.is_moved = matches!(edit, Edit::Select { .. });
         match edit {
+            Edit::Open if is_chosen => self.wrap(selected, "(", ")"),
+            Edit::Open => self.replace(selected, "("),
             // It would have no partner.
             Edit::Close if self.open_brackets() == 0 => {}
             Edit::Close => self.replace(selected, ")"),
