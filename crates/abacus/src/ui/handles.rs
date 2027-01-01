@@ -266,18 +266,37 @@ pub fn bar(ctx: &Context, line: &Line, visible: Rect, colors: &Colors) -> Option
     let size = inside + frame.total_margin().sum();
     let above = anchor.top() - GAP - size.y;
     let below = anchor.bottom() + BELOW + RADIUS + GAP;
-    let top = if above >= visible.top() {
-        above
-    } else if below + size.y <= visible.bottom() {
-        below
-    } else {
-        return None;
-    };
     // The ends may be scrolled out of sight.
     let shown = drawn.visible.x_range();
-    let middle = (shown.clamp(anchor.center().x)).midpoint(shown.clamp(cursor.center().x));
+    let (one, other) = (
+        shown.clamp(anchor.center().x),
+        shown.clamp(cursor.center().x),
+    );
     let last = (visible.right() - size.x).max(visible.left());
-    let left = (middle - size.x / 2.0).clamp(visible.left(), last);
+    let centered = (one.midpoint(other) - size.x / 2.0).clamp(visible.left(), last);
+    // So that the rings have room between it and the selection.
+    let beside = 2.0 * RADIUS + APART / 2.0;
+    let before = one.min(other) - beside - size.x;
+    let after = one.max(other) + beside;
+    let (left, top) = if above >= visible.top() {
+        (centered, above)
+    } else if below + size.y <= visible.bottom() {
+        (centered, below)
+    } else if above + 2.0 * GAP >= visible.top() {
+        // A phone on its side with its keyboard: close to the line and the edge of the window.
+        (centered, above + GAP)
+    } else {
+        // This may cover other parts of the line, but not the selection.
+        let left = if before >= visible.left() {
+            before
+        } else if after <= last {
+            after
+        } else {
+            return None;
+        };
+        let top = (anchor.center().y - size.y / 2.0).min(visible.bottom() - size.y);
+        (left, top.max(visible.top()))
+    };
     let place = Rect::from_min_size(pos2(left, top), size);
 
     let area = Area::new(bar_id().with("area"))

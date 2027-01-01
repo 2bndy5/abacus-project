@@ -473,9 +473,13 @@ impl Line {
             replaced.filter(|replaced| replaced.letters(&self.text) == Some(range.clone()));
         if let Some(Replaced { text, range: old }) = replaced {
             let item = &text[old.clone()];
-            // It may have its brackets already.
+            // It may have its brackets already, and both values.
             let new = match item_at_start(item) {
-                Some((length, true)) if length == item.len() => format!("{name}{item}"),
+                Some((length, true))
+                    if length == item.len() && (!takes_two || has_two_values(item)) =>
+                {
+                    format!("{name}{item}")
+                }
                 _ => format!("{name}({item}{close}"),
             };
             self.replace(range, &new);
@@ -698,6 +702,19 @@ fn is_known(name: &str) -> bool {
     name == "ans"
         || Constant::ALL.iter().any(|one| one.name() == name)
         || Builtin::ALL.iter().any(|one| one.name() == name)
+}
+
+/// Whether a pair of brackets has a comma that belongs to itself.
+fn has_two_values(group: &str) -> bool {
+    let mut depth = 0_usize;
+    group.chars().any(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ',' && depth == 1
+    })
 }
 
 /// The length of the number, name, function call or closed pair of brackets that the text starts

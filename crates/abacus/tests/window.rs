@@ -6902,3 +6902,75 @@ fn pictures_of_a_selection() {
         all.extend_harness(&mut window);
     }
 }
+
+/// A browser that cancels a touch does not say that the pointer is gone.
+#[test]
+fn a_cancelled_long_press_is_over() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, ITEMS);
+        let at = character(&window, "12.5+", 1);
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4));
+        window.event(finger(TouchPhase::Cancel, at));
+        pause(&mut window);
+        let at = character(&window, "12.5+", 9);
+        // As in a browser, each of the two comes in one frame.
+        let mut press = tap_events(at);
+        let release = press.split_off(2);
+        for events in [press, release] {
+            window.input_mut().events.extend(events);
+            window.step();
+        }
+        pause(&mut window);
+        let (start, end) = selection(&window);
+        assert!(start == end && (9..=10).contains(&start), "{start} {end}");
+    }
+}
+
+/// With its keyboard, a phone on its side has little room.
+#[test]
+fn the_bar_finds_its_place_above_a_keyboard() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+        Mode::Repl,
+    ] {
+        for height in [100.0, 120.0, 140.0, 144.0, 150.0] {
+            let mut window = quick_phone(mode, "");
+            window.set_size(vec2(740.0, 360.0));
+            settle(&mut window);
+            type_in(&mut window, "123+4567+89");
+            let at = character(&window, "123+", 5);
+            tap_at(&mut window, at);
+            tap_at(&mut window, at);
+            pause(&mut window);
+            let visible = Some(Rangef::new(0.0, height));
+            window.state_mut().set_visible(visible);
+            pause(&mut window);
+            assert_eq!(selection(&window), (4, 8), "{mode:?} {height}");
+            let bar = bar(&window);
+            assert!(bar.is_some(), "{mode:?} {height}");
+            let bar = bar.unwrap();
+            let whole = Rect::from_min_size(Pos2::ZERO, vec2(740.0, height));
+            assert!(whole.contains_rect(bar), "{mode:?} {height} {bar}");
+            // In the line below the title, nothing of it is covered.
+            let is_below = matches!(mode, Mode::Standard | Mode::Scientific | Mode::Converter);
+            let shown = if is_below { 0..11 } else { 4..8 };
+            for index in shown {
+                let text = character(&window, "123+", index);
+                let text = Rect::from_center_size(text, vec2(8.0, 14.0));
+                assert!(!bar.intersects(text), "{mode:?} {height} {bar} {text}");
+            }
+            for ring in rings(&window) {
+                assert!(
+                    !bar.expand(8.0).contains(ring),
+                    "{mode:?} {height} {bar} {ring}"
+                );
+            }
+        }
+    }
+}

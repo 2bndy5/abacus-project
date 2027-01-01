@@ -256,10 +256,13 @@ fn chosen_at(ctx: &Context, line: &Response, galley: &Galley, at: Pos2) -> Optio
 /// would select up to the finger.
 fn is_long_press(ctx: &Context) -> bool {
     let is_held = ctx.data(|data| data.get_temp(long_press_id()) == Some(true));
-    if is_held && !ctx.input(|input| input.pointer.any_down()) {
+    // A browser that cancels a touch does not say that the pointer is gone.
+    let (is_down, is_new) =
+        ctx.input(|input| (input.pointer.any_down(), input.pointer.any_pressed()));
+    if is_held && (!is_down || is_new) {
         ctx.data_mut(|data| data.insert_temp(long_press_id(), false));
     }
-    is_held
+    is_held && !is_new
 }
 
 /// Where the text of the line was drawn last.

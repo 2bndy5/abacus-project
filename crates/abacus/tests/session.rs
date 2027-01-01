@@ -2088,3 +2088,23 @@ fn items_of_a_line() {
     let word = Line::new("DEAD_BEEF and 1F").word_at(6).unwrap();
     assert_eq!(word, 0..9);
 }
+
+#[test]
+fn a_function_of_two_values_keeps_its_comma() {
+    for (before, after) in [
+        ("[(1+2)]×3", "mod((1+2),×3"),
+        ("[(mod(7,3))]", "mod((mod(7,3)),"),
+        ("[(7,3)]×3", "mod(7,3)×3"),
+        ("[1+2]", "mod(1+2,"),
+    ] {
+        let mut line = line(before);
+        line.edit(&insert("m"));
+        line.edit(&insert("o"));
+        line.edit(&Complete("mod"));
+        assert_eq!(line.text(), after, "{before}");
+        assert_eq!(
+            line.text().len() - line.selection().1,
+            after.len() - after.trim_end_matches("×3").len()
+        );
+    }
+}
