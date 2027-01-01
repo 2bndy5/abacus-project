@@ -1724,6 +1724,8 @@ fn a_name_is_completed() {
         ("[ta]sin(60)", "tan", "tan(sin(60))|"),
         ("ta|sin(60", "tan", "tan(|sin(60"),
         ("ta| sin", "tan", "tan(| sin"),
+        ("ta|sin (60)+1", "tan", "tan(sin (60))|+1"),
+        ("ta| x (60)", "tan", "tan(x)| (60)"),
         ("ta|√sin(60)", "tan", "tan(√sin(60))|"),
         ("mo|sin(60)", "mod", "mod(sin(60),|"),
         ("lo|pi", "log", "log(pi)|"),

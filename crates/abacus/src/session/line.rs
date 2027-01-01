@@ -570,11 +570,14 @@ fn item_at_start(text: &str) -> Option<(usize, bool)> {
     }
     let first = tokens.iter().position(|(kind, _)| *kind != Kind::Root)?;
     let (kind, range) = &tokens[first];
-    let is_call = *kind == Kind::Name
-        && matches!(tokens.get(first + 1), Some((Kind::Open, open)) if open.start == range.end);
     let is_function = Builtin::ALL
         .iter()
         .any(|one| one.name() == &text[range.clone()]);
+    // Only the bracket of a function may come after spaces. `x (2)` is a product.
+    let is_call = *kind == Kind::Name
+        && tokens.get(first + 1).is_some_and(|(next, open)| {
+            *next == Kind::Open && (is_function || open.start == range.end)
+        });
     let length = match kind {
         Kind::Open | Kind::Name if is_call || *kind == Kind::Open => {
             let mut open = 0_usize;
