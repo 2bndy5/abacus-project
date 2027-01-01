@@ -254,6 +254,14 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
             Undefined::ZeroToZero => "0 to the power of 0 has no value".into(),
             Undefined::EvenRootOfNegative => "A negative number has no real root here".into(),
             Undefined::LogOfNonPositive => "A logarithm needs a number above 0".into(),
+            Undefined::OutOfDomain("tan") => "tan has no value at this angle".into(),
+            Undefined::OutOfDomain(name @ ("asin" | "acos")) => {
+                format!("{name} needs a number from −1 to 1")
+            }
+            Undefined::OutOfDomain("acosh") => "acosh needs a number of 1 or more".into(),
+            // It grows without end towards both.
+            Undefined::OutOfDomain("atanh") => "atanh needs a number between −1 and 1".into(),
+            Undefined::OutOfDomain("^") => "A negative number has no real power here".into(),
             Undefined::OutOfDomain(name) => format!("{name} has no value here"),
             Undefined::NeedsInteger("!") => "! needs a whole number that is not negative".into(),
             Undefined::NeedsInteger(name) => format!("{name} needs whole numbers"),

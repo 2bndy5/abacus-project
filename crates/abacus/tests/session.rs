@@ -477,7 +477,11 @@ fn unfinished_lines_are_only_mistakes_after_equals() {
         ("1÷0", "Cannot divide by zero", 3..4),
         ("√(-1)", "A negative number has no real root here", 0..7),
         ("ln(0)", "A logarithm needs a number above 0", 0..5),
-        ("tan(90)", "tan has no value here", 0..7),
+        ("tan(90)", "tan has no value at this angle", 0..7),
+        ("asin(2)", "asin needs a number from −1 to 1", 0..7),
+        ("acos(60)", "acos needs a number from −1 to 1", 0..8),
+        ("acosh(0)", "acosh needs a number of 1 or more", 0..8),
+        ("atanh(1)", "atanh needs a number between −1 and 1", 0..8),
         ("(-3)!", "! needs a whole number that is not negative", 0..5),
         ("2é", "This character has no meaning here", 1..3),
         ("9^9^9^9", "The result is too large", 2..7),
@@ -494,6 +498,22 @@ fn unfinished_lines_are_only_mistakes_after_equals() {
         assert!(!matches!(session.0.shown(), Shown::Mistake(_)));
     }
     assert_eq!(keys("=").0.shown(), &Shown::Nothing);
+}
+
+#[test]
+fn only_the_decimal_shows_that_some_lines_have_no_value() {
+    for (typed, message) in [
+        ("asin(π)", "asin needs a number from −1 to 1"),
+        ("acosh(1÷π)", "acosh needs a number of 1 or more"),
+        ("atanh(π)", "atanh needs a number between −1 and 1"),
+        ("(-2)^π", "A negative number has no real power here"),
+    ] {
+        let mut session = Keys::default();
+        session.act(Action::Edit(insert(typed)));
+        session.type_in("=");
+        // Nothing tells where it is.
+        assert_eq!(session.mistake(), (message, None), "{typed}");
+    }
 }
 
 #[test]
