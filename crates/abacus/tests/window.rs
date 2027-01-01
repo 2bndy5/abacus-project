@@ -5750,6 +5750,33 @@ fn what_follows_a_composed_word_comes_after_it() {
     settle(&mut window);
     assert_eq!(line(&window), "2+sin");
 
+    // Text between two events of the keyboard.
+    for (events, after) in [
+        (
+            vec![commit("lo"), Event::Text("+".into()), composed("g")],
+            "2+lo+g",
+        ),
+        (
+            vec![
+                commit("lo"),
+                Event::Text("g".into()),
+                Event::Ime(ImeEvent::DeleteSurrounding {
+                    before_chars: 1,
+                    after_chars: 0,
+                }),
+                Event::Text("n".into()),
+            ],
+            "2+lon",
+        ),
+    ] {
+        let mut window = repl("2+");
+        window.event(composed("lo"));
+        settle(&mut window);
+        window.input_mut().events.extend(events.clone());
+        settle(&mut window);
+        assert_eq!(line(&window), after, "{events:?}");
+    }
+
     let mut window = repl("2+");
     window.event(composed("p"));
     settle(&mut window);

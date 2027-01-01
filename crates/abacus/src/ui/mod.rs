@@ -260,6 +260,8 @@ pub struct App {
     working_since: Option<f64>,
     /// Since when the answer of the line has been missing.
     waiting_since: Option<f64>,
+    /// What was typed, but must wait for the next frame.
+    late_events: Vec<Event>,
     renames: u64,
     answer_area: Rect,
     view: View,
@@ -330,6 +332,7 @@ impl App {
             graph_workers: std::array::from_fn(|_| Worker::new(wake())),
             working_since: None,
             waiting_since: None,
+            late_events: Vec::new(),
             renames: session.renames(),
             session,
             answer_area: Rect::NOTHING,
@@ -842,7 +845,7 @@ impl App {
 
     /// Turns what was typed into actions, before the text field sees it. Returns those that must wait
     /// for the text field: only it knows what the keyboard of a phone composes.
-    fn type_keys(&mut self, ctx: &Context) -> Vec<Command> {
+    fn type_keys(&mut self, ctx: &Context, earlier: Vec<Event>) -> Vec<Command> {
         let line = display::line_id();
         let focused = ctx.memory(|memory| memory.focused());
         let is_settings = self.view.is_settings || self.view.is_about;
@@ -863,8 +866,25 @@ impl App {
         let mut is_back = false;
         let (mut commands, mut late) = (Vec::new(), Vec::new());
         let mut is_late = false;
+        let late_events = &mut self.late_events;
         ctx.input_mut(|input| {
+            input.events.splice(0..0, earlier);
             input.events.retain(|event| {
+                // The text field would see this before the late commands are done.
+                let is_early = matches!(event, Event::Ime(_)) && !late.is_empty();
+                let is_typed = matches!(
+                    event,
+                    Event::Ime(_)
+                        | Event::Text(_)
+                        | Event::Key { .. }
+                        | Event::Paste(_)
+                        | Event::Copy
+                        | Event::Cut
+                );
+                if is_early || is_typed && !late_events.is_empty() {
+                    late_events.push(event.clone());
+                    return false;
+                }
                 let command = match event {
                     // A menu closes itself.
                     Event::Key {
@@ -951,6 +971,9 @@ impl App {
                 is_left
             });
         });
+        if !self.late_events.is_empty() {
+            ctx.request_repaint();
+        }
         if is_back {
             ctx.memory_mut(|memory| memory.move_focus(FocusDirection::Previous));
         }
@@ -1210,6 +1233,7 @@ impl eframe::App for App {
         let window = ui.max_rect();
         let inside = window.shrink(MARGIN);
         let mut late = Vec::new();
+        let earlier = std::mem::take(&mut self.late_events);
         if self.session.mode() == Mode::TiCalculator
             && !self.view.is_settings
             && !self.view.is_about
@@ -1229,7 +1253,7 @@ impl eframe::App for App {
             self.hp.pause();
             self.ti.maintain(&ctx);
             self.hp.maintain(&ctx);
-            late = self.type_keys(&ctx);
+            late = self.type_keys(&ctx, earlier);
         }
 
         ui.painter().rect_filled(window, 0.0, colors.background);
