@@ -717,8 +717,10 @@ impl App {
             Command::Leave => self.act(ctx, Action::Edit(Edit::Clear)),
             Command::Copy => self.copy(ctx),
             Command::Cut => {
-                if let Some(text) = self.selected() {
-                    clipboard::copy(ctx, text.into());
+                // What could not be copied is not removed either.
+                if let Some(text) = self.selected()
+                    && clipboard::copy(ctx, text.into())
+                {
                     self.follow(ctx, Command::Act(Action::Edit(Edit::Delete)));
                 }
             }
@@ -734,7 +736,9 @@ impl App {
                     clipboard::copy(ctx, text);
                 }
             }
-            Command::CopyText(text) => clipboard::copy(ctx, text),
+            Command::CopyText(text) => {
+                clipboard::copy(ctx, text);
+            }
             Command::Ti(command) => {
                 if let Some(model) = self.ti.follow(ctx, command) {
                     let settings = Settings {
