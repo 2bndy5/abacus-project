@@ -5788,3 +5788,17 @@ fn what_follows_a_composed_word_comes_after_it() {
     assert_eq!(repl_lines(&window), ["2+pi"]);
     assert_eq!(line(&window), "");
 }
+
+#[test]
+fn a_name_completes_before_a_function() {
+    for before in ["", " "] {
+        let mut window = repl(&format!("{before}sin(60)"));
+        press(&mut window, Key::Home);
+        type_in(&mut window, "ta");
+        assert_eq!(chosen(&window).as_deref(), Some("tan"), "{before:?}");
+        press(&mut window, Key::Tab);
+        assert_eq!(line(&window), "tan(sin(60))", "{before:?}");
+        type_in(&mut window, "+1");
+        assert_eq!(line(&window), "tan(sin(60))+1", "{before:?}");
+    }
+}

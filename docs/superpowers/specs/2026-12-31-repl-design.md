@@ -120,8 +120,9 @@ In each mode with a line of math:
 - It lists `pi`, `e`, `ans` if there is one, and all functions, each with how it is written and one line of help.
 - It takes at most half of the height above the input. If three entries do not fit there, it stays closed (call).
 - Tab, a click or a tap accepts. Up and Down choose while it is open, and Escape closes it. **Enter always calculates.**
-- Accepting a function types its opening bracket, unless there is one. Directly before a number, a bracket or a root, it is put
-  around that item: `lo|30` becomes `log(30)|`.
+- Accepting a function types its opening bracket, unless there is one. Before a number, a name, a function call, a bracket or
+  a root, it is put around that item, also if spaces are in between: `lo|30` becomes `log(30)|`, and `ta|sin(60)` becomes
+  `tan(sin(60))|`.
 - The help is part of `abacus-cas`, next to each function, so that no function can be added without it.
 
 ## Mini mode

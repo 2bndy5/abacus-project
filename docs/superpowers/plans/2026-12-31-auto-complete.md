@@ -35,8 +35,8 @@
 
 1. **Order:** the exact name, then names that start with the letters, then those that contain them, and of equals the shortest. `sin` gives sin, sinh, asin, asinh. Capital letters count as small ones.
 2. **One row for each entry**, with the help at the right in grey, shortened with `…` if there is no room.
-3. **It stays closed** in the middle of a name.
-4. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`.
+3. **It stays closed** in the middle of a name. Letters typed directly before a known name are not in its middle: `ta|sin(60)` opens the list (after the owner tried it).
+4. **Functions of two values** take the item after the cursor as the first: `mo|7` becomes `mod(7,|`. An item is a number, a name, a function call, a bracket or a root, also after spaces (after the owner tried it).
 5. **A constant before a number or a bracket** gets `×`, since `pi30` would be another name, and `ans(1)` a function.
 
 ## Choices that follow from the decisions

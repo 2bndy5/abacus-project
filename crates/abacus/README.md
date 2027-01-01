@@ -63,8 +63,9 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
 - Up and Down go through the earlier lines, and a click brings one back too. A line that comes back keeps the `ans` and the
   angle unit it had. Down after the newest line brings back what you were typing.
 - After two letters, a list shows the names that match: functions with what they take, constants with their value. Tab, a
-  click or a tap completes the name, and puts the brackets of a function around a number that follows. Enter always
-  calculates. The settings can turn the list off. Tab then completes with the first match.
+  click or a tap completes the name, and puts the brackets of a function around the number, name or function that
+  follows: `ta` before `sin(60)` gives `tan(sin(60))`. Enter always calculates. The settings can turn the list off. Tab
+  then completes with the first match.
 - Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
 - A `)` without a partner can be typed here. Enter then says what is wrong.
 - Lines of programmer mode and the converter are not shown.
