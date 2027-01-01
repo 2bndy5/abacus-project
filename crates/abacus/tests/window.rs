@@ -3137,7 +3137,11 @@ fn handle(window: &Window) -> Rect {
 /// Puts a finger on the handle, and moves it there in five steps. Returns whether the keyboard was
 /// wanted in every frame.
 fn hold(window: &mut Window, to: Pos2) -> bool {
-    let from = handle(window).center();
+    hold_named(window, HANDLE, to)
+}
+
+fn hold_named(window: &mut Window, name: &str, to: Pos2) -> bool {
+    let from = window.get_by_label(name).rect().center();
     let button = Event::PointerButton {
         pos: from,
         button: PointerButton::Primary,
@@ -3163,7 +3167,11 @@ fn hold(window: &mut Window, to: Pos2) -> bool {
 
 /// Holds the handle, and lets go of it there.
 fn drag_handle(window: &mut Window, to: Pos2) -> bool {
-    let mut is_wanted = hold(window, to);
+    drag_named(window, HANDLE, to)
+}
+
+fn drag_named(window: &mut Window, name: &str, to: Pos2) -> bool {
+    let mut is_wanted = hold_named(window, name, to);
     let button = Event::PointerButton {
         pos: to,
         button: PointerButton::Primary,
@@ -6530,4 +6538,152 @@ fn words_are_selected_in_programmer_mode() {
     tap_at(&mut window, at);
     pause(&mut window);
     assert_eq!(selection(&window), (9, 14));
+}
+
+const START: &str = "Start of the selection";
+const END: &str = "End of the selection";
+
+/// Where the rings of the handles are, from left to right.
+fn rings(window: &Window) -> Vec<Pos2> {
+    let shapes = window.output().shapes.iter();
+    let rings = shapes.filter_map(|shape| match &shape.shape {
+        Shape::Circle(circle) if circle.radius == 8.0 => Some(circle.center),
+        _ => None,
+    });
+    let mut rings: Vec<_> = rings.collect();
+    rings.sort_by(|a, b| a.x.total_cmp(&b.x));
+    rings
+}
+
+/// A phone where an item was selected by a finger.
+fn selected(mode: Mode, text: &str, index: usize) -> Window {
+    let mut window = quick_phone(mode, text);
+    let start: String = text.chars().take(4).collect();
+    let at = character(&window, &start, index);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    window
+}
+
+fn field(window: &Window) -> Rect {
+    window.get_by_label("Calculation").rect()
+}
+
+#[test]
+fn a_selection_has_two_handles() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let window = selected(mode, ITEMS, 1);
+        assert_eq!(selection(&window), (0, 4));
+        assert!(window.query_by_label(HANDLE).is_none());
+        for name in [START, END] {
+            window.get_by_label(name);
+        }
+        let rings = rings(&window);
+        let text = character(&window, "12.5+", 1);
+        assert_eq!(rings.len(), 2, "{mode:?}");
+        assert!(rings[1].x - rings[0].x >= 18.0, "{rings:?}");
+        assert!(rings.iter().all(|ring| ring.y > text.y + 8.0), "{rings:?}");
+        // Below the ends, which are far enough from each other.
+        let ends = [0, 3].map(|index| character(&window, "12.5+", index).x);
+        assert!((rings[0].x - ends[0]).abs() < 8.0, "{rings:?} {ends:?}");
+        assert!((rings[1].x - ends[1]).abs() < 8.0, "{rings:?} {ends:?}");
+    }
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    select_all(&mut window);
+    assert!(rings(&window).is_empty());
+}
+
+#[test]
+fn each_handle_moves_its_end() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = selected(mode, ITEMS, 6);
+        assert_eq!(selection(&window), (5, 12));
+        let place = field(&window);
+        assert!(drag_named(&mut window, START, place.left_center()));
+        assert_eq!(selection(&window), (0, 12), "{mode:?}");
+        assert!(drag_named(&mut window, END, place.right_center()));
+        assert_eq!(selection(&window), (0, ITEMS.len()), "{mode:?}");
+        assert_eq!(line(&window), ITEMS);
+        // Back again, each alone.
+        let to = character(&window, "12.5+", 8) + vec2(0.0, 30.0);
+        drag_named(&mut window, START, to);
+        let (start, end) = selection(&window);
+        assert!(start > 4 && end == ITEMS.len(), "{mode:?} {start} {end}");
+    }
+}
+
+#[test]
+fn the_ends_never_meet() {
+    let mut window = selected(Mode::Standard, ITEMS, 6);
+    // The rings of a short selection are beside its ends.
+    let place = field(&window).expand(10.0);
+    drag_named(&mut window, START, place.right_center());
+    assert_eq!(selection(&window), (11, 12));
+    drag_named(&mut window, START, place.left_center());
+    assert_eq!(selection(&window), (0, 12));
+    drag_named(&mut window, END, place.left_center());
+    assert_eq!(selection(&window), (0, 1));
+    drag_named(&mut window, END, place.right_center());
+    assert_eq!(selection(&window), (0, ITEMS.len()));
+}
+
+#[test]
+fn close_handles_can_both_be_grabbed() {
+    for name in [START, END] {
+        let mut window = selected(Mode::Standard, "1+2+3+4+5+6", 4);
+        assert_eq!(selection(&window), (4, 5));
+        let rings = rings(&window);
+        assert!(rings[1].x - rings[0].x >= 18.0, "{rings:?}");
+        let [left, right] = [START, END].map(|name| window.get_by_label(name).rect());
+        assert!(left.right() <= right.left(), "{left} {right}");
+        let place = field(&window).expand(10.0);
+        let (to, expected) = if name == START {
+            (place.left_center(), (0, 5))
+        } else {
+            (place.right_center(), (4, 11))
+        };
+        drag_named(&mut window, name, to);
+        assert_eq!(selection(&window), expected, "{name}");
+    }
+}
+
+#[test]
+fn the_first_end_scrolls_a_long_line() {
+    let text = "1234567890+".repeat(20) + "7";
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, &text);
+        let place = field(&window);
+        let at = place.center();
+        tap_at(&mut window, at);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        let before = selection(&window);
+        assert_eq!(before.1 - before.0, 10, "{before:?}");
+        hold_named(&mut window, START, place.left_center());
+        (0..800).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, before.1), "{mode:?}");
+        // The other end is out of sight now.
+        window.get_by_label(START);
+        assert!(window.query_by_label(END).is_none(), "{mode:?}");
+        assert_eq!(rings(&window).len(), 1);
+    }
+}
+
+#[test]
+fn the_handles_go_away() {
+    let steps: [fn(&mut Window); 3] = [
+        |window| type_in(window, "1"),
+        |window| type_in(window, "="),
+        |window| {
+            tap(window, "7");
+        },
+    ];
+    for (index, step) in steps.into_iter().enumerate() {
+        let mut window = selected(Mode::Standard, ITEMS, 1);
+        assert_eq!(rings(&window).len(), 2);
+        step(&mut window);
+        assert!(rings(&window).is_empty(), "{index}");
+    }
 }

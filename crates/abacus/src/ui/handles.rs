@@ -7,10 +7,55 @@ use eframe::egui::text::CCursor;
 use eframe::egui::{self, Area, Context, Id, Order, Rect, Role, Stroke, WidgetInfo, pos2, vec2};
 use std::time::Duration;
 
-/// How the handle is being dragged.
+/// The size of a ring.
+const RADIUS: f32 = 8.0;
+/// How far its center is below the text.
+const BELOW: f32 = 12.0;
+/// How far the centers of two rings are from each other at least.
+const APART: f32 = 18.0;
+
+/// What a handle moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Cursor,
+    Start,
+    End,
+}
+
+impl Part {
+    const ALL: [Self; 3] = [Self::Cursor, Self::Start, Self::End];
+
+    fn id(self) -> Id {
+        Id::unique(self.name())
+    }
+
+    /// For screen readers.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cursor => "Cursor handle",
+            Self::Start => "Start of the selection",
+            Self::End => "End of the selection",
+        }
+    }
+}
+
+/// One of the handles.
+struct Handle {
+    part: Part,
+    /// The character that it is before.
+    at: usize,
+    /// The place of that in the window.
+    caret: Rect,
+    /// The center of its ring, from left to right.
+    ring: f32,
+    /// Where it can be touched.
+    place: Rect,
+}
+
+/// How a handle is being dragged.
 #[derive(Clone, Copy)]
 struct Grip {
-    /// How far to the right of the cursor it was grabbed.
+    /// How far to the right of its place in the text it was grabbed.
     beside: f32,
     /// Where the finger was then.
     start: f32,
@@ -18,93 +63,150 @@ struct Grip {
     scrolled: f64,
 }
 
-/// The handle below the cursor.
-fn handle_id() -> Id {
-    Id::unique("cursor handle")
+/// Whether a finger is on a handle, or has just left it.
+pub fn is_held(ctx: &Context) -> bool {
+    Part::ALL.into_iter().any(|part| is_part_held(ctx, part))
 }
 
-/// Whether a finger is on the handle, or has just left it.
-pub fn is_held(ctx: &Context) -> bool {
-    let handle = ctx.read_response(handle_id());
+fn is_part_held(ctx: &Context, part: Part) -> bool {
+    let handle = ctx.read_response(part.id());
     handle.is_some_and(|handle| {
         handle.is_pointer_button_down_on() || handle.drag_started() || handle.drag_stopped()
     })
 }
 
-/// Shows a handle below the cursor of the line, over everything else. Returns where it was dragged.
+/// Shows a handle below the cursor of the line, or one below each end of the selection, over
+/// everything else. Returns where one was dragged.
 pub fn show(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
-    const RADIUS: f32 = 8.0;
-    /// How far its center is below the text.
-    const BELOW: f32 = 12.0;
-    /// How close to the edge of the line it scrolls, and how many seconds each character takes.
-    const EDGE: f32 = 8.0;
-    const PACE: f64 = 0.05;
-    /// How far a finger moves without meaning to.
-    const STILL: f32 = 3.0;
-
     let drawn: Drawn = ctx.data(|data| data.get_temp(display::line_id()))?;
     let text = line.text();
-    let (_, cursor) = line.selection();
-    let at = text[..cursor].chars().count();
-    let caret = drawn.galley.pos_from_cursor(CCursor::new(at));
-    let caret = caret.translate(drawn.at.to_vec2());
-
-    let window = ctx.content_rect();
-    let size = vec2(44.0, 36.0);
-    let top = caret.bottom().min(window.bottom() - size.y);
-    let left = (caret.center().x - size.x / 2.0).clamp(0.0, (window.right() - size.x).max(0.0));
-    let place = Rect::from_min_size(pos2(left, top), size);
-    let area = Area::new(handle_id().with("area"))
-        .order(Order::Foreground)
-        .fixed_pos(place.min)
-        .constrain(false)
-        .movable(false)
-        .fade_in(false);
-    let shown = area.show(ctx, |ui| {
-        ui.allocate_exact_size(size, egui::Sense::hover());
-        let center = pos2(caret.center().x, top + BELOW);
-        // A hollow ring in the color of the cursor, like the one of Windows.
-        let outline = Stroke::new(1.5, colors.text);
-        ui.painter()
-            .line_segment([pos2(center.x, caret.bottom()), center], outline);
-        ui.painter().circle(center, RADIUS, colors.panel, outline);
-        ui.interact(place, handle_id(), egui::Sense::drag())
-    });
-    let response = shown.inner;
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Cursor handle"));
-
-    let finger = response.interact_pointer_pos()?;
-    if !response.dragged() {
-        return None;
-    }
-    let now = ctx.input(|input| input.time);
-    if response.drag_started() {
-        let grip = Grip {
-            beside: finger.x - caret.center().x,
-            start: finger.x,
-            scrolled: now,
-        };
-        ctx.data_mut(|data| data.insert_temp(handle_id(), grip));
-    }
-    let grip: Grip = ctx.data(|data| data.get_temp(handle_id()))?;
-    // A browser that cancels a touch does not say that the pointer is gone.
-    if !ctx.input(|input| input.any_touches()) {
-        return None;
-    }
-    let x = finger.x - grip.beside;
-    let character = |x: f32| {
-        let inside = vec2(x - drawn.at.x, drawn.galley.size().y / 2.0);
-        drawn.galley.cursor_from_pos(inside).index.0
+    let (anchor, cursor) = line.selection();
+    let to_char = |byte: usize| text[..byte].chars().count();
+    let (start, end) = (to_char(anchor.min(cursor)), to_char(anchor.max(cursor)));
+    let mut handles = if start == end {
+        vec![Handle::new(ctx, &drawn, Part::Cursor, start)]
+    } else {
+        let mut first = Handle::new(ctx, &drawn, Part::Start, start);
+        let mut last = Handle::new(ctx, &drawn, Part::End, end);
+        let missing = (APART - (last.ring - first.ring)).max(0.0);
+        first.ring -= missing / 2.0;
+        last.ring += missing / 2.0;
+        let middle = first.ring.midpoint(last.ring);
+        first.place.max.x = first.place.max.x.min(middle);
+        last.place.min.x = last.place.min.x.max(middle);
+        vec![first, last]
     };
-    let whole = drawn.galley.rect.translate(drawn.at.to_vec2());
-    let visible = drawn.visible;
-    // After scrolling, the handle is at the edge. Touching it there is no wish to go on.
-    let moved = finger.x - grip.start;
-    let is_left =
-        whole.left() < visible.left() - 0.5 && x < visible.left() + EDGE && moved < -STILL;
-    let is_right =
-        whole.right() > visible.right() + 0.5 && x > visible.right() - EDGE && moved > STILL;
-    let to = if is_left || is_right {
+    handles.retain(|handle| {
+        // The cursor is always in sight, or is about to be.
+        handle.part == Part::Cursor
+            || is_part_held(ctx, handle.part)
+            || (drawn.visible.x_range().expand(1.0)).contains(handle.caret.center().x)
+    });
+    let mut moved = None;
+    for handle in &handles {
+        let to = handle.show(ctx, &drawn, colors);
+        moved = to.map(|to| (handle.part, to)).or(moved);
+    }
+    let (part, to) = moved?;
+    let to_byte = |index: usize| {
+        let mut starts = text.char_indices().map(|(byte, _)| byte);
+        starts.nth(index).unwrap_or(text.len())
+    };
+    // The text field scrolls to its cursor, so that is the end that moves.
+    let (anchor, cursor) = match part {
+        Part::Cursor => (to, to),
+        Part::Start => (end, to.min(end - 1)),
+        Part::End => (start, to.max(start + 1)),
+    };
+    let (anchor, cursor) = (to_byte(anchor), to_byte(cursor));
+    let is_new = match part {
+        Part::Cursor | Part::Start => cursor != to_byte(start),
+        Part::End => cursor != to_byte(end),
+    };
+    is_new.then_some(Action::Edit(Edit::Select { anchor, cursor }))
+}
+
+impl Handle {
+    fn new(ctx: &Context, drawn: &Drawn, part: Part, at: usize) -> Self {
+        let caret = drawn.galley.pos_from_cursor(CCursor::new(at));
+        let caret = caret.translate(drawn.at.to_vec2());
+        let window = ctx.content_rect();
+        let size = vec2(44.0, 36.0);
+        let top = caret.bottom().min(window.bottom() - size.y);
+        let ring = caret.center().x;
+        let left = (ring - size.x / 2.0).clamp(0.0, (window.right() - size.x).max(0.0));
+        Self {
+            part,
+            at,
+            caret,
+            ring,
+            place: Rect::from_min_size(pos2(left, top), size),
+        }
+    }
+
+    /// Draws it. Returns the character that it was dragged to.
+    fn show(&self, ctx: &Context, drawn: &Drawn, colors: &Colors) -> Option<usize> {
+        /// How close to the edge of the line it scrolls, and how many seconds each character takes.
+        const EDGE: f32 = 8.0;
+        const PACE: f64 = 0.05;
+        /// How far a finger moves without meaning to.
+        const STILL: f32 = 3.0;
+
+        let (id, place, caret) = (self.part.id(), self.place, self.caret);
+        let area = Area::new(id.with("area"))
+            .order(Order::Foreground)
+            .fixed_pos(place.min)
+            .constrain(false)
+            .movable(false)
+            .fade_in(false);
+        let shown = area.show(ctx, |ui| {
+            ui.allocate_exact_size(place.size(), egui::Sense::hover());
+            let center = pos2(self.ring, place.top() + BELOW);
+            // A hollow ring in the color of the cursor, like the one of Windows.
+            let outline = Stroke::new(1.5, colors.text);
+            // That of a neighbor may be over the edge.
+            let painter = ui.painter().with_clip_rect(ctx.content_rect());
+            painter.line_segment([caret.center_bottom(), center], outline);
+            painter.circle(center, RADIUS, colors.panel, outline);
+            ui.interact(place, id, egui::Sense::drag())
+        });
+        let response = shown.inner;
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, self.part.name()));
+
+        let finger = response.interact_pointer_pos()?;
+        if !response.dragged() {
+            return None;
+        }
+        let now = ctx.input(|input| input.time);
+        if response.drag_started() {
+            let grip = Grip {
+                beside: finger.x - caret.center().x,
+                start: finger.x,
+                scrolled: now,
+            };
+            ctx.data_mut(|data| data.insert_temp(id, grip));
+        }
+        let grip: Grip = ctx.data(|data| data.get_temp(id))?;
+        // A browser that cancels a touch does not say that the pointer is gone.
+        if !ctx.input(|input| input.any_touches()) {
+            return None;
+        }
+        let x = finger.x - grip.beside;
+        let character = |x: f32| {
+            let inside = vec2(x - drawn.at.x, drawn.galley.size().y / 2.0);
+            drawn.galley.cursor_from_pos(inside).index.0
+        };
+        let whole = drawn.galley.rect.translate(drawn.at.to_vec2());
+        let visible = drawn.visible;
+        // After scrolling, the handle is at the edge. Touching it there is no wish to go on.
+        let moved = finger.x - grip.start;
+        let is_left =
+            whole.left() < visible.left() - 0.5 && x < visible.left() + EDGE && moved < -STILL;
+        let is_right =
+            whole.right() > visible.right() + 0.5 && x > visible.right() - EDGE && moved > STILL;
+        if !is_left && !is_right {
+            return Some(character(x));
+        }
         ctx.request_repaint_after(Duration::from_secs_f64(PACE));
         if now - grip.scrolled < PACE {
             return None;
@@ -113,20 +215,11 @@ pub fn show(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
             scrolled: now,
             ..grip
         };
-        ctx.data_mut(|data| data.insert_temp(handle_id(), grip));
-        // The text field scrolls to its cursor.
-        if is_left {
-            character(visible.left()).min(at).saturating_sub(1)
+        ctx.data_mut(|data| data.insert_temp(id, grip));
+        Some(if is_left {
+            character(visible.left()).min(self.at).saturating_sub(1)
         } else {
-            character(visible.right()).max(at) + 1
-        }
-    } else {
-        character(x)
-    };
-    let mut starts = text.char_indices().map(|(byte, _)| byte);
-    let to = starts.nth(to).unwrap_or(text.len());
-    (to != cursor).then_some(Action::Edit(Edit::Select {
-        anchor: to,
-        cursor: to,
-    }))
+            character(visible.right()).max(self.at) + 1
+        })
+    }
 }
