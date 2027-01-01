@@ -13,6 +13,26 @@ pub struct Line {
     cursor: usize,
     /// Whether the last edit was [`Edit::Select`].
     is_moved: bool,
+    /// What the letters before the cursor replaced, which a completed function goes around.
+    replaced: Option<Replaced>,
+}
+
+/// A part of a line that the user selected, and then typed letters over.
+#[derive(Clone, Debug)]
+struct Replaced {
+    /// The line before that.
+    text: String,
+    range: Range<usize>,
+}
+
+impl Replaced {
+    /// Where the letters are in the new line, if nothing else has changed.
+    fn letters(&self, line: &str) -> Option<Range<usize>> {
+        let (before, after) = (&self.text[..self.range.start], &self.text[self.range.end..]);
+        let letters = line.strip_prefix(before)?.strip_suffix(after)?;
+        let is_word = !letters.is_empty() && letters.chars().all(|c| c.is_ascii_alphabetic());
+        is_word.then(|| before.len()..before.len() + letters.len())
+    }
 }
 
 impl PartialEq for Line {
@@ -98,6 +118,7 @@ impl Line {
             anchor: text.len(),
             cursor: text.len(),
             is_moved: false,
+            replaced: None,
         }
     }
 
@@ -201,7 +222,30 @@ impl Line {
     pub fn edit(&mut self, edit: &Edit) {
         let selected = self.selected();
         let is_chosen = self.is_chosen();
-        self.is_moved = matches!(edit, Edit::Select { .. });
+        // The text field of a phone writes the whole line, so only comparing shows what was typed.
+        let is_select = matches!(edit, Edit::Select { .. });
+        let replaced = self.replaced.take();
+        let begun = (is_chosen && !is_select).then(|| Replaced {
+            text: self.text.clone(),
+            range: selected.clone(),
+        });
+        self.change(edit, selected, is_chosen, replaced.as_ref());
+        self.is_moved = is_select;
+        self.replaced = begun.or(replaced).filter(|replaced| {
+            let letters = replaced.letters(&self.text);
+            // At the end of a word, a phone moves the cursor behind it.
+            let is_behind = letters.is_some_and(|letters| self.selected().end == letters.end);
+            is_behind && !matches!(edit, Edit::Complete(_))
+        });
+    }
+
+    fn change(
+        &mut self,
+        edit: &Edit,
+        selected: Range<usize>,
+        is_chosen: bool,
+        replaced: Option<&Replaced>,
+    ) {
         match edit {
             Edit::Open if is_chosen => self.wrap(selected, "(", ")"),
             Edit::Open => self.replace(selected, "("),
@@ -232,7 +276,7 @@ impl Line {
                     self.replace(selected.clone(), &start(self, selected.start));
                 }
             }
-            Edit::Complete(name) => self.complete(name),
+            Edit::Complete(name) => self.complete(name, replaced),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -348,7 +392,7 @@ impl Line {
         }
     }
 
-    fn complete(&mut self, name: &str) {
+    fn complete(&mut self, name: &str, replaced: Option<&Replaced>) {
         let Some(letters) = self.letters().map(str::len) else {
             return;
         };
@@ -364,6 +408,19 @@ impl Line {
             return;
         };
         let takes_two = function.forms().iter().all(|form| form.contains(','));
+        let close = if takes_two { ',' } else { ')' };
+        let replaced =
+            replaced.filter(|replaced| replaced.letters(&self.text) == Some(range.clone()));
+        if let Some(Replaced { text, range: old }) = replaced {
+            let item = &text[old.clone()];
+            // It may have its brackets already.
+            let new = match item_at_start(item) {
+                Some((length, true)) if length == item.len() => format!("{name}{item}"),
+                _ => format!("{name}({item}{close}"),
+            };
+            self.replace(range, &new);
+            return;
+        }
         let rest = self.text[end..].trim_start();
         if rest.starts_with('(') || item_at_start(rest).is_some() {
             let spaces = self.text.len() - end - rest.len();
@@ -377,7 +434,6 @@ impl Line {
             }
             Some((length, false)) => {
                 let item = &self.text[end..end + length];
-                let close = if takes_two { ',' } else { ')' };
                 let new = format!("{name}({item}{close}");
                 self.select(end + length, end + length);
                 self.replace(range.start..end + length, &new);

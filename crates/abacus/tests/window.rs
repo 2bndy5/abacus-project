@@ -6340,3 +6340,33 @@ fn a_composed_word_gets_no_brackets() {
         assert_eq!(line(&window), "lo(", "{at_once}");
     }
 }
+
+#[test]
+fn a_phone_completes_around_a_selection() {
+    let composed = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    for (before, words, entry, after) in [
+        ("1+2", ["t", "ta"], "tan(x): ", "tan(1+2)"),
+        ("", ["l", "lo"], "log(x), log(x, b): ", "log("),
+    ] {
+        let mut window = phone();
+        act(&mut window, Action::Mode(Mode::Repl));
+        tap(&mut window, "Calculation");
+        type_in(&mut window, before);
+        select_all(&mut window);
+        for word in words {
+            window.event(composed(word));
+            settle(&mut window);
+        }
+        // `atan` has the same letters.
+        let row = window.get_all_by_label_contains(entry).next().unwrap();
+        let name = row.accesskit_node().label().unwrap();
+        assert!(name.starts_with(entry), "{name}");
+        tap(&mut window, &name);
+        assert_eq!(line(&window), after);
+    }
+}

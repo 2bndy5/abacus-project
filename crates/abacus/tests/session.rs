@@ -1982,3 +1982,78 @@ fn a_selection_in_a_finished_line_is_used() {
     keys.act(Action::Edit(Open));
     assert_eq!(keys.line(), "(");
 }
+
+#[test]
+fn a_completed_name_takes_the_selection() {
+    for (name, letters, after) in [
+        ("tan", "ta", "tan(1+2)|×3"),
+        ("mod", "mo", "mod(1+2,|×3"),
+        ("pi", "p", "pi|×3"),
+    ] {
+        let mut line = Line::new("1+2×3");
+        line.edit(&Select {
+            anchor: 0,
+            cursor: 3,
+        });
+        for letter in letters.chars() {
+            line.edit(&Insert(letter.into()));
+        }
+        // `p` alone is too short for the list.
+        if letters.len() == 1 {
+            line.edit(&insert("i"));
+        }
+        line.edit(&Complete(name));
+        let (left, right) = line.text().split_at(line.selection().1);
+        assert_eq!(format!("{left}|{right}"), after);
+    }
+}
+
+/// A line where `ta` was typed over the `1+2` of `1+2×3`.
+fn typed_over() -> Line {
+    let mut line = line("[1+2]×3");
+    line.edit(&insert("t"));
+    line.edit(&insert("a"));
+    line
+}
+
+#[test]
+fn what_was_replaced_is_forgotten() {
+    let move_to = |at| Select {
+        anchor: at,
+        cursor: at,
+    };
+    for (edits, after) in [
+        (vec![], "tan(1+2)×3"),
+        // A phone does this when a word is finished.
+        (vec![move_to(2)], "tan(1+2)×3"),
+        (vec![Backspace, insert("a")], "tan(1+2)×3"),
+        (vec![insert("+"), insert("t"), insert("a")], "ta+tan(×3"),
+        (vec![move_to(0), move_to(2)], "tan(×3"),
+        (
+            vec![Backspace, Backspace, insert("t"), insert("a")],
+            "tan(×3",
+        ),
+    ] {
+        let mut line = typed_over();
+        for edit in &edits {
+            line.edit(edit);
+        }
+        line.edit(&Complete("tan"));
+        assert_eq!(line.text(), after, "{edits:?}");
+    }
+    // These letters were not typed over anything.
+    for cursor in [0, 2] {
+        let mut line = line("[ta]");
+        line.edit(&Select {
+            anchor: cursor,
+            cursor: 2,
+        });
+        line.edit(&Complete("tan"));
+        assert_eq!(line.text(), "tan(");
+    }
+    // Brackets that are there already are enough.
+    let mut line = line("2×[(1+2)]");
+    line.edit(&insert("ta"));
+    line.edit(&Complete("tan"));
+    assert_eq!(line.text(), "2×tan(1+2)");
+}
