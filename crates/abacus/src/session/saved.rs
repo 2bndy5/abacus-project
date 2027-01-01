@@ -34,6 +34,7 @@ struct File {
     memory: Vec<SavedAnswer>,
     memory_numbers: Vec<u32>,
     words: SavedWords,
+    word_numbers: Vec<u32>,
     units: SavedUnits,
     graph: SavedGraph,
 }
@@ -62,6 +63,8 @@ struct Parts {
     #[serde(deserialize_with = "present")]
     words: Part,
     #[serde(deserialize_with = "present")]
+    word_numbers: Part,
+    #[serde(deserialize_with = "present")]
     units: Part,
     #[serde(deserialize_with = "present")]
     graph: Part,
@@ -70,12 +73,6 @@ struct Parts {
 /// Reads a part that is there. The file does not say `Some`.
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Part, D::Error> {
     Box::<RawValue>::deserialize(deserializer).map(Some)
-}
-
-/// Reads the numbers of stored values. Without good ones, the values get new numbers.
-fn numbers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u32>, D::Error> {
-    let numbers = Box::<RawValue>::deserialize(deserializer)?;
-    Ok(numbers.into_rust().unwrap_or_default())
 }
 
 /// Reads parts, and notes whether all of them could be read.
@@ -167,9 +164,6 @@ enum SavedLine {
 struct SavedWords {
     kind: SavedKind,
     memory: Vec<String>,
-    /// Older files have none.
-    #[serde(default, deserialize_with = "numbers")]
-    numbers: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -517,8 +511,8 @@ impl Session {
             words: SavedWords {
                 kind: SavedKind::new(self.words.base, self.words.kind),
                 memory: (self.words.memory().iter()).map(Exact::to_string).collect(),
-                numbers: self.words.memory.numbers().to_vec(),
             },
+            word_numbers: self.words.memory.numbers().to_vec(),
             units: SavedUnits {
                 quantity: self.units.quantity.name().into(),
                 pairs: self.units.pairs.map(SavedPair::new).into(),
@@ -591,12 +585,13 @@ impl Session {
         session.units.quantity = quantity.unwrap_or(Quantity::Length);
         session.convert_zero();
         let words: SavedWords = reader.newer_part(parts.words);
+        let numbers = reader.newer_part(parts.word_numbers);
         if let Some((base, kind)) = reader.note(words.kind.read()) {
             (session.words.base, session.words.kind) = (base, kind);
         }
         let memory = words.memory.iter();
         let memory = memory.filter_map(|text| reader.note(read_exact(text)));
-        session.words.memory = Stored::new(memory.collect(), words.numbers);
+        session.words.memory = Stored::new(memory.collect(), numbers);
         session.words.set_latest(latest_word);
         session.trim_history();
         session.forget_known();

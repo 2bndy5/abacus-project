@@ -888,14 +888,19 @@ fn names_of_stored_values_are_saved() {
     }
     // The same for programmer mode, without losing the value or the base.
     for wrong in ["[]", "[0]", "[-1]", "[1.5]", "no list"] {
-        let changed = text.replacen("numbers:[2]", &format!("numbers:{wrong}"), 1);
+        let changed = text.replacen("word_numbers:[2]", &format!("word_numbers:{wrong}"), 1);
         let changed = changed.replacen("no list", "\"no list\"", 1);
         assert_ne!(changed, text);
-        let back = Session::from_text(&changed);
+        let (back, is_whole) = Session::read(&changed);
+        // The app keeps a copy of a file that it could not read whole.
+        assert_eq!(is_whole, ["[]", "[0]"].contains(&wrong), "{wrong}");
         assert_eq!(names(&back).1, ["m1"], "{wrong}");
         assert_eq!(back.words().memory(), keys.0.words().memory(), "{wrong}");
         assert_eq!(back.words().base(), keys.0.words().base(), "{wrong}");
     }
+    let without = text.replacen(",word_numbers:[2]", "", 1);
+    assert_ne!(without, text);
+    assert!(Session::read(&without).1);
     let older = Session::from_text(include_str!("saved-4.ron"));
     assert_eq!(
         names(&older),
