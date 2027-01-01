@@ -6687,3 +6687,194 @@ fn the_handles_go_away() {
         assert!(rings(&window).is_empty(), "{index}");
     }
 }
+
+const BAR: [&str; 3] = ["Brackets", "Cut", "Copy"];
+
+/// Where the bar is, if it is shown.
+fn bar(window: &Window) -> Option<Rect> {
+    let places = BAR.map(|name| window.query_by_label(name).map(|button| button.rect()));
+    let shown: Vec<Rect> = places.into_iter().flatten().collect();
+    assert!(shown.is_empty() || shown.len() == BAR.len(), "{shown:?}");
+    shown.into_iter().reduce(Rect::union)
+}
+
+/// Does one thing after the other. Returns what was copied in any of the frames.
+fn copied_while(window: &mut Window, events: Vec<Event>) -> Option<String> {
+    let mut copied = None;
+    for event in events {
+        window.event(event);
+        window.step();
+        assert!(wants_keyboard(window));
+        copied = copied_now(window).or(copied);
+    }
+    copied
+}
+
+/// What the last frame copied.
+fn copied_now(window: &Window) -> Option<String> {
+    let mut commands = window.output().platform_output.commands.iter();
+    commands.find_map(|command| match command {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+/// What happens when a finger taps there.
+fn tap_events(pos: Pos2) -> Vec<Event> {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    vec![
+        button(true),
+        finger(TouchPhase::Start, pos),
+        button(false),
+        Event::PointerGone,
+        finger(TouchPhase::End, pos),
+    ]
+}
+
+/// Taps a button of the bar. The keyboard must stay. Returns what was copied.
+fn tap_bar(window: &mut Window, name: &str) -> Option<String> {
+    let at = window.get_by_label(name).rect().center();
+    let copied = copied_while(window, tap_events(at));
+    pause(window);
+    assert!(wants_keyboard(window), "{name}");
+    copied
+}
+
+#[test]
+fn a_selection_has_a_bar() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        for (name, after, expected) in [
+            ("Brackets", "12.5+sin((60))×7", None),
+            ("Cut", "12.5+sin()×7", Some("60")),
+            ("Copy", ITEMS, Some("60")),
+        ] {
+            let mut window = selected(mode, ITEMS, 9);
+            assert_eq!(selection(&window), (9, 11));
+            let copied = tap_bar(&mut window, name);
+            assert_eq!(copied.as_deref(), expected, "{mode:?} {name}");
+            assert_eq!(edited(&window), after, "{mode:?} {name}");
+            assert_eq!(bar(&window).is_some(), name == "Copy", "{mode:?} {name}");
+            if name == "Copy" {
+                assert_eq!(selection(&window), (9, 11));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bar_has_its_reasons() {
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    select_all(&mut window);
+    assert_eq!(bar(&window), None, "a mouse");
+
+    let mut window = quick_phone(Mode::Repl, ITEMS);
+    let at = character(&window, "12.5+", 9);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    window.get_by_label(HANDLE);
+    assert_eq!(bar(&window), None, "only the cursor");
+    window.event(Event::Ime(ImeEvent::Preedit {
+        text: "lo".into(),
+        active_range_chars: None,
+    }));
+    pause(&mut window);
+    assert_eq!(bar(&window), None, "a composed word");
+
+    let mut window = selected(Mode::Standard, ITEMS, 9);
+    assert!(bar(&window).is_some());
+    let to = field(&window).left_center();
+    hold_named(&mut window, START, to);
+    assert_eq!(bar(&window), None, "a held handle");
+    press_at(&mut window, to, false);
+    pause(&mut window);
+    assert!(bar(&window).is_some());
+    click(&mut window, &["Menu"]);
+    assert_eq!(bar(&window), None, "a menu");
+}
+
+#[test]
+fn the_bar_fits() {
+    let check = |window: &Window, visible: Rect, what: &str| {
+        let Some(bar) = bar(window) else {
+            panic!("no bar: {what}");
+        };
+        assert!(visible.contains_rect(bar), "{what}: {bar}");
+        let text = character(window, "12.5+", 9);
+        let line = Rect::from_center_size(text, vec2(10.0, 20.0));
+        assert!(!bar.intersects(line), "{what}: {bar} {line}");
+        for ring in rings(window) {
+            assert!(!bar.expand(8.0).contains(ring), "{what}: {bar} {ring}");
+        }
+    };
+    let select = |window: &mut Window| {
+        let at = character(window, "12.5+", 9);
+        tap_at(window, at);
+        tap_at(window, at);
+        pause(window);
+        assert_eq!(selection(window), (9, 11));
+    };
+    for size in [vec2(360.0, 640.0), vec2(640.0, 360.0)] {
+        for mode in [Mode::Standard, Mode::Repl] {
+            let mut window = quick_phone(mode, "");
+            window.set_size(size);
+            settle(&mut window);
+            type_in(&mut window, ITEMS);
+            select(&mut window);
+            let whole = Rect::from_min_size(Pos2::ZERO, size);
+            check(&window, whole, &format!("{mode:?} {size}"));
+            if mode == Mode::Repl {
+                let visible = Rangef::new(0.0, 200.0);
+                window.state_mut().set_visible(Some(visible));
+                pause(&mut window);
+                let visible = whole.with_max_y(200.0);
+                check(&window, visible, &format!("keyboard {size}"));
+            }
+        }
+    }
+    let mut window = quick_phone(Mode::Standard, "");
+    click(&mut window, &["Keep on top"]);
+    window.set_size(vec2(220.0, 200.0));
+    settle(&mut window);
+    type_in(&mut window, ITEMS);
+    select(&mut window);
+    let whole = Rect::from_min_size(Pos2::ZERO, vec2(220.0, 200.0));
+    check(&window, whole, "mini mode");
+}
+
+#[test]
+fn a_finished_line_is_not_cut() {
+    let mut window = quick_phone(Mode::Standard, "1+1");
+    let at = character(&window, "1+1", 0);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert_eq!(selection(&window), (0, 1));
+    let at = window.get_by_label("Cut").rect().center();
+    let mut events = tap_events(at);
+    for event in events.drain(..2) {
+        window.event(event);
+    }
+    window.step();
+    // Both in one frame.
+    let both = [Event::Text("=".into()), events.remove(0)];
+    window.input_mut().events.extend(both);
+    window.step();
+    let mut copied = copied_now(&window);
+    for event in events {
+        window.event(event);
+    }
+    for _ in 0..50 {
+        window.step();
+        copied = copied.or(copied_now(&window));
+    }
+    // The bar went away with the `=`.
+    assert_eq!(copied, None);
+    assert_eq!(line(&window), "1+1");
+    assert_eq!(pairs(&window), ["1+1"]);
+}

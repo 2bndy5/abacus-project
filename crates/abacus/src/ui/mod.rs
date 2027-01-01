@@ -129,6 +129,8 @@ pub enum Command {
     Leave,
     /// Copies the selection, or else the answer.
     Copy,
+    /// Copies the selection and removes it.
+    Cut,
     /// Copies the answer.
     CopyAnswer,
     /// Copies a text.
@@ -205,6 +207,7 @@ impl Command {
                 | Action::Flip(_),
             )
             | Self::Accept
+            | Self::Cut
             | Self::Choose { .. }
             | Self::Mini => WaitsFor::Finished,
             _ => WaitsFor::Nothing,
@@ -703,6 +706,12 @@ impl App {
             }
             Command::Leave => self.act(ctx, Action::Edit(Edit::Clear)),
             Command::Copy => self.copy(ctx),
+            Command::Cut => {
+                if let Some(text) = self.selected() {
+                    ctx.copy_text(text.into());
+                    self.follow(ctx, Command::Act(Action::Edit(Edit::Delete)));
+                }
+            }
             Command::CopyAnswer => {
                 if let Some(text) = self.session.copy() {
                     ctx.copy_text(text);
@@ -1042,7 +1051,8 @@ impl App {
         self.catch_up(ctx, commands);
     }
 
-    /// Shows the handle of the cursor, if a finger touched the line. Returns what was done with it.
+    /// Shows the handles of the line, if a finger touched it, and the bar of a selection. Returns
+    /// what was done with them.
     fn handle(&self, ctx: &Context, colors: &Colors) -> Option<Command> {
         let view = &self.view;
         let is_covered = view.is_settings || view.is_about || Popup::is_any_open(ctx);
@@ -1050,7 +1060,17 @@ impl App {
         if !is_wanted || is_covered || self.field.is_some() || !self.has_line() {
             return None;
         }
-        handles::show(ctx, self.session.line(), colors).map(Command::Act)
+        let line = self.session.line();
+        let moved = handles::show(ctx, line, colors).map(Command::Act);
+        let mut room = ctx.content_rect();
+        if let Some(visible) = view.visible {
+            let scale = ctx.zoom_factor();
+            let visible =
+                Rect::everything_below(visible.min / scale).with_max_y(visible.max / scale);
+            room = room.intersect(visible);
+        }
+        let pressed = handles::bar(ctx, line, room.shrink(MARGIN), colors);
+        moved.or(pressed)
     }
 
     /// The line always has the focus, for which a phone would always show its keyboard, over our
@@ -1086,14 +1106,19 @@ impl App {
         }
     }
 
-    fn copy(&self, ctx: &Context) {
+    /// The selected part of the line or the field.
+    fn selected(&self) -> Option<&str> {
         let line = match &self.field {
             Some((_, line)) => line,
             None => self.session.line(),
         };
         let (anchor, cursor) = line.selection();
         let selected = &line.text()[anchor.min(cursor)..anchor.max(cursor)];
-        let text = Some(selected.to_string()).filter(|text| !text.is_empty());
+        Some(selected).filter(|text| !text.is_empty())
+    }
+
+    fn copy(&self, ctx: &Context) {
+        let text = self.selected().map(str::to_string);
         let is_graph = self.session.mode() == Mode::Graphing;
         let asked = self.session.graph().asked().filter(|_| is_graph);
         let point = asked.map(|asked| {

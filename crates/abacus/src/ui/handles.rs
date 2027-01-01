@@ -1,10 +1,13 @@
 //! The handles below the line, for fingers.
 
 use super::display::{self, Drawn};
-use super::theme::Colors;
+use super::keypad::{Button, Label};
+use super::{Command, theme::Colors};
 use crate::session::{Action, Edit, Line};
 use eframe::egui::text::CCursor;
-use eframe::egui::{self, Area, Context, Id, Order, Rect, Role, Stroke, WidgetInfo, pos2, vec2};
+use eframe::egui::{
+    self, Area, Context, Frame, Id, Margin, Order, Rect, Role, Stroke, Vec2, WidgetInfo, pos2, vec2,
+};
 use std::time::Duration;
 
 /// The size of a ring.
@@ -63,9 +66,20 @@ struct Grip {
     scrolled: f64,
 }
 
-/// Whether a finger is on a handle, or has just left it.
+/// Whether a finger is on a handle or the bar, or has just left it.
 pub fn is_held(ctx: &Context) -> bool {
-    Part::ALL.into_iter().any(|part| is_part_held(ctx, part))
+    let finger = ctx.input(|input| {
+        let pointer = &input.pointer;
+        let is_there = pointer.any_down() || pointer.any_released();
+        pointer.interact_pos().filter(|_| is_there)
+    });
+    let bar = ctx.read_response(bar_id());
+    let is_on_bar = bar.is_some_and(|bar| finger.is_some_and(|at| bar.rect.contains(at)));
+    is_on_bar || Part::ALL.into_iter().any(|part| is_part_held(ctx, part))
+}
+
+fn bar_id() -> Id {
+    Id::unique("selection bar")
 }
 
 fn is_part_held(ctx: &Context, part: Part) -> bool {
@@ -222,4 +236,72 @@ impl Handle {
             character(visible.right()).max(self.at) + 1
         })
     }
+}
+
+/// Shows what can be done with the selection, near it but inside `visible`. There is nothing while
+/// a handle is dragged. Returns what was pressed.
+pub fn bar(ctx: &Context, line: &Line, visible: Rect, colors: &Colors) -> Option<Command> {
+    /// The size of a button, which is enough for a finger.
+    const BUTTON: Vec2 = vec2(60.0, 36.0);
+    /// The space between the bar and the line or the rings.
+    const GAP: f32 = 4.0;
+
+    if !line.is_chosen() || Part::ALL.into_iter().any(|part| is_part_held(ctx, part)) {
+        return None;
+    }
+    let drawn: Drawn = ctx.data(|data| data.get_temp(display::line_id()))?;
+    let (anchor, cursor) = line.selection();
+    let [anchor, cursor] = [anchor, cursor].map(|byte| {
+        let at = line.text()[..byte].chars().count();
+        let caret = drawn.galley.pos_from_cursor(CCursor::new(at));
+        caret.translate(drawn.at.to_vec2())
+    });
+    let buttons = [
+        ("( )", "Brackets", Command::Act(Action::Edit(Edit::Open))),
+        ("Cut", "Cut", Command::Cut),
+        ("Copy", "Copy", Command::Copy),
+    ];
+    let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(4));
+    let inside = vec2(BUTTON.x * buttons.len() as f32, BUTTON.y);
+    let size = inside + frame.total_margin().sum();
+    let above = anchor.top() - GAP - size.y;
+    let below = anchor.bottom() + BELOW + RADIUS + GAP;
+    let top = if above >= visible.top() {
+        above
+    } else if below + size.y <= visible.bottom() {
+        below
+    } else {
+        return None;
+    };
+    // The ends may be scrolled out of sight.
+    let shown = drawn.visible.x_range();
+    let middle = (shown.clamp(anchor.center().x)).midpoint(shown.clamp(cursor.center().x));
+    let last = (visible.right() - size.x).max(visible.left());
+    let left = (middle - size.x / 2.0).clamp(visible.left(), last);
+    let place = Rect::from_min_size(pos2(left, top), size);
+
+    let area = Area::new(bar_id().with("area"))
+        .order(Order::Foreground)
+        .fixed_pos(place.min)
+        .constrain(false)
+        .movable(false)
+        .fade_in(false);
+    let shown = area.show(ctx, |ui| {
+        ui.interact(place, bar_id(), egui::Sense::click());
+        frame.show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(inside, egui::Sense::hover());
+            let mut pressed = None;
+            for (index, (label, name, command)) in buttons.into_iter().enumerate() {
+                let start = rect.min + vec2(BUTTON.x * index as f32, 0.0);
+                // The line keeps the focus.
+                let button = Button::new(Label::Text(label), name).without_focus();
+                let response = button.show(ui, Rect::from_min_size(start, BUTTON), colors);
+                if response.clicked() {
+                    pressed = Some(command);
+                }
+            }
+            pressed
+        })
+    });
+    shown.inner.inner
 }
