@@ -836,43 +836,6 @@ fn memory_keys_and_list() {
 }
 
 #[test]
-fn a_small_window_stays_on_top() {
-    let mut window = window_with((420.0, 640.0), Theme::Dark);
-    act(&mut window, Action::Mode(Mode::Scientific));
-    let sent = |window: &Window| {
-        format!(
-            "{:?}",
-            window.output().viewport_output[&ViewportId::ROOT].commands
-        )
-    };
-    window.get_by_label("Keep on top").click();
-    let mut commands = String::new();
-    for _ in 0..4 {
-        window.step();
-        commands += &sent(&window);
-    }
-    assert!(commands.contains("AlwaysOnTop"), "{commands}");
-    settle(&mut window);
-    assert!(
-        window.query_by_label("Trigonometry").is_none() && window.query_by_label("Menu").is_none()
-    );
-    click(&mut window, &["7", "Multiply", "8", "Equals"]);
-    assert_eq!(answer(&window), "56");
-    window.get_by_label("Back to full view").click();
-    commands.clear();
-    for _ in 0..4 {
-        window.step();
-        commands += &sent(&window);
-    }
-    assert!(
-        commands.contains("Normal") && commands.contains("420.0 640.0"),
-        "{commands}"
-    );
-    settle(&mut window);
-    window.get_by_label("Trigonometry");
-}
-
-#[test]
 fn settings_change_what_they_name() {
     let mut window = window();
     let settings = |window: &Window| window.state().session().settings().clone();
@@ -1293,24 +1256,6 @@ fn everything_fits_the_smallest_window() {
 }
 
 #[test]
-fn the_small_window_has_the_standard_keys() {
-    let mut window = programmer_with((420.0, 640.0), Theme::Dark);
-    type_in(&mut window, "6");
-    click(&mut window, &["Keep on top", "1", "Divide", "8", "Equals"]);
-    assert_eq!(
-        (line(&window).as_str(), answer(&window).as_str()),
-        ("1÷8", "1/8")
-    );
-    window.key_press_modifiers(Modifiers::ALT, Key::Num4);
-    settle(&mut window);
-    window.get_by_label("Square root");
-    assert_eq!(window.state().session().mode(), Mode::Standard);
-    click(&mut window, &["Back to full view"]);
-    window.get_by_label("Digit A");
-    assert_eq!(line(&window), "6");
-}
-
-#[test]
 fn the_history_mixes_both_kinds() {
     let mut window = programmer();
     set_kind(&mut window, Size::Bits8, false);
@@ -1523,29 +1468,6 @@ fn a_number_that_was_refused_is_named_after_a_base_change() {
     window.get_by_label("200 was not valid before the base changed, and 1 more");
 }
 
-#[test]
-fn a_programmer_entry_leaves_the_small_window() {
-    let mut window = programmer_with((420.0, 640.0), Theme::Dark);
-    act(&mut window, Action::Base(Base::Hex));
-    type_in(&mut window, "10+10=");
-    act(&mut window, Action::Mode(Mode::Standard));
-    type_in(&mut window, "7*8=");
-    click(&mut window, &["Keep on top"]);
-    window.key_press_modifiers(Modifiers::COMMAND, Key::H);
-    settle(&mut window);
-    click(&mut window, &["10+10 = 20, HEX, 64 bits"]);
-    window.get_by_label("HEX: 20");
-    window.get_by_label("Keep on top");
-    assert_eq!(line(&window), "10+10");
-    // An entry of the other modes stays there.
-    click(&mut window, &["Keep on top"]);
-    window.key_press_modifiers(Modifiers::COMMAND, Key::H);
-    settle(&mut window);
-    click(&mut window, &["7×8 = 56"]);
-    window.get_by_label("Back to full view");
-    assert_eq!(answer(&window), "56");
-}
-
 fn converter_with(size: (f32, f32), theme: Theme) -> Window {
     let mut window = window_with(size, theme);
     act(&mut window, Action::Mode(Mode::Converter));
@@ -1664,37 +1586,16 @@ fn units_wait_for_what_was_typed_before() {
 #[test]
 fn a_converted_entry_opens_the_converter() {
     for mode in [Mode::Standard, Mode::Programmer, Mode::Converter] {
-        for is_small in [false, true] {
-            let mut window = converter();
-            type_in(&mut window, "5=");
-            act(&mut window, Action::Quantity(Quantity::Time));
-            act(&mut window, Action::Mode(mode));
-            if is_small {
-                click(&mut window, &["Keep on top"]);
-                window.key_press_modifiers(Modifiers::COMMAND, Key::H);
-                settle(&mut window);
-            } else {
-                click(&mut window, &["History"]);
-            }
-            click(&mut window, &["5 = 12.7, in → cm"]);
-            window.get_by_label("Quantity: Length");
-            window.get_by_label("Answer: 12.7");
-            window.get_by_label("Meters: 0.127");
-            assert!(is_final(&window));
-        }
+        let mut window = converter();
+        type_in(&mut window, "5=");
+        act(&mut window, Action::Quantity(Quantity::Time));
+        act(&mut window, Action::Mode(mode));
+        click(&mut window, &["History", "5 = 12.7, in → cm"]);
+        window.get_by_label("Quantity: Length");
+        window.get_by_label("Answer: 12.7");
+        window.get_by_label("Meters: 0.127");
+        assert!(is_final(&window));
     }
-}
-
-#[test]
-fn the_small_window_goes_back_to_the_converter() {
-    let mut window = converter_with((420.0, 640.0), Theme::Dark);
-    type_in(&mut window, "6");
-    click(&mut window, &["Keep on top"]);
-    window.get_by_label("Square root");
-    assert!(window.query_by_label("Swap units").is_none());
-    window.get_by_label("Answer: 6");
-    click(&mut window, &["Back to full view"]);
-    window.get_by_label("Answer: 15.24");
 }
 
 #[test]
@@ -2489,10 +2390,8 @@ fn graphs_fit_the_smallest_window() {
 #[test]
 fn the_small_window_goes_back_to_the_graph() {
     let mut window = graphing(&["x^2"]);
-    click(
-        &mut window,
-        &["Keep on top", "7", "Multiply", "8", "Equals"],
-    );
+    click(&mut window, &["Keep on top"]);
+    type_in(&mut window, "7*8");
     assert_eq!(answer(&window), "56");
     click(&mut window, &["Back to full view"]);
     window.get_by_label("Graph");
@@ -3544,7 +3443,8 @@ fn the_ti_calculator_is_a_mode() {
 fn the_small_window_goes_back_to_the_ti_calculator() {
     let mut window = window();
     act(&mut window, Action::Mode(Mode::TiCalculator));
-    click(&mut window, &["Keep on top", "7"]);
+    click(&mut window, &["Keep on top"]);
+    type_in(&mut window, "7");
     assert_eq!(line(&window), "7");
     click(&mut window, &["Back to full view"]);
     assert_eq!(window.state().session().mode(), Mode::TiCalculator);
@@ -4112,7 +4012,8 @@ fn dates_fit_small_and_low_windows() {
 fn the_small_window_goes_back_to_the_dates() {
     let mut window = dates_with((420.0, 640.0), Theme::Dark);
     fill(&mut window, "To", "28 Dec 2026");
-    click(&mut window, &["Keep on top", "7"]);
+    click(&mut window, &["Keep on top"]);
+    type_in(&mut window, "7");
     assert_eq!(line(&window), "7");
     click(&mut window, &["Back to full view"]);
     window.get_by_label("Answer: 1 day");
@@ -5801,4 +5702,205 @@ fn a_name_completes_before_a_function() {
         type_in(&mut window, "+1");
         assert_eq!(line(&window), "tan(sin(60))+1", "{before:?}");
     }
+}
+
+/// What the window was told in the next frames.
+fn told(window: &mut Window) -> String {
+    let mut commands = String::new();
+    for _ in 0..4 {
+        window.step();
+        let output = &window.output().viewport_output[&ViewportId::ROOT];
+        commands += &format!("{:?}", output.commands);
+    }
+    settle(window);
+    commands
+}
+
+/// A window of that size in mini mode, as on a computer.
+fn mini(size: (f32, f32), text: &str) -> Window {
+    let mut window = window();
+    click(&mut window, &["Keep on top"]);
+    window.set_size(vec2(size.0, size.1));
+    type_in(&mut window, text);
+    window
+}
+
+/// The finished lines that the REPL has.
+fn pairs(window: &Window) -> Vec<String> {
+    let pairs = window.state().session().pairs();
+    pairs.iter().map(|(_, entry)| entry.line.clone()).collect()
+}
+
+#[test]
+fn mini_mode_shows_the_repl() {
+    let mut window = window_with((420.0, 640.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Scientific));
+    type_in(&mut window, "1/3=");
+    window.get_by_label("Keep on top").click();
+    let commands = told(&mut window);
+    for part in [
+        "AlwaysOnTop",
+        "MinInnerSize([220.0 200.0])",
+        "InnerSize([300.0 240.0])",
+    ] {
+        assert!(commands.contains(part), "{part}: {commands}");
+    }
+    window.set_size(vec2(300.0, 240.0));
+    type_in(&mut window, "2+3");
+    for name in [
+        "1÷3 = 1/3",
+        "Calculation",
+        "Answer: 5",
+        "Angle unit: degrees",
+        "Back to full view",
+    ] {
+        window.get_by_label(name);
+    }
+    for name in ["Menu", "7", "Trigonometry", "Keep on top"] {
+        assert!(window.query_by_label(name).is_none(), "{name}");
+    }
+    press(&mut window, Key::Enter);
+    window.get_by_label("2+3 = 5");
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn mini_mode_brings_back_each_mode() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Graphing,
+        Mode::Programmer,
+        Mode::Date,
+        Mode::Converter,
+        Mode::TiCalculator,
+        Mode::HpCalculator,
+        Mode::Repl,
+    ] {
+        let mut window = window_with((420.0, 640.0), Theme::Dark);
+        act(&mut window, Action::Mode(mode));
+        if mode == Mode::Programmer {
+            type_in(&mut window, "6");
+        }
+        click(&mut window, &["Keep on top"]);
+        type_in(&mut window, "7*8=");
+        window.get_by_label("7×8 = 56");
+        window.get_by_label("Back to full view").click();
+        let commands = told(&mut window);
+        assert!(
+            commands.contains("Normal") && commands.contains("InnerSize([420.0 640.0])"),
+            "{mode:?}: {commands}"
+        );
+        assert_eq!(window.state().session().mode(), mode);
+        window.get_by_label("Keep on top");
+        if mode == Mode::Programmer {
+            assert_eq!(line(&window), "6");
+        }
+    }
+}
+
+#[test]
+fn an_address_in_mini_mode_is_for_later() {
+    let mut window = mini((300.0, 240.0), "");
+    chord(&mut window, Modifiers::ALT, Key::Num4);
+    window.get_by_label("Back to full view");
+    assert_eq!(window.state().session().mode(), Mode::Repl);
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(window.state().session().mode(), Mode::Programmer);
+}
+
+#[test]
+fn an_unfinished_line_moves_along_to_mini_mode() {
+    let mut window = window();
+    type_in(&mut window, "12+3");
+    click(&mut window, &["Keep on top"]);
+    assert_eq!(line(&window), "12+3");
+    type_in(&mut window, "4");
+    click(&mut window, &["Back to full view"]);
+    assert_eq!(line(&window), "12+34");
+    window.get_by_label("Answer: 46");
+}
+
+#[test]
+fn mini_mode_waits_for_the_answer() {
+    let mut window = window();
+    window.event(Event::Paste(slow_line()));
+    window.step();
+    window.get_by_label("Keep on top").click();
+    window.event(Event::Text("=".into()));
+    settle(&mut window);
+    window.get_by_label("Back to full view");
+    assert_eq!(pairs(&window).len(), 1);
+    assert_eq!(line(&window), "");
+}
+
+#[test]
+fn closing_in_mini_mode_keeps_the_mode_and_the_size() {
+    let mut window = window_with((420.0, 640.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Graphing));
+    click(&mut window, &["Keep on top"]);
+    window.set_size(vec2(300.0, 240.0));
+    settle(&mut window);
+    let mut storage = Files::default();
+    eframe::App::save(window.state_mut(), &mut storage);
+    let ctx = eframe::egui::Context::default();
+    let app = App::with_storage(&ctx, Some(&storage));
+    let mut output = ctx.run_ui(Default::default(), |_| {});
+    output.textures_delta.clear();
+    let commands = format!("{:?}", output.viewport_output[&ViewportId::ROOT].commands);
+    assert!(commands.contains("InnerSize([420.0 640.0])"), "{commands}");
+    assert_eq!(app.session().mode(), Mode::Graphing);
+}
+
+#[test]
+fn mini_mode_can_be_left_with_the_keyboard() {
+    let mut window = mini((300.0, 240.0), "1+1=");
+    press(&mut window, Key::Escape);
+    window.get_by_label("Back to full view");
+    let mut tabs = 0;
+    while !window.get_by_label("Back to full view").is_focused() {
+        press(&mut window, Key::Tab);
+        tabs += 1;
+        assert!(tabs <= 4);
+    }
+    press(&mut window, Key::Enter);
+    window.get_by_label("Keep on top");
+}
+
+#[test]
+fn everything_fits_mini_mode() {
+    for size in [(300.0, 240.0), (220.0, 200.0)] {
+        let whole = Rect::from_min_size(Default::default(), vec2(size.0, size.1));
+        let mut window = mini(size, "√(8)/6+sin(60)=");
+        type_in(&mut window, "2*(3+)=");
+        let names = ["Back to full view", "Angle unit: degrees", "Calculation"];
+        let mut places = names.map(|name| window.get_by_label(name).rect()).to_vec();
+        places.push(window.get_by_label_contains("missing").rect());
+        for (index, place) in places.iter().enumerate() {
+            assert!(whole.contains_rect(*place), "{size:?} {index}: {place}");
+            for other in &places[..index] {
+                let both = place.shrink(1.0).intersect(*other);
+                assert!(!both.is_positive(), "{size:?} {index}: {both}");
+            }
+        }
+        let pair = window.get_by_label_contains("√(8)÷6+sin(60) = ").rect();
+        let list = whole
+            .with_min_y(places[0].bottom())
+            .with_max_y(places[2].top());
+        assert!(pair.intersect(list).height() > 40.0, "{size:?}: {pair}");
+    }
+}
+
+#[test]
+fn names_have_room_in_mini_mode() {
+    let mut window = mini((300.0, 240.0), "2*si");
+    assert!(suggested(&window).len() >= 3, "{:?}", suggested(&window));
+    let whole = Rect::from_min_size(Default::default(), vec2(300.0, 240.0));
+    assert!(whole.contains_rect(window.get_by_label_contains("asinh(x): ").rect()));
+    press(&mut window, Key::Tab);
+    assert_eq!(line(&window), "2×sin(");
+    let mut window = repl("2*si");
+    window.set_size(vec2(300.0, 240.0));
+    settle(&mut window);
+    assert!(suggested(&window).is_empty());
 }
