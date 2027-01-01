@@ -2064,3 +2064,177 @@ fn suggestions_come_while_a_word_is_composed() {
     }));
     assert!(names(&keys).is_empty());
 }
+
+#[test]
+fn a_bracket_goes_around_the_selection() {
+    for (text, anchor, cursor, after) in [
+        ("1+2×3", 0, 3, "(1+2)|×3"),
+        ("1+2×3", 3, 0, "(1+2)|×3"),
+        ("2π", 1, 3, "2(π)|"),
+        ("1+2", 1, 1, "1(|+2"),
+    ] {
+        let mut line = Line::new(text);
+        line.edit(&Select { anchor, cursor });
+        line.edit(&Open);
+        let (start, end) = line.selection();
+        assert_eq!(start, end, "{text}");
+        let (left, right) = line.text().split_at(end);
+        assert_eq!(format!("{left}|{right}"), after);
+    }
+    // Composed letters are selected, but not by the user.
+    let mut line = Line::default();
+    line.edit(&Write {
+        text: "lo".into(),
+        anchor: 0,
+        cursor: 2,
+    });
+    assert!(!line.is_chosen());
+}
+
+#[test]
+fn a_selection_in_a_finished_line_is_used() {
+    for (edit, after) in [
+        (Open, "(1+2)×3"),
+        (Call("sin"), "sin(1+2)×3"),
+        (Square, "(1+2)^2×3"),
+        (Negate, "-(1+2)×3"),
+    ] {
+        let mut keys = keys("1+2×3=");
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: 3,
+        }));
+        keys.act(Action::Edit(edit.clone()));
+        assert_eq!(keys.line(), after, "{edit:?}");
+    }
+    // Without a selection, they start the next line as before.
+    let mut keys = keys("1+2=");
+    keys.act(Action::Edit(Open));
+    assert_eq!(keys.line(), "(");
+}
+
+#[test]
+fn a_completed_name_takes_the_selection() {
+    for (name, letters, after) in [
+        ("tan", "ta", "tan(1+2)|×3"),
+        ("mod", "mo", "mod(1+2,|×3"),
+        ("pi", "p", "pi|×3"),
+    ] {
+        let mut line = Line::new("1+2×3");
+        line.edit(&Select {
+            anchor: 0,
+            cursor: 3,
+        });
+        for letter in letters.chars() {
+            line.edit(&Insert(letter.into()));
+        }
+        // `p` alone is too short for the list.
+        if letters.len() == 1 {
+            line.edit(&insert("i"));
+        }
+        line.edit(&Complete(name));
+        let (left, right) = line.text().split_at(line.selection().1);
+        assert_eq!(format!("{left}|{right}"), after);
+    }
+}
+
+/// A line where `ta` was typed over the `1+2` of `1+2×3`.
+fn typed_over() -> Line {
+    let mut line = line("[1+2]×3");
+    line.edit(&insert("t"));
+    line.edit(&insert("a"));
+    line
+}
+
+#[test]
+fn what_was_replaced_is_forgotten() {
+    let move_to = |at| Select {
+        anchor: at,
+        cursor: at,
+    };
+    for (edits, after) in [
+        (vec![], "tan(1+2)×3"),
+        // A phone does this when a word is finished.
+        (vec![move_to(2)], "tan(1+2)×3"),
+        (vec![Backspace, insert("a")], "tan(1+2)×3"),
+        (vec![insert("+"), insert("t"), insert("a")], "ta+tan(×3"),
+        (vec![move_to(0), move_to(2)], "tan(×3"),
+        (
+            vec![Backspace, Backspace, insert("t"), insert("a")],
+            "tan(×3",
+        ),
+    ] {
+        let mut line = typed_over();
+        for edit in &edits {
+            line.edit(edit);
+        }
+        line.edit(&Complete("tan"));
+        assert_eq!(line.text(), after, "{edits:?}");
+    }
+    // These letters were not typed over anything.
+    for cursor in [0, 2] {
+        let mut line = line("[ta]");
+        line.edit(&Select {
+            anchor: cursor,
+            cursor: 2,
+        });
+        line.edit(&Complete("tan"));
+        assert_eq!(line.text(), "tan(");
+    }
+    // Brackets that are there already are enough.
+    let mut line = line("2×[(1+2)]");
+    line.edit(&insert("ta"));
+    line.edit(&Complete("tan"));
+    assert_eq!(line.text(), "2×tan(1+2)");
+}
+
+#[test]
+fn items_of_a_line() {
+    for (text, touched, item) in [
+        ("12.5+sin(60)×7", "2.5", "12.5"),
+        ("12.5+sin(60)×7", "+", "+"),
+        ("12.5+sin(60)×7", "in", "sin(60)"),
+        ("12.5+sin(60)×7", "(", "sin(60)"),
+        ("12.5+sin(60)×7", ")", "sin(60)"),
+        ("12.5+sin(60)×7", "60", "60"),
+        ("12.5+sin(60)×7", "", "7"),
+        ("2×((1+2)+3)", "(1", "(1+2)"),
+        ("√(8)+1", "√", "√(8)"),
+        ("√(8)+1", "(", "√(8)"),
+        ("2e-3+1", "e", "2e-3"),
+        ("2+(1", "(", "("),
+        ("2+sin", "sin", "sin"),
+        ("1 + 2", " +", "1"),
+    ] {
+        let at = if touched.is_empty() {
+            text.len()
+        } else {
+            text.find(touched).unwrap()
+        };
+        let range = Line::new(text).item_at(at).unwrap();
+        assert_eq!(&text[range], item, "{text} at {touched}");
+    }
+    assert_eq!(Line::default().item_at(0), None);
+    let word = Line::new("DEAD_BEEF and 1F").word_at(6).unwrap();
+    assert_eq!(word, 0..9);
+}
+
+#[test]
+fn a_function_of_two_values_keeps_its_comma() {
+    for (before, after) in [
+        ("[(1+2)]×3", "mod((1+2),×3"),
+        ("[(mod(7,3))]", "mod((mod(7,3)),"),
+        ("[(7,3)]×3", "mod(7,3)×3"),
+        ("[1+2]", "mod(1+2,"),
+    ] {
+        let mut line = line(before);
+        line.edit(&insert("m"));
+        line.edit(&insert("o"));
+        line.edit(&Complete("mod"));
+        assert_eq!(line.text(), after, "{before}");
+        assert_eq!(
+            line.text().len() - line.selection().1,
+            after.len() - after.trim_end_matches("×3").len()
+        );
+    }
+}

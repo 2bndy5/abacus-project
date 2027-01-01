@@ -1,6 +1,7 @@
 //! The window.
 
 mod about;
+mod clipboard;
 mod complete;
 mod curves;
 mod dates;
@@ -8,6 +9,7 @@ mod display;
 mod fonts;
 mod graph;
 mod grid;
+mod handles;
 mod hp;
 mod hp_input;
 mod hp_menu;
@@ -128,6 +130,12 @@ pub enum Command {
     Leave,
     /// Copies the selection, or else the answer.
     Copy,
+    /// Copies the selection and removes it.
+    Cut,
+    /// Asks for what was copied, to type it.
+    Paste,
+    /// Shows that this is possible, or hides it again.
+    OfferPaste(bool),
     /// Copies the answer.
     CopyAnswer,
     /// Copies a text.
@@ -204,6 +212,7 @@ impl Command {
                 | Action::Flip(_),
             )
             | Self::Accept
+            | Self::Cut
             | Self::Choose { .. }
             | Self::Mini => WaitsFor::Finished,
             _ => WaitsFor::Nothing,
@@ -248,6 +257,8 @@ struct View {
     is_typing: bool,
     /// Whether a finger touched the line, and nothing was typed since.
     has_handle: bool,
+    /// Whether the bar offers to paste without a selection.
+    offers_paste: bool,
     repl: Repl,
     complete: Complete,
     /// The size of the page in a browser, at the usual scale. Without one, it is a window.
@@ -593,6 +604,9 @@ impl App {
         {
             view.has_handle = false;
         }
+        if matches!(command, Command::Act(_)) {
+            view.offers_paste = false;
+        }
         match command {
             // There is nothing left to clear. On a page, Escape also ends full screen.
             Command::Act(Action::Edit(Edit::Clear))
@@ -702,12 +716,25 @@ impl App {
             }
             Command::Leave => self.act(ctx, Action::Edit(Edit::Clear)),
             Command::Copy => self.copy(ctx),
-            Command::CopyAnswer => {
-                if let Some(text) = self.session.copy() {
-                    ctx.copy_text(text);
+            Command::Cut => {
+                if let Some(text) = self.selected() {
+                    clipboard::copy(ctx, text.into());
+                    self.follow(ctx, Command::Act(Action::Edit(Edit::Delete)));
                 }
             }
-            Command::CopyText(text) => ctx.copy_text(text),
+            Command::Paste => {
+                view.offers_paste = false;
+                clipboard::paste(ctx);
+            }
+            Command::OfferPaste(is_offered) => {
+                view.offers_paste = is_offered && clipboard::can_paste();
+            }
+            Command::CopyAnswer => {
+                if let Some(text) = self.session.copy() {
+                    clipboard::copy(ctx, text);
+                }
+            }
+            Command::CopyText(text) => clipboard::copy(ctx, text),
             Command::Ti(command) => {
                 if let Some(model) = self.ti.follow(ctx, command) {
                     let settings = Settings {
@@ -958,6 +985,7 @@ impl App {
                         Some(Command::Act(Action::Edit(Edit::Insert(text.clone()))))
                     }
                     Event::Copy => Some(Command::Copy),
+                    Event::Cut => Some(Command::Cut),
                     // They choose from a menu, or another key.
                     Event::Key {
                         key: Key::ArrowUp | Key::ArrowDown,
@@ -1041,7 +1069,8 @@ impl App {
         self.catch_up(ctx, commands);
     }
 
-    /// Shows the handle of the cursor, if a finger touched the line. Returns what was done with it.
+    /// Shows the handles of the line, if a finger touched it, and the bar of a selection. Returns
+    /// what was done with them.
     fn handle(&self, ctx: &Context, colors: &Colors) -> Option<Command> {
         let view = &self.view;
         let is_covered = view.is_settings || view.is_about || Popup::is_any_open(ctx);
@@ -1049,7 +1078,22 @@ impl App {
         if !is_wanted || is_covered || self.field.is_some() || !self.has_line() {
             return None;
         }
-        display::handle(ctx, self.session.line(), colors).map(Command::Act)
+        let line = self.session.line();
+        let moved = handles::show(ctx, line, view.offers_paste, colors);
+        // There is nothing to select.
+        let is_long = line.text().is_empty()
+            && (ctx.read_response(display::line_id())).is_some_and(|line| line.long_touched());
+        let moved = moved.or(is_long.then_some(Command::OfferPaste(true)));
+        let mut room = ctx.content_rect();
+        if let Some(visible) = view.visible {
+            let scale = ctx.zoom_factor();
+            let visible =
+                Rect::everything_below(visible.min / scale).with_max_y(visible.max / scale);
+            room = room.intersect(visible);
+        }
+        let room = room.shrink(MARGIN);
+        let pressed = handles::bar(ctx, line, room, view.offers_paste, colors);
+        moved.or(pressed)
     }
 
     /// The line always has the focus, for which a phone would always show its keyboard, over our
@@ -1072,12 +1116,13 @@ impl App {
         let pressed = ctx.input(|input| input.pointer.interact_pos());
         let is_on_list = self.session.mode() == Mode::Repl
             && pressed.is_some_and(|at| view.repl.has(at) || view.complete.has(at))
-            && !display::is_handle_held(ctx);
+            && !handles::is_held(ctx);
         if is_pressed && !is_on_list {
             let line = ctx.read_response(display::line_id());
             let is_on_line = |line: Response| line.is_pointer_button_down_on() || line.clicked();
-            view.is_typing = line.is_some_and(is_on_line) || display::is_handle_held(ctx);
+            view.is_typing = line.is_some_and(is_on_line) || handles::is_held(ctx);
             view.has_handle = view.is_typing;
+            view.offers_paste &= handles::is_held(ctx);
             ctx.request_repaint();
         }
         if view.is_touch && !view.is_typing {
@@ -1085,14 +1130,19 @@ impl App {
         }
     }
 
-    fn copy(&self, ctx: &Context) {
+    /// The selected part of the line or the field.
+    fn selected(&self) -> Option<&str> {
         let line = match &self.field {
             Some((_, line)) => line,
             None => self.session.line(),
         };
         let (anchor, cursor) = line.selection();
         let selected = &line.text()[anchor.min(cursor)..anchor.max(cursor)];
-        let text = Some(selected.to_string()).filter(|text| !text.is_empty());
+        Some(selected).filter(|text| !text.is_empty())
+    }
+
+    fn copy(&self, ctx: &Context) {
+        let text = self.selected().map(str::to_string);
         let is_graph = self.session.mode() == Mode::Graphing;
         let asked = self.session.graph().asked().filter(|_| is_graph);
         let point = asked.map(|asked| {
@@ -1101,7 +1151,7 @@ impl App {
         });
         let text = text.or(point);
         if let Some(text) = text.or_else(|| self.session.copy()) {
-            ctx.copy_text(text);
+            clipboard::copy(ctx, text);
         }
     }
 }
@@ -1148,6 +1198,7 @@ fn typed(text: &str, mode: Mode) -> Command {
     Command::Act(match text {
         "=" if mode != Mode::Graphing => Action::Equals,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
+        "(" => Action::Edit(Edit::Open),
         // The REPL explains one without a partner.
         ")" if mode != Mode::Repl => Action::Edit(Edit::Close),
         _ => Action::Edit(Edit::Insert(text.replace('*', "×").replace('/', "÷"))),
@@ -1250,6 +1301,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let colors = theme::apply(&ctx, self.session.settings());
         self.receive(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        clipboard::receive(&ctx);
         let window = ui.max_rect();
         let inside = window.shrink(MARGIN);
         let mut late = Vec::new();

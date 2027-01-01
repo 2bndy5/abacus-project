@@ -24,7 +24,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => proptest::sample::select(vec![Call("sin"), Call("√"), CallWith("mod")]),
         2 => proptest::sample::select(vec![Complete("log"), Complete("mod"), Complete("pi")]),
         4 => proptest::sample::select(vec![
-            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Close,
+            Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Open, Close,
         ]),
         1 => Just(Clear),
     ]
@@ -115,6 +115,20 @@ proptest! {
             let (anchor, cursor) = line.selection();
             prop_assert!(line.text().is_char_boundary(anchor), "{line:?} after {edit:?}");
             prop_assert!(line.text().is_char_boundary(cursor), "{line:?} after {edit:?}");
+        }
+    }
+
+    #[test]
+    fn every_place_has_an_item(text in text()) {
+        let line = Line::new(&text);
+        for at in 0..=text.len() {
+            for item in [line.item_at(at), line.word_at(at)] {
+                let Some(item) = item else {
+                    prop_assert!(text.is_empty());
+                    continue;
+                };
+                prop_assert!(text.get(item.clone()).is_some_and(|item| !item.is_empty()), "{item:?}");
+            }
         }
     }
 

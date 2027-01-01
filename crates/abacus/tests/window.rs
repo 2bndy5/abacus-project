@@ -10,6 +10,7 @@ use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::epaint::ColorMode;
+use eframe::egui::text::CCursor;
 use eframe::egui::{
     Color32, Event, FontFamily, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId,
@@ -3160,7 +3161,11 @@ fn handle(window: &Window) -> Rect {
 /// Puts a finger on the handle, and moves it there in five steps. Returns whether the keyboard was
 /// wanted in every frame.
 fn hold(window: &mut Window, to: Pos2) -> bool {
-    let from = handle(window).center();
+    hold_named(window, HANDLE, to)
+}
+
+fn hold_named(window: &mut Window, name: &str, to: Pos2) -> bool {
+    let from = window.get_by_label(name).rect().center();
     let button = Event::PointerButton {
         pos: from,
         button: PointerButton::Primary,
@@ -3186,7 +3191,11 @@ fn hold(window: &mut Window, to: Pos2) -> bool {
 
 /// Holds the handle, and lets go of it there.
 fn drag_handle(window: &mut Window, to: Pos2) -> bool {
-    let mut is_wanted = hold(window, to);
+    drag_named(window, HANDLE, to)
+}
+
+fn drag_named(window: &mut Window, name: &str, to: Pos2) -> bool {
+    let mut is_wanted = hold_named(window, name, to);
     let button = Event::PointerButton {
         pos: to,
         button: PointerButton::Primary,
@@ -6284,4 +6293,802 @@ fn pictures_of_mini_mode_on_a_page() {
         window.snapshot(format!("mini-page-{name}"));
         all.extend_harness(&mut window);
     }
+}
+
+/// The line that is being edited, also if it is a curve.
+fn edited(window: &Window) -> String {
+    let session = window.state().session();
+    match session.mode() {
+        Mode::Graphing => session.graph().lines()[0].line().text().into(),
+        _ => line(window),
+    }
+}
+
+fn select_all(window: &mut Window) {
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(window);
+}
+
+#[test]
+fn an_open_bracket_keeps_what_is_selected() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+        Mode::Repl,
+    ] {
+        for by_key in [false, true] {
+            if by_key && matches!(mode, Mode::Standard | Mode::Repl) {
+                // They have no key for it.
+                continue;
+            }
+            let mut window = window();
+            act(&mut window, Action::Mode(mode));
+            if by_key && mode == Mode::Graphing {
+                click(&mut window, &["Keypad"]);
+            }
+            type_in(&mut window, "1+2");
+            select_all(&mut window);
+            if by_key {
+                click(&mut window, &["Open bracket"]);
+            } else {
+                type_in(&mut window, "(");
+            }
+            assert_eq!(edited(&window), "(1+2)", "{mode:?} {by_key}");
+            type_in(&mut window, "×2");
+            assert_eq!(edited(&window), "(1+2)×2", "{mode:?} {by_key}");
+        }
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        type_in(&mut window, "1+2");
+        select_all(&mut window);
+        window.event(Event::Paste("(".into()));
+        settle(&mut window);
+        assert_eq!(edited(&window), "(", "{mode:?}");
+    }
+}
+
+#[test]
+fn a_composed_word_gets_no_brackets() {
+    let composed = Event::Ime(ImeEvent::Preedit {
+        text: "lo".into(),
+        active_range_chars: None,
+    });
+    let events = [
+        composed,
+        Event::Ime(ImeEvent::Commit("lo".into())),
+        Event::Text("(".into()),
+    ];
+    for at_once in [true, false] {
+        let mut window = repl("");
+        for event in events.clone() {
+            window.event(event);
+            if !at_once {
+                settle(&mut window);
+            }
+        }
+        settle(&mut window);
+        assert_eq!(line(&window), "lo(", "{at_once}");
+    }
+}
+
+#[test]
+fn a_phone_completes_around_a_selection() {
+    let composed = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    for (before, words, entry, after) in [
+        ("1+2", ["t", "ta"], "tan(x): ", "tan(1+2)"),
+        ("", ["l", "lo"], "log(x), log(x, b): ", "log("),
+    ] {
+        let mut window = phone();
+        act(&mut window, Action::Mode(Mode::Repl));
+        tap(&mut window, "Calculation");
+        type_in(&mut window, before);
+        select_all(&mut window);
+        for word in words {
+            window.event(composed(word));
+            settle(&mut window);
+        }
+        // `atan` has the same letters.
+        let row = window.get_all_by_label_contains(entry).next().unwrap();
+        let name = row.accesskit_node().label().unwrap();
+        assert!(name.starts_with(entry), "{name}");
+        tap(&mut window, &name);
+        assert_eq!(line(&window), after);
+    }
+}
+
+/// A phone with frames that are short enough for a double tap.
+fn quick_phone(mode: Mode, text: &str) -> Window {
+    let mut window = Harness::builder()
+        .with_size(vec2(360.0, 640.0))
+        .with_step_dt(0.03)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
+    settle(&mut window);
+    act(&mut window, Action::Mode(mode));
+    type_in(&mut window, text);
+    window
+}
+
+/// Puts a finger there, or takes it away.
+fn press_at(window: &mut Window, pos: Pos2, is_pressed: bool) {
+    window.event(Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: is_pressed,
+        modifiers: Modifiers::NONE,
+    });
+    if is_pressed {
+        window.event(finger(TouchPhase::Start, pos));
+    } else {
+        window.event(Event::PointerGone);
+        window.event(finger(TouchPhase::End, pos));
+    }
+    window.step();
+}
+
+fn tap_at(window: &mut Window, pos: Pos2) {
+    press_at(window, pos, true);
+    press_at(window, pos, false);
+}
+
+/// Waits until the next tap is not a part of the last one.
+fn pause(window: &mut Window) {
+    (0..20).for_each(|_| window.step());
+}
+
+/// The middle of a character of the line, if that starts with `start`.
+fn character(window: &Window, start: &str, index: usize) -> Pos2 {
+    let drawn = window.output().shapes.iter();
+    let mut texts = drawn.filter_map(|shape| match &shape.shape {
+        Shape::Text(text) if text.galley.text().starts_with(start) => Some(text),
+        _ => None,
+    });
+    let text = texts.next_back().unwrap();
+    let place = |index| {
+        let cursor = CCursor::new(index);
+        text.galley.pos_from_cursor(cursor).center() + text.pos.to_vec2()
+    };
+    place(index).lerp(place(index + 1), 0.5)
+}
+
+/// What is selected in the line or the curve that is being edited.
+fn selection(window: &Window) -> (usize, usize) {
+    let session = window.state().session();
+    let line = match session.mode() {
+        Mode::Graphing => session.graph().lines()[0].line(),
+        _ => session.line(),
+    };
+    let (anchor, cursor) = line.selection();
+    (anchor.min(cursor), anchor.max(cursor))
+}
+
+const ITEMS: &str = "12.5+sin(60)×7";
+
+#[test]
+fn a_double_tap_selects_an_item() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let mut window = quick_phone(mode, ITEMS);
+        for (index, expected) in [(1, (0, 4)), (6, (5, 12)), (9, (9, 11))] {
+            let at = character(&window, "12.5+", index);
+            tap_at(&mut window, at);
+            tap_at(&mut window, at);
+            window.step();
+            assert_eq!(selection(&window), expected, "{mode:?}");
+            assert!(wants_keyboard(&window));
+            pause(&mut window);
+            assert_eq!(selection(&window), expected, "{mode:?}");
+        }
+        let at = character(&window, "12.5+", 1);
+        (0..3).for_each(|_| tap_at(&mut window, at));
+        window.step();
+        assert_eq!(selection(&window), (0, ITEMS.len()), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_double_click_selects_an_item() {
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    let click_at = |window: &mut Window, pos, pressed| {
+        window.event(Event::PointerMoved(pos));
+        window.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        window.step();
+    };
+    let at = character(&window, "12.5+", 1);
+    for pressed in [true, false, true, false] {
+        click_at(&mut window, at, pressed);
+    }
+    settle(&mut window);
+    assert_eq!(selection(&window), (0, 4));
+    (0..50).for_each(|_| window.step());
+    // The second press may be dragged on.
+    for pressed in [true, false, true] {
+        click_at(&mut window, at, pressed);
+    }
+    let end = character(&window, "12.5+", 9);
+    window.event(Event::PointerMoved(end));
+    window.step();
+    click_at(&mut window, end, false);
+    settle(&mut window);
+    assert_eq!(selection(&window), (0, 11));
+}
+
+#[test]
+fn a_long_press_selects_an_item() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, ITEMS);
+        let at = character(&window, "12.5+", 1);
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        let moved = at + vec2(2.0, 0.0);
+        window.event(Event::PointerMoved(moved));
+        window.event(finger(TouchPhase::Move, moved));
+        (0..3).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        press_at(&mut window, moved, false);
+        pause(&mut window);
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        assert!(wants_keyboard(&window));
+        // The next touch moves the cursor again.
+        let at = character(&window, "12.5+", 9);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        let (start, end) = selection(&window);
+        assert!(start == end && (9..=10).contains(&start), "{start} {end}");
+    }
+}
+
+#[test]
+fn words_are_selected_in_programmer_mode() {
+    let mut window = quick_phone(Mode::Programmer, "");
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "DEAD and 1F_FF");
+    let at = character(&window, "DEAD and", 10);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert_eq!(selection(&window), (9, 14));
+}
+
+const START: &str = "Start of the selection";
+const END: &str = "End of the selection";
+
+/// Where the rings of the handles are, from left to right.
+fn rings(window: &Window) -> Vec<Pos2> {
+    let shapes = window.output().shapes.iter();
+    let rings = shapes.filter_map(|shape| match &shape.shape {
+        Shape::Circle(circle) if circle.radius == 8.0 => Some(circle.center),
+        _ => None,
+    });
+    let mut rings: Vec<_> = rings.collect();
+    rings.sort_by(|a, b| a.x.total_cmp(&b.x));
+    rings
+}
+
+/// A phone where an item was selected by a finger.
+fn selected(mode: Mode, text: &str, index: usize) -> Window {
+    let mut window = quick_phone(mode, text);
+    let start: String = text.chars().take(4).collect();
+    let at = character(&window, &start, index);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    window
+}
+
+fn field(window: &Window) -> Rect {
+    window.get_by_label("Calculation").rect()
+}
+
+#[test]
+fn a_selection_has_two_handles() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let window = selected(mode, ITEMS, 1);
+        assert_eq!(selection(&window), (0, 4));
+        assert!(window.query_by_label(HANDLE).is_none());
+        for name in [START, END] {
+            window.get_by_label(name);
+        }
+        let rings = rings(&window);
+        let text = character(&window, "12.5+", 1);
+        assert_eq!(rings.len(), 2, "{mode:?}");
+        assert!(rings[1].x - rings[0].x >= 18.0, "{rings:?}");
+        assert!(rings.iter().all(|ring| ring.y > text.y + 8.0), "{rings:?}");
+        // Below the ends, which are far enough from each other.
+        let ends = [0, 3].map(|index| character(&window, "12.5+", index).x);
+        assert!((rings[0].x - ends[0]).abs() < 8.0, "{rings:?} {ends:?}");
+        assert!((rings[1].x - ends[1]).abs() < 8.0, "{rings:?} {ends:?}");
+    }
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    select_all(&mut window);
+    assert!(rings(&window).is_empty());
+}
+
+#[test]
+fn each_handle_moves_its_end() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = selected(mode, ITEMS, 6);
+        assert_eq!(selection(&window), (5, 12));
+        let place = field(&window);
+        assert!(drag_named(&mut window, START, place.left_center()));
+        assert_eq!(selection(&window), (0, 12), "{mode:?}");
+        assert!(drag_named(&mut window, END, place.right_center()));
+        assert_eq!(selection(&window), (0, ITEMS.len()), "{mode:?}");
+        assert_eq!(line(&window), ITEMS);
+        // Back again, each alone.
+        let to = character(&window, "12.5+", 8) + vec2(0.0, 30.0);
+        drag_named(&mut window, START, to);
+        let (start, end) = selection(&window);
+        assert!(start > 4 && end == ITEMS.len(), "{mode:?} {start} {end}");
+    }
+}
+
+#[test]
+fn the_ends_never_meet() {
+    let mut window = selected(Mode::Standard, ITEMS, 6);
+    // The rings of a short selection are beside its ends.
+    let place = field(&window).expand(10.0);
+    drag_named(&mut window, START, place.right_center());
+    assert_eq!(selection(&window), (11, 12));
+    drag_named(&mut window, START, place.left_center());
+    assert_eq!(selection(&window), (0, 12));
+    drag_named(&mut window, END, place.left_center());
+    assert_eq!(selection(&window), (0, 1));
+    drag_named(&mut window, END, place.right_center());
+    assert_eq!(selection(&window), (0, ITEMS.len()));
+}
+
+#[test]
+fn close_handles_can_both_be_grabbed() {
+    for name in [START, END] {
+        let mut window = selected(Mode::Standard, "1+2+3+4+5+6", 4);
+        assert_eq!(selection(&window), (4, 5));
+        let rings = rings(&window);
+        assert!(rings[1].x - rings[0].x >= 18.0, "{rings:?}");
+        let [left, right] = [START, END].map(|name| window.get_by_label(name).rect());
+        assert!(left.right() <= right.left(), "{left} {right}");
+        let place = field(&window).expand(10.0);
+        let (to, expected) = if name == START {
+            (place.left_center(), (0, 5))
+        } else {
+            (place.right_center(), (4, 11))
+        };
+        drag_named(&mut window, name, to);
+        assert_eq!(selection(&window), expected, "{name}");
+    }
+}
+
+#[test]
+fn the_first_end_scrolls_a_long_line() {
+    let text = "1234567890+".repeat(20) + "7";
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, &text);
+        let place = field(&window);
+        let at = place.center();
+        tap_at(&mut window, at);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        let before = selection(&window);
+        assert_eq!(before.1 - before.0, 10, "{before:?}");
+        hold_named(&mut window, START, place.left_center());
+        (0..800).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, before.1), "{mode:?}");
+        // The other end is out of sight now.
+        window.get_by_label(START);
+        assert!(window.query_by_label(END).is_none(), "{mode:?}");
+        assert_eq!(rings(&window).len(), 1);
+    }
+}
+
+#[test]
+fn the_handles_go_away() {
+    let steps: [fn(&mut Window); 3] = [
+        |window| type_in(window, "1"),
+        |window| type_in(window, "="),
+        |window| {
+            tap(window, "7");
+        },
+    ];
+    for (index, step) in steps.into_iter().enumerate() {
+        let mut window = selected(Mode::Standard, ITEMS, 1);
+        assert_eq!(rings(&window).len(), 2);
+        step(&mut window);
+        assert!(rings(&window).is_empty(), "{index}");
+    }
+}
+
+const BAR: [&str; 4] = ["Brackets", "Cut", "Copy", "Paste"];
+
+/// Where the bar is, if it is shown.
+fn bar(window: &Window) -> Option<Rect> {
+    let places = BAR.map(|name| window.query_by_label(name).map(|button| button.rect()));
+    let shown: Vec<Rect> = places.into_iter().flatten().collect();
+    assert!(shown.is_empty() || shown.len() == BAR.len(), "{shown:?}");
+    shown.into_iter().reduce(Rect::union)
+}
+
+/// Does one thing after the other. Returns what was copied in any of the frames.
+fn copied_while(window: &mut Window, events: Vec<Event>) -> Option<String> {
+    let mut copied = None;
+    for event in events {
+        window.event(event);
+        window.step();
+        assert!(wants_keyboard(window));
+        copied = copied_now(window).or(copied);
+    }
+    copied
+}
+
+/// What the last frame copied.
+fn copied_now(window: &Window) -> Option<String> {
+    let mut commands = window.output().platform_output.commands.iter();
+    commands.find_map(|command| match command {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+/// What happens when a finger taps there.
+fn tap_events(pos: Pos2) -> Vec<Event> {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    vec![
+        button(true),
+        finger(TouchPhase::Start, pos),
+        button(false),
+        Event::PointerGone,
+        finger(TouchPhase::End, pos),
+    ]
+}
+
+/// Taps a button of the bar. The keyboard must stay. Returns what was copied.
+fn tap_bar(window: &mut Window, name: &str) -> Option<String> {
+    let at = window.get_by_label(name).rect().center();
+    let copied = copied_while(window, tap_events(at));
+    pause(window);
+    assert!(wants_keyboard(window), "{name}");
+    copied
+}
+
+#[test]
+fn a_selection_has_a_bar() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        for (name, after, expected) in [
+            ("Brackets", "12.5+sin((60))×7", None),
+            ("Cut", "12.5+sin()×7", Some("60")),
+            ("Copy", ITEMS, Some("60")),
+        ] {
+            let mut window = selected(mode, ITEMS, 9);
+            assert_eq!(selection(&window), (9, 11));
+            let copied = tap_bar(&mut window, name);
+            assert_eq!(copied.as_deref(), expected, "{mode:?} {name}");
+            assert_eq!(edited(&window), after, "{mode:?} {name}");
+            assert_eq!(bar(&window).is_some(), name == "Copy", "{mode:?} {name}");
+            if name == "Copy" {
+                assert_eq!(selection(&window), (9, 11));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bar_has_its_reasons() {
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    select_all(&mut window);
+    assert_eq!(bar(&window), None, "a mouse");
+
+    let mut window = quick_phone(Mode::Repl, ITEMS);
+    let at = character(&window, "12.5+", 9);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    window.get_by_label(HANDLE);
+    assert_eq!(bar(&window), None, "only the cursor");
+    window.event(Event::Ime(ImeEvent::Preedit {
+        text: "lo".into(),
+        active_range_chars: None,
+    }));
+    pause(&mut window);
+    assert_eq!(bar(&window), None, "a composed word");
+
+    let mut window = selected(Mode::Standard, ITEMS, 9);
+    assert!(bar(&window).is_some());
+    let to = field(&window).left_center();
+    hold_named(&mut window, START, to);
+    assert_eq!(bar(&window), None, "a held handle");
+    press_at(&mut window, to, false);
+    pause(&mut window);
+    assert!(bar(&window).is_some());
+    click(&mut window, &["Menu"]);
+    assert_eq!(bar(&window), None, "a menu");
+}
+
+#[test]
+fn the_bar_fits() {
+    let check = |window: &Window, visible: Rect, what: &str| {
+        let Some(bar) = bar(window) else {
+            panic!("no bar: {what}");
+        };
+        assert!(visible.contains_rect(bar), "{what}: {bar}");
+        let text = character(window, "12.5+", 9);
+        let line = Rect::from_center_size(text, vec2(10.0, 20.0));
+        assert!(!bar.intersects(line), "{what}: {bar} {line}");
+        for ring in rings(window) {
+            assert!(!bar.expand(8.0).contains(ring), "{what}: {bar} {ring}");
+        }
+    };
+    let select = |window: &mut Window| {
+        let at = character(window, "12.5+", 9);
+        tap_at(window, at);
+        tap_at(window, at);
+        pause(window);
+        assert_eq!(selection(window), (9, 11));
+    };
+    for size in [vec2(360.0, 640.0), vec2(640.0, 360.0)] {
+        for mode in [Mode::Standard, Mode::Repl] {
+            let mut window = quick_phone(mode, "");
+            window.set_size(size);
+            settle(&mut window);
+            type_in(&mut window, ITEMS);
+            select(&mut window);
+            let whole = Rect::from_min_size(Pos2::ZERO, size);
+            check(&window, whole, &format!("{mode:?} {size}"));
+            if mode == Mode::Repl {
+                let visible = Rangef::new(0.0, 200.0);
+                window.state_mut().set_visible(Some(visible));
+                pause(&mut window);
+                let visible = whole.with_max_y(200.0);
+                check(&window, visible, &format!("keyboard {size}"));
+            }
+        }
+    }
+    let mut window = quick_phone(Mode::Standard, "");
+    click(&mut window, &["Keep on top"]);
+    window.set_size(vec2(220.0, 200.0));
+    settle(&mut window);
+    type_in(&mut window, ITEMS);
+    select(&mut window);
+    let whole = Rect::from_min_size(Pos2::ZERO, vec2(220.0, 200.0));
+    check(&window, whole, "mini mode");
+}
+
+#[test]
+fn a_finished_line_is_not_cut() {
+    let mut window = quick_phone(Mode::Standard, "1+1");
+    let at = character(&window, "1+1", 0);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert_eq!(selection(&window), (0, 1));
+    let at = window.get_by_label("Cut").rect().center();
+    let mut events = tap_events(at);
+    for event in events.drain(..2) {
+        window.event(event);
+    }
+    window.step();
+    // Both in one frame.
+    let both = [Event::Text("=".into()), events.remove(0)];
+    window.input_mut().events.extend(both);
+    window.step();
+    let mut copied = copied_now(&window);
+    for event in events {
+        window.event(event);
+    }
+    for _ in 0..50 {
+        window.step();
+        copied = copied.or(copied_now(&window));
+    }
+    // The bar went away with the `=`.
+    assert_eq!(copied, None);
+    assert_eq!(line(&window), "1+1");
+    assert_eq!(pairs(&window), ["1+1"]);
+}
+
+#[test]
+fn pictures_of_a_selection() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (mode, theme, index, name) in [
+        (Mode::Standard, Theme::Dark, 6, "selection-dark"),
+        (Mode::Standard, Theme::Light, 6, "selection-light"),
+        (Mode::Repl, Theme::Dark, 13, "selection-repl-dark"),
+    ] {
+        let mut window = quick_phone(mode, "");
+        let settings = Settings {
+            theme,
+            ..Settings::default()
+        };
+        act(&mut window, Action::Change(settings));
+        type_in(&mut window, ITEMS);
+        let at = character(&window, "12.5+", index);
+        tap_at(&mut window, at);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        window.snapshot(name);
+        all.extend_harness(&mut window);
+    }
+}
+
+/// A browser that cancels a touch does not say that the pointer is gone.
+#[test]
+fn a_cancelled_long_press_is_over() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, ITEMS);
+        let at = character(&window, "12.5+", 1);
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4));
+        window.event(finger(TouchPhase::Cancel, at));
+        pause(&mut window);
+        let at = character(&window, "12.5+", 9);
+        // As in a browser, each of the two comes in one frame.
+        let mut press = tap_events(at);
+        let release = press.split_off(2);
+        for events in [press, release] {
+            window.input_mut().events.extend(events);
+            window.step();
+        }
+        pause(&mut window);
+        let (start, end) = selection(&window);
+        assert!(start == end && (9..=10).contains(&start), "{start} {end}");
+    }
+}
+
+/// With its keyboard, a phone on its side has little room.
+#[test]
+fn the_bar_finds_its_place_above_a_keyboard() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Programmer,
+        Mode::Converter,
+        Mode::Graphing,
+        Mode::Repl,
+    ] {
+        for height in [100.0, 120.0, 140.0, 144.0, 150.0] {
+            let mut window = quick_phone(mode, "");
+            window.set_size(vec2(740.0, 360.0));
+            settle(&mut window);
+            type_in(&mut window, "123+4567+89");
+            let at = character(&window, "123+", 5);
+            tap_at(&mut window, at);
+            tap_at(&mut window, at);
+            pause(&mut window);
+            let visible = Some(Rangef::new(0.0, height));
+            window.state_mut().set_visible(visible);
+            pause(&mut window);
+            assert_eq!(selection(&window), (4, 8), "{mode:?} {height}");
+            let bar = bar(&window);
+            assert!(bar.is_some(), "{mode:?} {height}");
+            let bar = bar.unwrap();
+            let whole = Rect::from_min_size(Pos2::ZERO, vec2(740.0, height));
+            assert!(whole.contains_rect(bar), "{mode:?} {height} {bar}");
+            // In the line below the title, nothing of it is covered.
+            let is_below = matches!(mode, Mode::Standard | Mode::Scientific | Mode::Converter);
+            let shown = if is_below { 0..11 } else { 4..8 };
+            for index in shown {
+                let text = character(&window, "123+", index);
+                let text = Rect::from_center_size(text, vec2(8.0, 14.0));
+                assert!(!bar.intersects(text), "{mode:?} {height} {bar} {text}");
+            }
+            for ring in rings(&window) {
+                assert!(
+                    !bar.expand(8.0).contains(ring),
+                    "{mode:?} {height} {bar} {ring}"
+                );
+            }
+        }
+    }
+}
+
+/// Taps "Paste". Returns whether the system was asked for its clipboard.
+fn tap_paste(window: &mut Window) -> bool {
+    let at = window.get_by_label("Paste").rect().center();
+    let mut is_asked = false;
+    for event in tap_events(at) {
+        window.event(event);
+        window.step();
+        assert!(wants_keyboard(window));
+        let viewports = window.output().viewport_output.values();
+        let mut commands = viewports.flat_map(|viewport| &viewport.commands);
+        is_asked |= commands.any(|command| format!("{command:?}") == "RequestPaste");
+    }
+    is_asked
+}
+
+fn offers_paste(window: &Window) -> bool {
+    window.query_by_label("Paste").is_some()
+}
+
+#[test]
+fn a_selection_can_be_replaced_by_pasting() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let mut window = selected(mode, ITEMS, 9);
+        assert!(tap_paste(&mut window));
+        window.event(Event::Paste("45".into()));
+        pause(&mut window);
+        assert_eq!(edited(&window), "12.5+sin(45)×7", "{mode:?}");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_tap_on_the_ring_offers_to_paste() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, "1+2");
+        let at = character(&window, "1+2", 2);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        assert!(!offers_paste(&window));
+        let ring = handle(&window).center();
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(offers_paste(&window), "{mode:?}");
+        for other in ["Brackets", "Cut", "Copy"] {
+            assert!(window.query_by_label(other).is_none(), "{other}");
+        }
+        // Again, and it is gone. So it is after the cursor was moved.
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(!offers_paste(&window));
+        let to = field(&window).right_center();
+        drag_handle(&mut window, to);
+        assert!(!offers_paste(&window));
+        let ring = handle(&window).center();
+        tap_at(&mut window, ring);
+        pause(&mut window);
+        assert!(tap_paste(&mut window));
+        window.event(Event::Paste("45".into()));
+        pause(&mut window);
+        assert_eq!(line(&window), "1+245");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_long_press_on_an_empty_line_offers_to_paste() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Programmer] {
+        let mut window = quick_phone(mode, "");
+        let at = field(&window).center();
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        press_at(&mut window, at, false);
+        pause(&mut window);
+        assert!(offers_paste(&window), "{mode:?}");
+        type_in(&mut window, "1");
+        assert!(!offers_paste(&window));
+    }
+}
+
+#[test]
+fn a_tap_elsewhere_takes_the_offer_back() {
+    let mut window = quick_phone(Mode::Standard, "1+2");
+    let at = character(&window, "1+2", 2);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    let ring = handle(&window).center();
+    tap_at(&mut window, ring);
+    pause(&mut window);
+    assert!(offers_paste(&window));
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert!(!offers_paste(&window));
 }

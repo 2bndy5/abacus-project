@@ -6,12 +6,42 @@ use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
 /// positions in bytes, always between two characters.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Line {
     text: String,
     anchor: usize,
     cursor: usize,
+    /// Whether the last edit was [`Edit::Select`].
+    is_moved: bool,
+    /// What the letters before the cursor replaced, which a completed function goes around.
+    replaced: Option<Replaced>,
 }
+
+/// A part of a line that the user selected, and then typed letters over.
+#[derive(Clone, Debug)]
+struct Replaced {
+    /// The line before that.
+    text: String,
+    range: Range<usize>,
+}
+
+impl Replaced {
+    /// Where the letters are in the new line, if nothing else has changed.
+    fn letters(&self, line: &str) -> Option<Range<usize>> {
+        let (before, after) = (&self.text[..self.range.start], &self.text[self.range.end..]);
+        let letters = line.strip_prefix(before)?.strip_suffix(after)?;
+        let is_word = !letters.is_empty() && letters.chars().all(|c| c.is_ascii_alphabetic());
+        is_word.then(|| before.len()..before.len() + letters.len())
+    }
+}
+
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.selection() == other.selection()
+    }
+}
+
+impl Eq for Line {}
 
 /// A change to a [`Line`]. All but the last two replace what is selected, or act on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +50,8 @@ pub enum Edit {
     Insert(String),
     /// Types a name, with `×` in between if it would join a name or number before it.
     Name(String),
+    /// Types an opening bracket, or puts brackets around what the user selected.
+    Open,
     /// Types a closing bracket, if one is open. Pasted text is inserted instead, and stays as it is.
     Close,
     /// Puts a function around the selection, or around the item before the cursor. Without one, it
@@ -85,6 +117,8 @@ impl Line {
             text: text.into(),
             anchor: text.len(),
             cursor: text.len(),
+            is_moved: false,
+            replaced: None,
         }
     }
 
@@ -96,6 +130,72 @@ impl Line {
     /// Where the selection starts and where the cursor is. Either may be first.
     pub fn selection(&self) -> (usize, usize) {
         (self.anchor, self.cursor)
+    }
+
+    /// Whether the user selected something. The word that a phone composes is selected too, but not
+    /// by the user.
+    pub fn is_chosen(&self) -> bool {
+        self.is_moved && self.anchor != self.cursor
+    }
+
+    /// The number, name, function call or pair of brackets at a place, or a single sign.
+    pub fn item_at(&self, at: usize) -> Option<Range<usize>> {
+        let tokens = tokens(&self.text);
+        let after = tokens.partition_point(|(_, range)| range.start <= at);
+        let Some((kind, touched)) = tokens.get(after.saturating_sub(1)) else {
+            return self.word_at(at);
+        };
+        let first = match kind {
+            Kind::Name | Kind::Root => Some(touched.start),
+            Kind::Open => Some(touched.start),
+            Kind::Close => {
+                let mut closed = 0_usize;
+                let open = tokens[..after].iter().rfind(|(kind, _)| {
+                    match kind {
+                        Kind::Close => closed += 1,
+                        Kind::Open => closed = closed.saturating_sub(1),
+                        _ => {}
+                    }
+                    closed == 0
+                });
+                open.map(|(_, range)| range.start)
+            }
+            _ => None,
+        };
+        let item = first.and_then(|start| {
+            let (length, is_group) = item_at_start(&self.text[start..])?;
+            let mut before = tokens.iter();
+            let function = before.find(|(kind, range)| {
+                is_group && matches!(kind, Kind::Name | Kind::Root) && range.end == start
+            });
+            Some(function.map_or(start, |(_, range)| range.start)..start + length)
+        });
+        Some(item.unwrap_or(touched.clone()))
+    }
+
+    /// The letters and digits at a place that stand together, or a single sign.
+    pub fn word_at(&self, at: usize) -> Option<Range<usize>> {
+        let at = self.text.floor_char_boundary(at);
+        // Next to a space or the end, it is what stands before.
+        let touched = self.text[at..]
+            .chars()
+            .next()
+            .filter(|c| !c.is_whitespace());
+        let end = at + touched.map_or(0, char::len_utf8);
+        let before = self.text[..end].trim_end();
+        let before = if before.is_empty() {
+            &self.text
+        } else {
+            before
+        };
+        let (start, last) = before.char_indices().next_back()?;
+        let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        if !is_part(last) {
+            return Some(start..before.len());
+        }
+        let rest = &self.text[before.len()..];
+        let start = before.trim_end_matches(is_part).len();
+        Some(start..before.len() + count(rest, is_part))
     }
 
     /// How many brackets are open at the cursor, without those that are closed after it.
@@ -181,7 +281,34 @@ impl Line {
     /// Changes the line.
     pub fn edit(&mut self, edit: &Edit) {
         let selected = self.selected();
+        let is_chosen = self.is_chosen();
+        // The text field of a phone writes the whole line, so only comparing shows what was typed.
+        let is_select = matches!(edit, Edit::Select { .. });
+        let replaced = self.replaced.take();
+        let begun = (is_chosen && !is_select).then(|| Replaced {
+            text: self.text.clone(),
+            range: selected.clone(),
+        });
+        self.change(edit, selected, is_chosen, replaced.as_ref());
+        self.is_moved = is_select;
+        self.replaced = begun.or(replaced).filter(|replaced| {
+            let letters = replaced.letters(&self.text);
+            // At the end of a word, a phone moves the cursor behind it.
+            let is_behind = letters.is_some_and(|letters| self.selected().end == letters.end);
+            is_behind && !matches!(edit, Edit::Complete(_))
+        });
+    }
+
+    fn change(
+        &mut self,
+        edit: &Edit,
+        selected: Range<usize>,
+        is_chosen: bool,
+        replaced: Option<&Replaced>,
+    ) {
         match edit {
+            Edit::Open if is_chosen => self.wrap(selected, "(", ")"),
+            Edit::Open => self.replace(selected, "("),
             // It would have no partner.
             Edit::Close if self.open_brackets() == 0 => {}
             Edit::Close => self.replace(selected, ")"),
@@ -209,7 +336,7 @@ impl Line {
                     self.replace(selected.clone(), &start(self, selected.start));
                 }
             }
-            Edit::Complete(name) => self.complete(name),
+            Edit::Complete(name) => self.complete(name, replaced),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -325,7 +452,7 @@ impl Line {
         }
     }
 
-    fn complete(&mut self, name: &str) {
+    fn complete(&mut self, name: &str, replaced: Option<&Replaced>) {
         let Some(letters) = self.letters().map(str::len) else {
             return;
         };
@@ -341,6 +468,23 @@ impl Line {
             return;
         };
         let takes_two = function.forms().iter().all(|form| form.contains(','));
+        let close = if takes_two { ',' } else { ')' };
+        let replaced =
+            replaced.filter(|replaced| replaced.letters(&self.text) == Some(range.clone()));
+        if let Some(Replaced { text, range: old }) = replaced {
+            let item = &text[old.clone()];
+            // It may have its brackets already, and both values.
+            let new = match item_at_start(item) {
+                Some((length, true))
+                    if length == item.len() && (!takes_two || has_two_values(item)) =>
+                {
+                    format!("{name}{item}")
+                }
+                _ => format!("{name}({item}{close}"),
+            };
+            self.replace(range, &new);
+            return;
+        }
         let rest = self.text[end..].trim_start();
         if rest.starts_with('(') || item_at_start(rest).is_some() {
             let spaces = self.text.len() - end - rest.len();
@@ -354,7 +498,6 @@ impl Line {
             }
             Some((length, false)) => {
                 let item = &self.text[end..end + length];
-                let close = if takes_two { ',' } else { ')' };
                 let new = format!("{name}({item}{close}");
                 self.select(end + length, end + length);
                 self.replace(range.start..end + length, &new);
@@ -559,6 +702,19 @@ fn is_known(name: &str) -> bool {
     name == "ans"
         || Constant::ALL.iter().any(|one| one.name() == name)
         || Builtin::ALL.iter().any(|one| one.name() == name)
+}
+
+/// Whether a pair of brackets has a comma that belongs to itself.
+fn has_two_values(group: &str) -> bool {
+    let mut depth = 0_usize;
+    group.chars().any(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ',' && depth == 1
+    })
 }
 
 /// The length of the number, name, function call or closed pair of brackets that the text starts

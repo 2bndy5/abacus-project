@@ -1421,6 +1421,17 @@ impl Session {
     /// Makes room for the next line, unless the edit repairs the finished one.
     fn start_line(&mut self, edit: &Edit) {
         let start = match edit {
+            Edit::Open
+            | Edit::Call(_)
+            | Edit::CallWith(_)
+            | Edit::Square
+            | Edit::Cube
+            | Edit::Reciprocal
+            | Edit::Negate
+                if self.line.is_chosen() =>
+            {
+                return;
+            }
             Edit::Insert(text) => {
                 let continues = ['+', '-', '−', '*', '×', '·', '/', '÷', '^', '!', '%'];
                 if text.trim_start().starts_with(continues) {
@@ -1435,7 +1446,7 @@ impl Session {
             | Edit::Reciprocal
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
-            Edit::Name(_) | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Name(_) | Edit::Open | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
             Edit::Complete(_)
             | Edit::Exponent
             | Edit::Backspace

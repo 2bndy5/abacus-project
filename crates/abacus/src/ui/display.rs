@@ -1,6 +1,6 @@
 //! The line and the answer.
 
-use super::{fonts, theme::Colors};
+use super::{fonts, handles, theme::Colors};
 use crate::math::{Item, Layout, group_digits, layout, shorten};
 use crate::session::{
     Action, Answer, DecimalText, Edit, Line, Mistake, Mode, Session, Shown, WordShown,
@@ -9,13 +9,12 @@ use abacus_cas::Typed;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    self, Align, Align2, Area, Color32, Context, FontId, Frame, Galley, Id, Margin, Order, Painter,
-    Popup, Pos2, Rect, Role, ScrollArea, Shape, Stroke, SurrenderFocusOn, TextBuffer, TextEdit, Ui,
+    self, Align, Align2, Color32, Context, FontId, Frame, Galley, Id, Margin, Painter, Popup, Pos2,
+    Rect, Response, Role, ScrollArea, Shape, Stroke, SurrenderFocusOn, TextBuffer, TextEdit, Ui,
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// The text field of the line.
 pub fn line_id() -> Id {
@@ -65,6 +64,7 @@ pub fn line(ui: &mut Ui, rect: Rect, session: &Session, colors: &Colors) -> Opti
         mistake: mistake.and_then(|mistake| mistake.span.clone()),
         closed: session.closed(),
         is_math: true,
+        has_items: session.mode() != Mode::Programmer,
     };
     edit(ui, rect, session.line(), look, colors)
 }
@@ -87,6 +87,8 @@ pub struct Look<'a> {
     pub closed: Option<Range<usize>>,
     /// Whether it is written with the signs of math, such as `÷`.
     pub is_math: bool,
+    /// Whether a double tap takes a function with its brackets, not just letters and digits.
+    pub has_items: bool,
 }
 
 /// Shows any line for editing, in the one text field that the window has. Returns what was changed.
@@ -160,7 +162,7 @@ pub fn edit(
     };
     let mut place = ui.new_child(UiBuilder::new().max_rect(rect));
     // A tap on the handle would take the focus from the line, and close the keyboard of a phone.
-    let is_held = look.keeps_focus || is_handle_held(ui.ctx());
+    let is_held = look.keeps_focus || handles::is_held(ui.ctx());
     let usual = ui.options(|options| options.input_options.surrender_focus_on);
     if is_held {
         let never = SurrenderFocusOn::Never;
@@ -205,141 +207,73 @@ pub fn edit(
             cursor,
         }));
     }
+    if let Some(at) = chosen_at(
+        ui.ctx(),
+        &output.response,
+        &output.galley,
+        output.galley_pos,
+    ) {
+        let at = to_byte(CCursor::new(at));
+        let item = if look.has_items {
+            line.item_at(at)
+        } else {
+            line.word_at(at)
+        };
+        return item.map(|item| {
+            Action::Edit(Edit::Select {
+                anchor: item.start,
+                cursor: item.end,
+            })
+        });
+    }
+    if is_long_press(ui.ctx()) {
+        return None;
+    }
     // Losing the focus to a key also moves the cursor, but the key acts on what was selected.
     let is_moved = output.response.has_focus() && (anchor, cursor) != line.selection();
     is_moved.then_some(Action::Edit(Edit::Select { anchor, cursor }))
 }
 
+/// Marks a long press that selected something.
+fn long_press_id() -> Id {
+    line_id().with("long press")
+}
+
+/// The character that was tapped twice or pressed long.
+fn chosen_at(ctx: &Context, line: &Response, galley: &Galley, at: Pos2) -> Option<usize> {
+    let is_long = line.long_touched();
+    if !is_long && !line.double_clicked() {
+        return None;
+    }
+    ctx.data_mut(|data| data.insert_temp(long_press_id(), is_long));
+    let x = ctx.input(|input| input.pointer.interact_pos())?.x - at.x;
+    let nearest = galley.cursor_from_pos(vec2(x, galley.size().y / 2.0));
+    let is_before = x < galley.pos_from_cursor(nearest).center().x;
+    Some(nearest.index.0.saturating_sub(usize::from(is_before)))
+}
+
+/// Whether a finger is still down after a long press. The text field takes that for a drag, and
+/// would select up to the finger.
+fn is_long_press(ctx: &Context) -> bool {
+    let is_held = ctx.data(|data| data.get_temp(long_press_id()) == Some(true));
+    // A browser that cancels a touch does not say that the pointer is gone.
+    let (is_down, is_new) =
+        ctx.input(|input| (input.pointer.any_down(), input.pointer.any_pressed()));
+    if is_held && (!is_down || is_new) {
+        ctx.data_mut(|data| data.insert_temp(long_press_id(), false));
+    }
+    is_held && !is_new
+}
+
 /// Where the text of the line was drawn last.
 #[derive(Clone)]
-struct Drawn {
-    galley: Arc<Galley>,
-    at: Pos2,
-    visible: Rect,
-}
-
-/// How the handle is being dragged.
-#[derive(Clone, Copy)]
-struct Grip {
-    /// How far to the right of the cursor it was grabbed.
-    beside: f32,
-    /// Where the finger was then.
-    start: f32,
-    /// When the line was scrolled last.
-    scrolled: f64,
-}
-
-/// The handle below the cursor.
-pub fn handle_id() -> Id {
-    Id::unique("cursor handle")
-}
-
-/// Whether a finger is on the handle, or has just left it.
-pub fn is_handle_held(ctx: &Context) -> bool {
-    let handle = ctx.read_response(handle_id());
-    handle.is_some_and(|handle| {
-        handle.is_pointer_button_down_on() || handle.drag_started() || handle.drag_stopped()
-    })
-}
-
-/// Shows a handle below the cursor of the line, over everything else. Returns where it was dragged.
-pub fn handle(ctx: &Context, line: &Line, colors: &Colors) -> Option<Action> {
-    const RADIUS: f32 = 8.0;
-    /// How far its center is below the text.
-    const BELOW: f32 = 12.0;
-    /// How close to the edge of the line it scrolls, and how many seconds each character takes.
-    const EDGE: f32 = 8.0;
-    const PACE: f64 = 0.05;
-    /// How far a finger moves without meaning to.
-    const STILL: f32 = 3.0;
-
-    let drawn: Drawn = ctx.data(|data| data.get_temp(line_id()))?;
-    let text = line.text();
-    let (_, cursor) = line.selection();
-    let at = text[..cursor].chars().count();
-    let caret = drawn.galley.pos_from_cursor(CCursor::new(at));
-    let caret = caret.translate(drawn.at.to_vec2());
-
-    let window = ctx.content_rect();
-    let size = vec2(44.0, 36.0);
-    let top = caret.bottom().min(window.bottom() - size.y);
-    let left = (caret.center().x - size.x / 2.0).clamp(0.0, (window.right() - size.x).max(0.0));
-    let place = Rect::from_min_size(pos2(left, top), size);
-    let area = Area::new(handle_id().with("area"))
-        .order(Order::Foreground)
-        .fixed_pos(place.min)
-        .constrain(false)
-        .movable(false)
-        .fade_in(false);
-    let shown = area.show(ctx, |ui| {
-        ui.allocate_exact_size(size, egui::Sense::hover());
-        let center = pos2(caret.center().x, top + BELOW);
-        // A hollow ring in the color of the cursor, like the one of Windows.
-        let outline = Stroke::new(1.5, colors.text);
-        ui.painter()
-            .line_segment([pos2(center.x, caret.bottom()), center], outline);
-        ui.painter().circle(center, RADIUS, colors.panel, outline);
-        ui.interact(place, handle_id(), egui::Sense::drag())
-    });
-    let response = shown.inner;
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Cursor handle"));
-
-    let finger = response.interact_pointer_pos()?;
-    if !response.dragged() {
-        return None;
-    }
-    let now = ctx.input(|input| input.time);
-    if response.drag_started() {
-        let grip = Grip {
-            beside: finger.x - caret.center().x,
-            start: finger.x,
-            scrolled: now,
-        };
-        ctx.data_mut(|data| data.insert_temp(handle_id(), grip));
-    }
-    let grip: Grip = ctx.data(|data| data.get_temp(handle_id()))?;
-    // A browser that cancels a touch does not say that the pointer is gone.
-    if !ctx.input(|input| input.any_touches()) {
-        return None;
-    }
-    let x = finger.x - grip.beside;
-    let character = |x: f32| {
-        let inside = vec2(x - drawn.at.x, drawn.galley.size().y / 2.0);
-        drawn.galley.cursor_from_pos(inside).index.0
-    };
-    let whole = drawn.galley.rect.translate(drawn.at.to_vec2());
-    let visible = drawn.visible;
-    // After scrolling, the handle is at the edge. Touching it there is no wish to go on.
-    let moved = finger.x - grip.start;
-    let is_left =
-        whole.left() < visible.left() - 0.5 && x < visible.left() + EDGE && moved < -STILL;
-    let is_right =
-        whole.right() > visible.right() + 0.5 && x > visible.right() - EDGE && moved > STILL;
-    let to = if is_left || is_right {
-        ctx.request_repaint_after(Duration::from_secs_f64(PACE));
-        if now - grip.scrolled < PACE {
-            return None;
-        }
-        let grip = Grip {
-            scrolled: now,
-            ..grip
-        };
-        ctx.data_mut(|data| data.insert_temp(handle_id(), grip));
-        // The text field scrolls to its cursor.
-        if is_left {
-            character(visible.left()).min(at).saturating_sub(1)
-        } else {
-            character(visible.right()).max(at) + 1
-        }
-    } else {
-        character(x)
-    };
-    let mut starts = text.char_indices().map(|(byte, _)| byte);
-    let to = starts.nth(to).unwrap_or(text.len());
-    (to != cursor).then_some(Action::Edit(Edit::Select {
-        anchor: to,
-        cursor: to,
-    }))
+pub struct Drawn {
+    /// The text, with the signs of math.
+    pub galley: Arc<Galley>,
+    /// Its place, also if it was scrolled.
+    pub at: Pos2,
+    /// The part of the window that shows it.
+    pub visible: Rect,
 }
 
 /// The line with a real minus sign, one character for each.

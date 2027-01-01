@@ -160,6 +160,7 @@ impl Forms<'_> {
                 mistake: None,
                 closed: None,
                 is_math: false,
+                has_items: false,
             };
             return display::edit(ui, inner, line, look, colors).map(Command::Act);
         }

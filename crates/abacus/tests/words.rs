@@ -748,3 +748,23 @@ fn groups_of_digits_can_be_pasted() {
         assert_eq!(keys.line().trim_end(), line);
     }
 }
+
+#[test]
+fn a_bracket_goes_around_selected_words() {
+    let all = Select {
+        anchor: 0,
+        cursor: "F0 or 0F".len(),
+    };
+    for ending in ["", "="] {
+        let mut keys = Keys::new();
+        keys.act(Action::Base(Base::Hex));
+        keys.type_in("F0 or 0F");
+        keys.type_in(ending);
+        keys.edit(all.clone());
+        keys.edit(Open);
+        assert_eq!(keys.line(), "(F0 or 0F)");
+        keys.edit(Clear);
+        keys.edit(Open);
+        assert_eq!(keys.line(), "(");
+    }
+}
