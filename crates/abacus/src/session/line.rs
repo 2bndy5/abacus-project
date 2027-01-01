@@ -138,6 +138,66 @@ impl Line {
         self.is_moved && self.anchor != self.cursor
     }
 
+    /// The number, name, function call or pair of brackets at a place, or a single sign.
+    pub fn item_at(&self, at: usize) -> Option<Range<usize>> {
+        let tokens = tokens(&self.text);
+        let after = tokens.partition_point(|(_, range)| range.start <= at);
+        let Some((kind, touched)) = tokens.get(after.saturating_sub(1)) else {
+            return self.word_at(at);
+        };
+        let first = match kind {
+            Kind::Name | Kind::Root => Some(touched.start),
+            Kind::Open => Some(touched.start),
+            Kind::Close => {
+                let mut closed = 0_usize;
+                let open = tokens[..after].iter().rfind(|(kind, _)| {
+                    match kind {
+                        Kind::Close => closed += 1,
+                        Kind::Open => closed = closed.saturating_sub(1),
+                        _ => {}
+                    }
+                    closed == 0
+                });
+                open.map(|(_, range)| range.start)
+            }
+            _ => None,
+        };
+        let item = first.and_then(|start| {
+            let (length, is_group) = item_at_start(&self.text[start..])?;
+            let mut before = tokens.iter();
+            let function = before.find(|(kind, range)| {
+                is_group && matches!(kind, Kind::Name | Kind::Root) && range.end == start
+            });
+            Some(function.map_or(start, |(_, range)| range.start)..start + length)
+        });
+        Some(item.unwrap_or(touched.clone()))
+    }
+
+    /// The letters and digits at a place that stand together, or a single sign.
+    pub fn word_at(&self, at: usize) -> Option<Range<usize>> {
+        let at = self.text.floor_char_boundary(at);
+        // Next to a space or the end, it is what stands before.
+        let touched = self.text[at..]
+            .chars()
+            .next()
+            .filter(|c| !c.is_whitespace());
+        let end = at + touched.map_or(0, char::len_utf8);
+        let before = self.text[..end].trim_end();
+        let before = if before.is_empty() {
+            &self.text
+        } else {
+            before
+        };
+        let (start, last) = before.char_indices().next_back()?;
+        let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        if !is_part(last) {
+            return Some(start..before.len());
+        }
+        let rest = &self.text[before.len()..];
+        let start = before.trim_end_matches(is_part).len();
+        Some(start..before.len() + count(rest, is_part))
+    }
+
     /// How many brackets are open at the cursor, without those that are closed after it.
     pub fn open_brackets(&self) -> usize {
         let selected = self.selected();

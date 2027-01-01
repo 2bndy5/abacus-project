@@ -10,6 +10,7 @@ use abacus::ui::{App, keypad};
 use abacus_cas::AngleUnit;
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::epaint::ColorMode;
+use eframe::egui::text::CCursor;
 use eframe::egui::{
     Color32, Event, FontFamily, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, Rangef, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2, ViewportId,
@@ -6369,4 +6370,164 @@ fn a_phone_completes_around_a_selection() {
         tap(&mut window, &name);
         assert_eq!(line(&window), after);
     }
+}
+
+/// A phone with frames that are short enough for a double tap.
+fn quick_phone(mode: Mode, text: &str) -> Window {
+    let mut window = Harness::builder()
+        .with_size(vec2(360.0, 640.0))
+        .with_step_dt(0.03)
+        .with_max_steps(MOST_STEPS)
+        .build_eframe(|cc| App::with_session(&cc.egui_ctx, Session::default()).for_touch());
+    settle(&mut window);
+    act(&mut window, Action::Mode(mode));
+    type_in(&mut window, text);
+    window
+}
+
+/// Puts a finger there, or takes it away.
+fn press_at(window: &mut Window, pos: Pos2, is_pressed: bool) {
+    window.event(Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: is_pressed,
+        modifiers: Modifiers::NONE,
+    });
+    if is_pressed {
+        window.event(finger(TouchPhase::Start, pos));
+    } else {
+        window.event(Event::PointerGone);
+        window.event(finger(TouchPhase::End, pos));
+    }
+    window.step();
+}
+
+fn tap_at(window: &mut Window, pos: Pos2) {
+    press_at(window, pos, true);
+    press_at(window, pos, false);
+}
+
+/// Waits until the next tap is not a part of the last one.
+fn pause(window: &mut Window) {
+    (0..20).for_each(|_| window.step());
+}
+
+/// The middle of a character of the line, if that starts with `start`.
+fn character(window: &Window, start: &str, index: usize) -> Pos2 {
+    let drawn = window.output().shapes.iter();
+    let mut texts = drawn.filter_map(|shape| match &shape.shape {
+        Shape::Text(text) if text.galley.text().starts_with(start) => Some(text),
+        _ => None,
+    });
+    let text = texts.next_back().unwrap();
+    let place = |index| {
+        let cursor = CCursor::new(index);
+        text.galley.pos_from_cursor(cursor).center() + text.pos.to_vec2()
+    };
+    place(index).lerp(place(index + 1), 0.5)
+}
+
+/// What is selected in the line or the curve that is being edited.
+fn selection(window: &Window) -> (usize, usize) {
+    let session = window.state().session();
+    let line = match session.mode() {
+        Mode::Graphing => session.graph().lines()[0].line(),
+        _ => session.line(),
+    };
+    let (anchor, cursor) = line.selection();
+    (anchor.min(cursor), anchor.max(cursor))
+}
+
+const ITEMS: &str = "12.5+sin(60)×7";
+
+#[test]
+fn a_double_tap_selects_an_item() {
+    for mode in [Mode::Standard, Mode::Repl, Mode::Graphing] {
+        let mut window = quick_phone(mode, ITEMS);
+        for (index, expected) in [(1, (0, 4)), (6, (5, 12)), (9, (9, 11))] {
+            let at = character(&window, "12.5+", index);
+            tap_at(&mut window, at);
+            tap_at(&mut window, at);
+            window.step();
+            assert_eq!(selection(&window), expected, "{mode:?}");
+            assert!(wants_keyboard(&window));
+            pause(&mut window);
+            assert_eq!(selection(&window), expected, "{mode:?}");
+        }
+        let at = character(&window, "12.5+", 1);
+        (0..3).for_each(|_| tap_at(&mut window, at));
+        window.step();
+        assert_eq!(selection(&window), (0, ITEMS.len()), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_double_click_selects_an_item() {
+    let mut window = window();
+    type_in(&mut window, ITEMS);
+    let click_at = |window: &mut Window, pos, pressed| {
+        window.event(Event::PointerMoved(pos));
+        window.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        window.step();
+    };
+    let at = character(&window, "12.5+", 1);
+    for pressed in [true, false, true, false] {
+        click_at(&mut window, at, pressed);
+    }
+    settle(&mut window);
+    assert_eq!(selection(&window), (0, 4));
+    (0..50).for_each(|_| window.step());
+    // The second press may be dragged on.
+    for pressed in [true, false, true] {
+        click_at(&mut window, at, pressed);
+    }
+    let end = character(&window, "12.5+", 9);
+    window.event(Event::PointerMoved(end));
+    window.step();
+    click_at(&mut window, end, false);
+    settle(&mut window);
+    assert_eq!(selection(&window), (0, 11));
+}
+
+#[test]
+fn a_long_press_selects_an_item() {
+    for mode in [Mode::Standard, Mode::Repl] {
+        let mut window = quick_phone(mode, ITEMS);
+        let at = character(&window, "12.5+", 1);
+        press_at(&mut window, at, true);
+        (0..40).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        let moved = at + vec2(2.0, 0.0);
+        window.event(Event::PointerMoved(moved));
+        window.event(finger(TouchPhase::Move, moved));
+        (0..3).for_each(|_| window.step());
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        press_at(&mut window, moved, false);
+        pause(&mut window);
+        assert_eq!(selection(&window), (0, 4), "{mode:?}");
+        assert!(wants_keyboard(&window));
+        // The next touch moves the cursor again.
+        let at = character(&window, "12.5+", 9);
+        tap_at(&mut window, at);
+        pause(&mut window);
+        let (start, end) = selection(&window);
+        assert!(start == end && (9..=10).contains(&start), "{start} {end}");
+    }
+}
+
+#[test]
+fn words_are_selected_in_programmer_mode() {
+    let mut window = quick_phone(Mode::Programmer, "");
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "DEAD and 1F_FF");
+    let at = character(&window, "DEAD and", 10);
+    tap_at(&mut window, at);
+    tap_at(&mut window, at);
+    pause(&mut window);
+    assert_eq!(selection(&window), (9, 14));
 }

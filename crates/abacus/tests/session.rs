@@ -2057,3 +2057,34 @@ fn what_was_replaced_is_forgotten() {
     line.edit(&Complete("tan"));
     assert_eq!(line.text(), "2×tan(1+2)");
 }
+
+#[test]
+fn items_of_a_line() {
+    for (text, touched, item) in [
+        ("12.5+sin(60)×7", "2.5", "12.5"),
+        ("12.5+sin(60)×7", "+", "+"),
+        ("12.5+sin(60)×7", "in", "sin(60)"),
+        ("12.5+sin(60)×7", "(", "sin(60)"),
+        ("12.5+sin(60)×7", ")", "sin(60)"),
+        ("12.5+sin(60)×7", "60", "60"),
+        ("12.5+sin(60)×7", "", "7"),
+        ("2×((1+2)+3)", "(1", "(1+2)"),
+        ("√(8)+1", "√", "√(8)"),
+        ("√(8)+1", "(", "√(8)"),
+        ("2e-3+1", "e", "2e-3"),
+        ("2+(1", "(", "("),
+        ("2+sin", "sin", "sin"),
+        ("1 + 2", " +", "1"),
+    ] {
+        let at = if touched.is_empty() {
+            text.len()
+        } else {
+            text.find(touched).unwrap()
+        };
+        let range = Line::new(text).item_at(at).unwrap();
+        assert_eq!(&text[range], item, "{text} at {touched}");
+    }
+    assert_eq!(Line::default().item_at(0), None);
+    let word = Line::new("DEAD_BEEF and 1F").word_at(6).unwrap();
+    assert_eq!(word, 0..9);
+}

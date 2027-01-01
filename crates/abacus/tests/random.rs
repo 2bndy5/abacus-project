@@ -119,6 +119,20 @@ proptest! {
     }
 
     #[test]
+    fn every_place_has_an_item(text in text()) {
+        let line = Line::new(&text);
+        for at in 0..=text.len() {
+            for item in [line.item_at(at), line.word_at(at)] {
+                let Some(item) = item else {
+                    prop_assert!(text.is_empty());
+                    continue;
+                };
+                prop_assert!(text.get(item.clone()).is_some_and(|item| !item.is_empty()), "{item:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_suggestion_can_be_accepted(
         actions in proptest::collection::vec(action(), 0..12),
         typed in "[a-z]{2}|lo|si|an|pi",

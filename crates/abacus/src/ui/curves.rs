@@ -165,6 +165,7 @@ fn line(
             mistake,
             closed: None,
             is_math: true,
+            has_items: true,
         };
         let edited = display::edit(ui, place, graph.lines()[index].line(), look, colors);
         command = edited.map(Command::Act).or(command);
@@ -289,6 +290,7 @@ fn value(
             mistake: (is_wrong && !line.text().is_empty()).then(|| 0..line.text().len()),
             closed: None,
             is_math: true,
+            has_items: true,
         };
         return display::edit(ui, inner, line, look, colors).map(Command::Act);
     }
