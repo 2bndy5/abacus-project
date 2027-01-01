@@ -70,6 +70,20 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
 - A `)` without a partner can be typed here. Enter then says what is wrong.
 - Lines of programmer mode and the converter are not shown.
 
+## Mini mode
+
+| On a computer | In a browser |
+|---|---|
+| ![A small window with the latest line](tests/snapshots/mini-dark.png) | ![The latest lines in large letters](tests/snapshots/mini-page-dark.png) |
+
+The button at the right of the title shows the REPL alone, from any mode. "Back to full view" brings back the mode and the size
+from before.
+
+- On a computer, it is a small window that stays on top of the others. Make it 420 points high, and it has the keys of standard
+  mode too.
+- In a browser, it is the whole page in large letters, to be read from across a room. It uses the full screen if the browser
+  allows that. Escape leaves it too: in full screen at once, and otherwise when the line is empty.
+
 ## Graphs
 
 | Asking for a point | An area |
@@ -190,7 +204,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 | Keys | What they do |
 |---|---|
 | Enter or `=` | Finish the calculation |
-| Escape | Clear, or close what is open |
+| Escape | Clear, or close what is open. In a browser, also leave mini mode |
 | `@` | Square root of the item before the cursor, or of what comes next |
 | F9 | Change the sign |
 | F3, F4, F5 | Degrees, radians, gradians, in scientific mode and the REPL |

@@ -94,18 +94,20 @@ impl Complete {
         Some(entry.name)
     }
 
-    /// Draws the list at the bottom of `above`, if there is something to show and room for it.
+    /// Draws the list at the bottom of `above`, if there is something to show and room for it in
+    /// that share of the height.
     /// Returns what was pressed.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         above: Rect,
+        share: f32,
         session: &Session,
         is_touch: bool,
         colors: &Colors,
     ) -> Option<Command> {
         let around = 2.0 * f32::from(AROUND);
-        let room = ((above.height() / 2.0 - around) / ROW).floor().max(0.0) as usize;
+        let room = ((above.height() * share - around) / ROW).floor().max(0.0) as usize;
         self.has_room = room >= LEAST;
         self.place = None;
         let entries = self.entries(session);

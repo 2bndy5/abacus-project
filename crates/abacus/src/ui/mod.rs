@@ -13,6 +13,8 @@ mod hp_input;
 mod hp_menu;
 mod hp_mode;
 pub mod keypad;
+#[cfg(target_arch = "wasm32")]
+mod page;
 mod panel;
 mod repl;
 mod settings;
@@ -31,9 +33,9 @@ use crate::fetch::{Fetch, Offline, Online};
 use crate::hp::store::Store as HpStore;
 use crate::hp::{Hp, HpModel};
 use crate::session::{
-    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form,
-    GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote,
-    Session, Settings, Size, Source, Worker,
+    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Fetching, Form, GraphAction,
+    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
+    Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -63,7 +65,7 @@ use ti_mode::TiMode;
 const STORAGE: &str = "abacus";
 /// Where a state is kept that could not be read as a whole, with a number after it.
 const STORAGE_UNREAD: &str = "abacus-unread";
-/// Where the size to go back to is saved, while the window is small.
+/// Where the size to go back to is saved, in mini mode.
 const STORAGE_SIZE: &str = "abacus-size";
 /// Where the exchange rates are saved.
 const STORAGE_RATES: &str = "abacus-rates";
@@ -87,8 +89,10 @@ const LEAST_ANSWER: f32 = 36.0;
 const LEAST_CONVERTED: f32 = 34.0;
 /// The smallest useful window.
 pub const SMALLEST: Vec2 = vec2(300.0, 460.0);
-/// The window that stays on top, and how far it can shrink.
-const SMALL: [Vec2; 2] = [vec2(260.0, 380.0), vec2(220.0, 300.0)];
+/// The window in mini mode, and how far it can shrink.
+const MINI: [Vec2; 2] = [vec2(300.0, 240.0), vec2(220.0, 200.0)];
+/// From this height on, it has the keys of standard mode.
+const WITH_KEYS: f32 = 420.0;
 
 /// What a key or a menu asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,8 +118,8 @@ pub enum Command {
     About,
     /// Closes what covers the keys.
     Close,
-    /// Switches between the small window on top and the full one.
-    Small,
+    /// Switches mini mode on or off.
+    Mini,
     /// Shows the keys of graphing mode, or hides them.
     Keypad,
     /// Starts typing in a field.
@@ -200,10 +204,18 @@ impl Command {
                 | Action::Flip(_),
             )
             | Self::Accept
-            | Self::Choose { .. } => WaitsFor::Finished,
+            | Self::Choose { .. }
+            | Self::Mini => WaitsFor::Finished,
             _ => WaitsFor::Nothing,
         }
     }
+}
+
+/// How the window was before mini mode, which shows the REPL.
+#[derive(Clone, Copy)]
+struct Before {
+    size: Vec2,
+    mode: Mode,
 }
 
 /// What the window shows, apart from the calculation.
@@ -228,10 +240,8 @@ struct View {
     is_open: bool,
     is_settings: bool,
     is_about: bool,
-    /// The size to go back to, while the window is small.
-    full_size: Option<Vec2>,
-    /// The mode to go back to then, if the small window has another one.
-    full_mode: Option<Mode>,
+    /// What to go back to after mini mode, while it is on.
+    before: Option<Before>,
     /// Whether fingers were used last, not a mouse.
     is_touch: bool,
     /// Whether a finger asked for the on-screen keyboard.
@@ -240,8 +250,12 @@ struct View {
     has_handle: bool,
     repl: Repl,
     complete: Complete,
-    /// The part of the height that is not behind the keyboard of a phone.
+    /// The size of the page in a browser, at the usual scale. Without one, it is a window.
+    page: Option<Vec2>,
+    /// The part of its height that is not behind the keyboard of a phone.
     visible: Option<Rangef>,
+    /// Whether the browser shows the page in full screen.
+    is_full_screen: bool,
     /// Whether the browser tells when that changes.
     #[cfg(target_arch = "wasm32")]
     is_watching: bool,
@@ -301,7 +315,7 @@ impl App {
         if let Some(rates) = storage.and_then(|storage| storage.get_string(STORAGE_RATES)) {
             session.restore_rates(&rates);
         }
-        // It was closed while small.
+        // It was closed in mini mode.
         let size = storage.and_then(|storage| storage.get_string(STORAGE_SIZE));
         if let Some((width, height)) = size.as_deref().and_then(|size| size.split_once(' '))
             && let (Ok(width), Ok(height)) = (width.parse(), height.parse())
@@ -424,7 +438,7 @@ impl App {
     /// Changes the mode if the address of the page, from `#` on, was changed. If the mode was
     /// changed instead, returns the new end of the address.
     pub fn follow_address(&mut self, ctx: &Context, hash: &str) -> Option<String> {
-        let mode = self.view.full_mode.unwrap_or(self.session.mode());
+        let mode = self.full_mode();
         match self.address.follow(hash, mode)? {
             Step::Go(mode) => {
                 // They would hide it.
@@ -574,25 +588,22 @@ impl App {
     }
 
     fn follow(&mut self, ctx: &Context, command: Command) {
-        if let Command::Act(Action::Recall(index)) = command
-            && self.view.full_size.is_some()
-            && let Some(entry) = self.session.history().get(index)
-            && match entry {
-                Entry::Word(_) => true,
-                Entry::Exact(entry) => entry.converted.is_some(),
-            }
-        {
-            // The small window cannot show it.
-            self.follow(ctx, Command::Small);
-        }
         let view = &mut self.view;
         if matches!(&command, Command::Act(action) if !matches!(action, Action::Edit(Edit::Select { .. })))
         {
             view.has_handle = false;
         }
         match command {
-            Command::Act(Action::Mode(mode)) if view.full_size.is_some() => {
-                view.full_mode = Some(mode);
+            // There is nothing left to clear. On a page, Escape also ends full screen.
+            Command::Act(Action::Edit(Edit::Clear))
+                if view.page.is_some()
+                    && view.before.is_some()
+                    && self.session.line().text().is_empty() =>
+            {
+                self.follow(ctx, Command::Mini);
+            }
+            Command::Act(Action::Mode(mode)) if let Some(before) = &mut view.before => {
+                before.mode = mode;
             }
             Command::Act(Action::Edit(edit)) if self.field.is_some() => self.edit_field(ctx, &edit),
             Command::Act(Action::Equals) if self.field.is_some() => self.set_field(ctx, None),
@@ -734,32 +745,35 @@ impl App {
             Command::Close if view.is_settings => view.is_settings = false,
             Command::Close if view.is_about => view.is_about = false,
             Command::Close => view.is_open = false,
-            Command::Small => {
+            Command::Mini => {
                 self.set_field(ctx, None);
                 let view = &mut self.view;
                 (view.is_open, view.is_settings, view.is_about) = (false, false, false);
-                let level = if let Some(size) = view.full_size.take() {
-                    resize(ctx, size);
-                    if let Some(mode) = view.full_mode.take() {
-                        self.act(ctx, Action::Mode(mode));
-                    }
-                    WindowLevel::Normal
+                let (mode, level) = if let Some(before) = view.before.take() {
+                    resize(ctx, before.size);
+                    (before.mode, WindowLevel::Normal)
                 } else {
-                    view.full_size = Some(ctx.content_rect().size());
-                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALL[1]));
-                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(SMALL[0]));
-                    // It has the keys of standard mode.
-                    let mode = self.session.mode();
-                    if !matches!(mode, Mode::Standard | Mode::Scientific) {
-                        view.full_mode = Some(mode);
-                        self.act(ctx, Action::Mode(self.session.exact_mode()));
-                    }
-                    WindowLevel::AlwaysOnTop
+                    view.before = Some(Before {
+                        size: ctx.content_rect().size(),
+                        mode: self.session.mode(),
+                    });
+                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MINI[1]));
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI[0]));
+                    #[cfg(target_arch = "wasm32")]
+                    page::ask_full_screen(true);
+                    (Mode::Repl, WindowLevel::AlwaysOnTop)
                 };
+                self.act(ctx, Action::Mode(mode));
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
             }
         }
         ctx.request_repaint();
+    }
+
+    /// The mode apart from mini mode.
+    fn full_mode(&self) -> Mode {
+        let before = self.view.before.as_ref();
+        before.map_or(self.session.mode(), |before| before.mode)
     }
 
     /// Starts or ends typing in a field.
@@ -1114,6 +1128,12 @@ fn above_keys(rect: Rect, rows: usize) -> (Rect, Rect) {
     rect.split_top_bottom_at_y(rect.top() + (rect.height() / (rows + 1) as f32).round())
 }
 
+/// How much larger a page is drawn in mini mode: the smaller side has about 300 points, which are 8
+/// lines. In steps, so that the letters are not drawn anew for each pixel.
+fn scale(page: Vec2) -> f32 {
+    ((page.min_elem() / 30.0).floor() / 10.0).max(1.0)
+}
+
 /// Gives the window its full size.
 fn resize(ctx: &Context, size: Vec2) {
     ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
@@ -1262,6 +1282,7 @@ impl eframe::App for App {
         commands.extend(self.handle(&ctx, &colors));
         self.hide_keyboard(&ctx);
         self.catch_up(&ctx, commands);
+        self.set_scale(&ctx);
         if let Some(job) = self.session.memory_job() {
             self.memory_worker.send(job);
         }
@@ -1281,6 +1302,7 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         {
             self.use_address(ctx);
+            self.use_page(ctx);
             self.use_viewport(ctx);
         }
         self.ti.maintain(ctx);
@@ -1306,9 +1328,9 @@ impl eframe::App for App {
                 storage.set_string(&key, text);
             }
         }
-        let mode = self.view.full_mode.unwrap_or(self.session.mode());
+        let mode = self.full_mode();
         storage.set_string(STORAGE, self.session.to_text_in(mode));
-        let size = self.view.full_size;
+        let size = self.view.before.map(|before| before.size);
         let size = size.map(|size| format!("{} {}", size.x, size.y));
         storage.set_string(STORAGE_SIZE, size.unwrap_or_default());
         storage.set_string(STORAGE_RATES, self.session.rates_to_text());
@@ -1321,11 +1343,52 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Says which part of the height is not behind the keyboard of a phone, in points.
+    /// Says how large the page is in a browser, in points at the usual scale.
+    pub fn set_page(&mut self, size: Vec2) {
+        self.view.page = Some(size);
+    }
+
+    /// Says whether the browser shows the page in full screen. Returns whether that has to end, as
+    /// it is only for mini mode.
+    pub fn set_full_screen(&mut self, ctx: &Context, is_full: bool) -> bool {
+        let was_full = std::mem::replace(&mut self.view.is_full_screen, is_full);
+        if was_full && !is_full && self.view.before.is_some() {
+            self.catch_up(ctx, vec![Command::Mini]);
+        }
+        is_full && self.view.before.is_none()
+    }
+
+    /// Makes everything larger in mini mode on a page. In a window, the scale belongs to the user.
+    fn set_scale(&self, ctx: &Context) {
+        let Some(page) = self.view.page else {
+            return;
+        };
+        let height = self.view.visible.map_or(page.y, Rangef::span);
+        let scale = match self.view.before {
+            Some(_) => scale(vec2(page.x, height)),
+            None => 1.0,
+        };
+        if scale != ctx.zoom_factor() {
+            ctx.set_zoom_factor(scale);
+            ctx.request_discard("another scale");
+        }
+    }
+
+    /// Says which part of the height is not behind the keyboard of a phone, in points at the usual
+    /// scale.
     pub fn set_visible(&mut self, visible: Option<Rangef>) {
         /// The REPL needs so much for the title, the input and its preview.
         const LEAST: f32 = 100.0;
         self.view.visible = visible.filter(|visible| visible.span() >= LEAST);
+    }
+
+    /// Looks how large the page is, and whether it is in full screen.
+    #[cfg(target_arch = "wasm32")]
+    fn use_page(&mut self, ctx: &Context) {
+        self.set_page(ctx.content_rect().size() * ctx.zoom_factor());
+        if self.set_full_screen(ctx, page::is_full_screen()) {
+            page::ask_full_screen(false);
+        }
     }
 
     /// Looks which part of the page is not behind the keyboard of a phone. The page itself keeps
@@ -1339,6 +1402,7 @@ impl App {
         };
         if !self.view.is_watching {
             self.view.is_watching = true;
+            page::watch_full_screen(ctx);
             let ctx = ctx.clone();
             let changed = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
             let changed = changed.into_js_value();
@@ -1347,9 +1411,9 @@ impl App {
         }
         // Zooming the page with two fingers also shows less of it.
         let is_zoomed = (viewport.scale() - 1.0).abs() > 0.01;
-        let [top, height] =
-            [viewport.offset_top(), viewport.height()].map(|size| size as f32 / ctx.zoom_factor());
-        let is_whole = top < 1.0 && top + height > ctx.content_rect().bottom() - 1.0;
+        let [top, height] = [viewport.offset_top(), viewport.height()].map(|size| size as f32);
+        let page = ctx.content_rect().size() * ctx.zoom_factor();
+        let is_whole = top < 1.0 && top + height > page.y - 1.0;
         let visible = (!is_zoomed && !is_whole).then(|| Rangef::new(top, top + height));
         self.set_visible(visible);
     }
@@ -1374,9 +1438,8 @@ impl App {
 
     /// Draws everything. Returns what was pressed.
     fn draw(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
-        let is_small = self.view.full_size.is_some();
         let mut commands = Vec::new();
-        if is_small || self.session.mode() != Mode::Repl {
+        if self.session.mode() != Mode::Repl {
             self.view.repl.leave();
             self.view.complete.leave();
         }
@@ -1407,16 +1470,16 @@ impl App {
             return commands;
         }
 
-        self.view.is_wide = !is_small && rect.width() >= WIDE;
+        self.view.is_wide = rect.width() >= WIDE;
         self.view.is_untitled = false;
-        if !is_small && self.session.mode() == Mode::Graphing {
+        if self.session.mode() == Mode::Graphing {
             self.view.is_open = false;
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.graphing(ui, below, colors));
             return commands;
         }
-        if !is_small && self.session.mode() == Mode::TiCalculator {
+        if self.session.mode() == Mode::TiCalculator {
             self.view.is_open = false;
             // The page without a calculator has the whole width.
             let header = match self.ti.ti() {
@@ -1430,7 +1493,7 @@ impl App {
             commands.extend(self.ti.draw(ui, rect, colors, self.session.settings()));
             return commands;
         }
-        if !is_small && self.session.mode() == Mode::HpCalculator {
+        if self.session.mode() == Mode::HpCalculator {
             self.view.is_open = false;
             let header = match self.hp.hp() {
                 Some(hp) => hp::places(rect, hp.model()).header,
@@ -1440,16 +1503,18 @@ impl App {
             commands.extend(self.hp.draw(ui, rect, colors, self.session.settings().lcd));
             return commands;
         }
-        if !is_small && self.session.mode() == Mode::Date {
+        if self.session.mode() == Mode::Date {
             self.view.is_open = false;
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + HEADER);
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.dates(ui, below, is_low(rect), colors));
             return commands;
         }
-        if !is_small && self.session.mode() == Mode::Repl {
+        if self.session.mode() == Mode::Repl {
             self.view.is_open = false;
             if let Some(visible) = self.view.visible {
+                let scale = ui.ctx().zoom_factor();
+                let visible = Rangef::new(visible.min / scale, visible.max / scale);
                 let visible = visible.shrink(MARGIN);
                 rect = rect.intersect(Rect::everything_below(visible.min).with_max_y(visible.max));
             }
@@ -1459,7 +1524,7 @@ impl App {
             return commands;
         }
         let mut side = None;
-        if !is_small && is_low(rect) {
+        if is_low(rect) {
             // The lists have no room of their own here.
             self.view.is_wide = false;
             let width = (rect.width() * 0.42).max(230.0).round();
@@ -1489,7 +1554,7 @@ impl App {
             ));
         }
 
-        let is_programmer = !is_small && self.session.mode() == Mode::Programmer;
+        let is_programmer = self.session.mode() == Mode::Programmer;
         let whole = HEADER + LINE + LEAST_ANSWER + NOTES + words::BASES + TOOLS;
         self.view.is_untitled = is_programmer && side.is_some() && rect.height() < whole;
         let mut top = rect.top();
@@ -1501,13 +1566,8 @@ impl App {
         let header = take(HEADER);
         let line = if self.view.is_untitled {
             // Between the menu and the buttons.
-            let buttons = if cfg!(target_arch = "wasm32") {
-                1.0
-            } else {
-                2.0
-            };
             let place = header.with_min_x(header.left() + 38.0);
-            place.with_max_x(header.right() - 36.0 * buttons - 6.0)
+            place.with_max_x(header.right() - 36.0 * 2.0 - 6.0)
         } else {
             take(LINE).shrink2(vec2(10.0, 0.0))
         };
@@ -1518,7 +1578,7 @@ impl App {
             commands.extend(self.programmer(ui, below, side, colors));
             return commands;
         }
-        if !is_small && self.session.mode() == Mode::Converter {
+        if self.session.mode() == Mode::Converter {
             commands.extend(self.header(ui, header, colors));
             commands.extend(self.edit_line(ui, line, colors));
             let below = rect.with_min_y(line.bottom());
@@ -1530,8 +1590,8 @@ impl App {
             None => (rect.height() * 0.24).clamp(84.0, 220.0),
         };
         self.answer_area = take(height).shrink2(vec2(10.0, 2.0));
-        let memory = (!is_small).then(|| take(32.0));
-        let is_scientific = !is_small && self.session.mode() == Mode::Scientific;
+        let memory = take(32.0);
+        let is_scientific = self.session.mode() == Mode::Scientific;
         let (functions, keys) = match side {
             Some(side) if is_scientific => {
                 let (functions, keys) = above_keys(side, keypad::SCIENTIFIC.len());
@@ -1550,9 +1610,7 @@ impl App {
         let is_slow = self.is_slow(ui);
         display::answer(ui, self.answer_area, &self.session, is_slow, colors);
         commands.extend(self.copy_menu(ui, colors));
-        if let Some(memory) = memory {
-            commands.extend(keypad::memory(ui, memory, &self.session, colors));
-        }
+        commands.extend(keypad::memory(ui, memory, &self.session, colors));
         if self.view.is_open {
             let place = keys.with_min_y(functions.unwrap_or(keys).top());
             commands.extend(panel::show(
@@ -1594,8 +1652,23 @@ impl App {
     }
 
     /// Everything below the title of the REPL.
-    fn repl(&mut self, ui: &mut Ui, rect: Rect, colors: &Colors) -> Vec<Command> {
+    fn repl(&mut self, ui: &mut Ui, mut rect: Rect, colors: &Colors) -> Vec<Command> {
         let mut commands = Vec::new();
+        let height = ui.ctx().content_rect().height();
+        if self.view.before.is_some() && self.view.page.is_none() && height >= WITH_KEYS {
+            let height = (rect.height() * 0.55).min(320.0).round();
+            let (above, keys) = rect.split_top_bottom_at_y(rect.bottom() - height);
+            rect = above;
+            commands.extend(keypad::grid(
+                ui,
+                keys,
+                &keypad::STANDARD,
+                false,
+                |key| keypad::is_on(key, &self.session),
+                self.session.open_brackets(),
+                colors,
+            ));
+        }
         // On a phone on its side, the list gives way to the preview.
         let least = (rect.height() - LINE).clamp(0.0, 28.0);
         let height = (rect.height() / 4.0).min(64.0).max(least).round();
@@ -1619,7 +1692,9 @@ impl App {
         commands.extend(self.edit_line(ui, line, colors));
         let is_touch = self.view.is_touch;
         let names = &mut self.view.complete;
-        commands.extend(names.show(ui, list, &self.session, is_touch, colors));
+        // Half of a list that is so low has no room for names.
+        let share = if self.view.before.is_some() { 1.0 } else { 0.5 };
+        commands.extend(names.show(ui, list, share, &self.session, is_touch, colors));
         self.answer_area = below.shrink2(vec2(12.0, 2.0));
         let is_slow = self.is_slow(ui);
         display::answer(ui, self.answer_area, &self.session, is_slow, colors);
@@ -1856,19 +1931,24 @@ impl App {
             }
         }
         let mut button = |ui: &mut Ui, icon, name| switch(ui, icon, name, None);
-        if self.view.full_size.is_some() {
+        if self.view.before.is_some() {
             if button(ui, icons::BACK_TO_FULL_VIEW, "Back to full view") {
-                command = Some(Command::Small);
+                command = Some(Command::Mini);
             }
-            return command;
+            return self.repl_angle(ui, next(), colors).or(command);
         }
         let has_list = has_lists(mode) && mode != Mode::Repl;
         if !self.view.is_wide && has_list && button(ui, icons::HISTORY, "History") {
             command = Some(Command::Open(Panel::History));
         }
-        // A page in a browser cannot stay on top.
-        if !cfg!(target_arch = "wasm32") && button(ui, icons::KEEP_ON_TOP, "Keep on top") {
-            command = Some(Command::Small);
+        // A page in a browser cannot stay on top, but it can be read from far away.
+        let (icon, name) = if self.view.page.is_some() {
+            (icons::FULL_SCREEN, "Mini mode")
+        } else {
+            (icons::KEEP_ON_TOP, "Keep on top")
+        };
+        if button(ui, icon, name) {
+            command = Some(Command::Mini);
         }
         if mode == Mode::TiCalculator && self.ti.ti().is_some() {
             command = ti_menu::more(ui, next(), self.session.settings(), colors).or(command);
@@ -1900,10 +1980,7 @@ impl App {
             }
         } else if !self.view.is_untitled {
             if mode == Mode::Repl {
-                // Its text is wider than an icon.
-                let place = next();
-                let place = place.with_min_x(place.left() - 16.0);
-                command = self.angle_unit(ui, place, colors).or(command);
+                command = self.repl_angle(ui, next(), colors).or(command);
             }
             title(ui, rect, mode_name(mode), colors);
         }
@@ -1933,6 +2010,12 @@ impl App {
             }
         });
         command
+    }
+
+    /// The same in the title of the REPL, at the place of an icon.
+    fn repl_angle(&self, ui: &mut Ui, place: Rect, colors: &Colors) -> Option<Command> {
+        // Its text is wider than an icon.
+        self.angle_unit(ui, place.with_min_x(place.left() - 16.0), colors)
     }
 
     /// The key for the angle unit.
