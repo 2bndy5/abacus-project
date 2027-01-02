@@ -1,11 +1,14 @@
 //! Splitting text into tokens.
 
+use super::radix;
 use crate::{Error, ErrorKind};
 use core::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Token {
     Number,
+    /// A number in another base with its brackets, such as `hex(FF)`.
+    Digits,
     Name,
     Plus,
     Minus,
@@ -60,6 +63,16 @@ pub(super) fn next(text: &str, position: usize) -> Result<(Token, Range<usize>),
     let Some(first) = rest.chars().next() else {
         return Ok((Token::End, start..start));
     };
+    if let Some(length) = radix::bracketed(rest) {
+        let Some(length) = length else {
+            let kind = ErrorKind::Syntax("expected `)`");
+            return Err(Error::new(kind).with_span(text.len()..text.len()));
+        };
+        return Ok((Token::Digits, start..start + length));
+    }
+    if let Some(length) = radix::prefixed(rest) {
+        return Ok((Token::Number, start..start + length));
+    }
     let (token, length) = match first {
         '0'..='9' | '.' => {
             let length = number_length(rest);

@@ -1,5 +1,6 @@
 //! The error type shared by every operation.
 
+use crate::Radix;
 use alloc::string::String;
 use core::{fmt, ops::Range};
 
@@ -79,6 +80,17 @@ pub enum ErrorKind {
         /// How many it was given.
         found: usize,
     },
+    /// A number in another base has a digit or letter that the base does not have.
+    WrongDigit {
+        /// The digit or letter.
+        digit: char,
+        /// The base.
+        radix: Radix,
+    },
+    /// A number in another base has a point.
+    NotWhole(Radix),
+    /// `hex()` or the like was given something else than digits.
+    NeedsDigits(Radix),
     /// The expression has no real value.
     Undefined(Undefined),
     /// A variable has no value.
@@ -135,6 +147,19 @@ impl fmt::Display for ErrorKind {
                 expected,
                 found,
             } => write!(f, "`{function}` takes {expected} argument(s), not {found}"),
+            Self::WrongDigit { digit, radix } => {
+                let article = if *radix == Radix::Octal { "an" } else { "a" };
+                write!(f, "`{digit}` is not {article} {} digit", radix.adjective())
+            }
+            Self::NotWhole(radix) => {
+                write!(f, "only whole numbers can be {}", radix.adjective())
+            }
+            Self::NeedsDigits(radix) => write!(
+                f,
+                "`{}` takes {} digits, not a calculation",
+                radix.name(),
+                radix.adjective()
+            ),
             Self::Undefined(reason) => reason.fmt(f),
             Self::MissingValue(name) => write!(f, "`{name}` has no value"),
             Self::NotDifferentiable(name) => write!(f, "`{name}` has no derivative"),
@@ -173,6 +198,13 @@ mod tests {
             Error::new(ErrorKind::TooLarge).to_string(),
             "result is too large"
         );
+    }
+
+    #[test]
+    fn digits_of_a_base_have_the_right_article() {
+        let message = |radix| ErrorKind::WrongDigit { digit: '9', radix }.to_string();
+        assert_eq!(message(Radix::Octal), "`9` is not an octal digit");
+        assert_eq!(message(Radix::Hex), "`9` is not a hex digit");
     }
 
     #[test]

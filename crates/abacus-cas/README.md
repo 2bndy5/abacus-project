@@ -52,6 +52,9 @@ value:** `sin(x)^2 + cos(x)^2` is not equal to `1` until it is simplified.
   tan sec csc cot asin acos atan sinh cosh tanh asinh acosh atanh`.
 - `Builtin::ALL` and `Constant::ALL` list all names. `forms` says how a function is written, and `help`
   what a name means.
+- `hex(FF)`, `bin(101)` and `oct(17)` are whole numbers, and so are `0xFF`, `0b101` and `0o17`. Only digits can stand in
+  the brackets, so `hex(e)` is 14. Spaces and `_` may separate them. `0x+1` still is 0 times `x`, plus 1.
+- `Radix::ALL` lists these bases. `Rational::digits_in` writes a whole number in one of them.
 - `parse_with` also reads functions that it is told about, such as `f(3)`. `tidy_using` takes their formulas and
   calculates them with the arguments filled in, in the unit of angles of the input.
 - `root(x,n)` is `x^(1/n)`. The degree can be any number except 0, so `root(8,1/2)` is 64.

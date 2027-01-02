@@ -1,5 +1,5 @@
 use super::Rational;
-use crate::{Error, ErrorKind, Limits, Undefined};
+use crate::{Error, ErrorKind, Limits, Radix, Undefined};
 use alloc::{string::ToString, vec};
 
 const L: Limits = Limits::DEFAULT;
@@ -135,4 +135,25 @@ fn close_ratios_of_huge_numbers_convert_to_floats() {
     let ratio = big.add(&n("1"), &L).unwrap().div(&big, &L).unwrap();
     assert_eq!(ratio.to_f64(), 1.0);
     assert_eq!(big.to_f64(), f64::INFINITY);
+}
+
+#[test]
+fn whole_numbers_have_digits_in_other_bases() {
+    for (number, radix, longest, digits) in [
+        ("1000", Radix::Hex, 200, Some("3E8")),
+        ("-255", Radix::Hex, 200, Some("-FF")),
+        ("0", Radix::Binary, 200, Some("0")),
+        ("0", Radix::Hex, 1, Some("0")),
+        ("0", Radix::Hex, 0, None),
+        ("15", Radix::Octal, 200, Some("17")),
+        ("15", Radix::Binary, 4, Some("1111")),
+        ("-15", Radix::Binary, 4, Some("-1111")),
+        ("16", Radix::Binary, 4, None),
+        ("511", Radix::Octal, 3, Some("777")),
+        ("512", Radix::Octal, 3, None),
+        ("1/2", Radix::Hex, 200, None),
+    ] {
+        let found = n(number).digits_in(radix, longest);
+        assert_eq!(found.as_deref(), digits, "{number}");
+    }
 }

@@ -142,7 +142,7 @@ fn sizes_are_limited() {
 #[test]
 fn variables_need_a_free_name() {
     assert!(Expr::variable("x_1").is_ok());
-    for name in ["", "1x", "x y", "pi", "sin", "é"] {
+    for name in ["hex", "bin", "oct", "", "1x", "x y", "pi", "sin", "é"] {
         assert!(Expr::variable(name).is_err(), "{name}");
     }
 }

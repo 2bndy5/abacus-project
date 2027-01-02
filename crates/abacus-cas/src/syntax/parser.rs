@@ -4,6 +4,7 @@
 use super::{
     builtin::{Builtin, Constant},
     lexer::{self, Token},
+    radix::{self, Radix},
     typed::{ProductOp, Sign, Typed, TypedView},
 };
 use crate::{Error, ErrorKind, Limits, Rational};
@@ -172,7 +173,11 @@ impl Parser<'_> {
                 return Ok(None);
             }
             Token::Name => return self.name(),
-            Token::Number => {
+            Token::Number | Token::Digits => {
+                if let Some(value) = radix::read(self.text, &span, self.limits) {
+                    self.advance()?;
+                    return self.node(start, TypedView::Number(value?)).map(Some);
+                }
                 let text = &self.text[span.clone()];
                 let value = Rational::from_decimal_text(text, self.limits)
                     .map_err(|error| error.with_span(span))?;
@@ -197,6 +202,10 @@ impl Parser<'_> {
         let calls = self.token == Token::Open;
         if let Some(constant) = Constant::from_name(name) {
             return self.node(start, TypedView::Constant(constant)).map(Some);
+        }
+        if let Some(radix) = Radix::from_name(name) {
+            let kind = ErrorKind::MissingParentheses(radix.name());
+            return Err(Error::new(kind).with_span(span));
         }
         let other = self.functions.iter().find(|(known, _)| *known == name);
         let callee = match (Builtin::from_name(name), other) {
@@ -308,7 +317,7 @@ impl Parser<'_> {
             let next = match self.token {
                 Token::Times => Some((ProductOp::Times, true)),
                 Token::Divide => Some((ProductOp::Divide, true)),
-                Token::Name | Token::Pi | Token::Root | Token::Open => {
+                Token::Name | Token::Digits | Token::Pi | Token::Root | Token::Open => {
                     Some((ProductOp::Times, false))
                 }
                 Token::Number if self.previous != Token::Number => Some((ProductOp::Times, false)),

@@ -1,7 +1,7 @@
 //! Exact fractions.
 
-use crate::{Error, ErrorKind, Limits, Undefined};
-use alloc::vec::Vec;
+use crate::{Error, ErrorKind, Limits, Radix, Undefined};
+use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 use dashu_int::{IBig, UBig, ops::*};
 use dashu_ratio::RBig;
@@ -15,13 +15,19 @@ fn bits_for(digits: usize) -> usize {
     digits.saturating_mul(3321) / 1000
 }
 
+/// Above this many bits a number surely has more than `digits` decimal digits.
+fn most_bits(digits: usize) -> usize {
+    let limit = bits_for(digits);
+    limit + limit / 1000 + 8
+}
+
 fn fits(n: &UBig, digits: usize) -> bool {
-    let (bits, limit) = (n.bit_len(), bits_for(digits));
-    if bits < limit {
+    let bits = n.bit_len();
+    if bits < bits_for(digits) {
         return true;
     }
     // Within a few bits of the limit, compare exactly; far past it, do not bother.
-    bits <= limit + limit / 1000 + 8 && *n < UBig::from(10u8).pow(digits)
+    bits <= most_bits(digits) && *n < UBig::from(10u8).pow(digits)
 }
 
 impl Rational {
@@ -76,6 +82,21 @@ impl Rational {
             RBig::from(IBig::from(value * scale))
         };
         Self::checked(value, limits)
+    }
+
+    /// Reads digits of another base, without a sign or anything between them.
+    pub(crate) fn from_digits(digits: &str, radix: Radix, limits: &Limits) -> Result<Self, Error> {
+        let too_large = || Error::from(ErrorKind::TooLarge);
+        let digits = digits.trim_start_matches('0');
+        if digits.is_empty() {
+            return Ok(Self::from(0));
+        }
+        // The first digit may have one bit only.
+        if (digits.len() - 1) * radix.bits() > most_bits(limits.integer_digits) {
+            return Err(too_large());
+        }
+        let value = UBig::from_str_radix(digits, radix.value()).map_err(|_| too_large())?;
+        Self::checked(RBig::from(IBig::from(value)), limits)
     }
 
     pub(crate) fn add(&self, other: &Self, limits: &Limits) -> Result<Self, Error> {
@@ -311,6 +332,32 @@ impl Rational {
     /// Whether the numerator is even.
     pub(crate) fn is_even(&self) -> bool {
         self.0.numerator().trailing_zeros() != Some(0)
+    }
+
+    /// The digits in another base, with capitals, without a prefix and after a minus sign if it is
+    /// negative. `None` if this is no whole number or has more than `longest` digits.
+    ///
+    /// ```
+    /// use abacus_cas::{Radix, Rational};
+    ///
+    /// let number = Rational::from(1000);
+    /// assert_eq!(number.digits_in(Radix::Hex, 10).as_deref(), Some("3E8"));
+    /// assert_eq!(number.digits_in(Radix::Binary, 9), None);
+    /// ```
+    pub fn digits_in(&self, radix: Radix, longest: usize) -> Option<String> {
+        let size = self.0.numerator().unsigned_abs();
+        // Zero has a digit too.
+        let digits = size.bit_len().div_ceil(radix.bits()).max(1);
+        // Making digits takes long for a number that is far too long.
+        if !self.is_integer() || digits > longest {
+            return None;
+        }
+        let sign = if self.is_negative() { "-" } else { "" };
+        Some(match radix {
+            Radix::Hex => format!("{sign}{size:X}"),
+            Radix::Binary => format!("{sign}{size:b}"),
+            Radix::Octal => format!("{sign}{size:o}"),
+        })
     }
 
     /// The value as an `i64`, when it is a whole number in range.
