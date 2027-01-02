@@ -1929,9 +1929,9 @@ fn letters_that_may_become_a_name() {
 }
 
 /// The names that are suggested.
-fn names(keys: &Keys) -> Vec<&'static str> {
+fn names(keys: &Keys) -> Vec<String> {
     let all = keys.0.suggestions().into_iter();
-    all.map(|suggestion| suggestion.name).collect()
+    all.map(|suggestion| suggestion.name.to_string()).collect()
 }
 
 fn suggestion(keys: &Keys, name: &str) -> Suggestion {
@@ -1952,7 +1952,7 @@ fn names_are_suggested_in_order() {
     ] {
         assert_eq!(names(&repl(typed)), expected, "{typed}");
     }
-    assert!(!names(&repl("an")).contains(&"ans"));
+    assert!(!names(&repl("an")).contains(&"ans".into()));
     let keys = repl("1+1=an");
     assert_eq!(names(&keys)[0], "ans");
     assert_eq!(suggestion(&keys, "ans").help, "The last answer");

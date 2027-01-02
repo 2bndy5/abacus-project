@@ -62,6 +62,20 @@ pub enum Edit {
     /// Puts a constant or a function in place of the letters before the cursor. A function gets its
     /// bracket, around the number, name, function call, bracket or root that follows.
     Complete(&'static str),
+    /// The same for a name of the user, which takes as many values. A variable takes none.
+    CompleteOwn {
+        /// The name.
+        name: String,
+        /// How many values it takes.
+        takes: usize,
+    },
+    /// Puts a function of the user around the selection or the item before the cursor.
+    CallOwn {
+        /// The name.
+        name: String,
+        /// How many values it takes.
+        takes: usize,
+    },
     /// Squares the item before the cursor.
     Square,
     /// Cubes the item before the cursor.
@@ -295,7 +309,7 @@ impl Line {
             let letters = replaced.letters(&self.text);
             // At the end of a word, a phone moves the cursor behind it.
             let is_behind = letters.is_some_and(|letters| self.selected().end == letters.end);
-            is_behind && !matches!(edit, Edit::Complete(_))
+            is_behind && !matches!(edit, Edit::Complete(_) | Edit::CompleteOwn { .. })
         });
     }
 
@@ -326,17 +340,18 @@ impl Line {
                 }
             }
             Edit::Call(name) => self.call(name),
-            Edit::CallWith(name) => {
-                let start = |line: &Self, at| format!("{}(", line.name_at(name, at));
-                if !selected.is_empty() {
-                    self.wrap(selected.clone(), &start(self, selected.start), ",");
-                } else if let Some((item, _)) = Items::before(self).power() {
-                    self.wrap(item.clone(), &start(self, item.start), ",");
-                } else {
-                    self.replace(selected.clone(), &start(self, selected.start));
-                }
+            Edit::CallWith(name) => self.call_with(name),
+            Edit::CallOwn { name, takes } if *takes > 1 => self.call_with(name),
+            Edit::CallOwn { name, .. } => self.call(name),
+            Edit::Complete(name) => {
+                let function = Builtin::ALL.iter().find(|one| one.name() == *name);
+                let takes = function.map_or(0, |function| {
+                    let takes_two = function.forms().iter().all(|form| form.contains(','));
+                    if takes_two { 2 } else { 1 }
+                });
+                self.complete(name, takes, replaced);
             }
-            Edit::Complete(name) => self.complete(name, replaced),
+            Edit::CompleteOwn { name, takes } => self.complete(name, *takes, replaced),
             Edit::Square => self.raise("^2"),
             Edit::Cube => self.raise("^3"),
             Edit::Reciprocal => self.raise("^(-1)"),
@@ -452,7 +467,20 @@ impl Line {
         }
     }
 
-    fn complete(&mut self, name: &str, replaced: Option<&Replaced>) {
+    /// Puts a function of several values around the first one.
+    fn call_with(&mut self, name: &str) {
+        let selected = self.selected();
+        let start = |line: &Self, at| format!("{}(", line.name_at(name, at));
+        if !selected.is_empty() {
+            self.wrap(selected.clone(), &start(self, selected.start), ",");
+        } else if let Some((item, _)) = Items::before(self).power() {
+            self.wrap(item.clone(), &start(self, item.start), ",");
+        } else {
+            self.replace(selected.clone(), &start(self, selected.start));
+        }
+    }
+
+    fn complete(&mut self, name: &str, takes: usize, replaced: Option<&Replaced>) {
         let Some(letters) = self.letters().map(str::len) else {
             return;
         };
@@ -460,14 +488,14 @@ impl Line {
         let range = end - letters..end;
         // From here on, the cursor is after what was replaced.
         self.select(end, end);
-        let Some(function) = Builtin::ALL.iter().find(|function| function.name() == name) else {
+        if takes == 0 {
             let joins =
                 self.text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '(');
             let times = if joins { "×" } else { "" };
             self.replace(range, &format!("{name}{times}"));
             return;
-        };
-        let takes_two = function.forms().iter().all(|form| form.contains(','));
+        }
+        let takes_two = takes > 1;
         let close = if takes_two { ',' } else { ')' };
         let replaced =
             replaced.filter(|replaced| replaced.letters(&self.text) == Some(range.clone()));
@@ -555,7 +583,7 @@ impl Line {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Number,
     /// A variable or a function.
     Name,
@@ -698,10 +726,24 @@ pub(super) fn open_brackets(text: &str) -> usize {
 }
 
 /// Whether the app has a constant or a function of that name.
-fn is_known(name: &str) -> bool {
+pub(super) fn is_known(name: &str) -> bool {
     name == "ans"
         || Constant::ALL.iter().any(|one| one.name() == name)
         || Builtin::ALL.iter().any(|one| one.name() == name)
+}
+
+/// Whether the first bracket closes with the last token.
+pub(super) fn ends_with_first_bracket(tokens: &[(Kind, Range<usize>)]) -> bool {
+    let mut open = 0_usize;
+    let close = tokens.iter().position(|(kind, _)| {
+        match kind {
+            Kind::Open => open += 1,
+            Kind::Close => open = open.saturating_sub(1),
+            _ => {}
+        }
+        open == 0
+    });
+    close.is_some_and(|close| close + 1 == tokens.len())
 }
 
 /// Whether a pair of brackets has a comma that belongs to itself.
@@ -778,7 +820,7 @@ pub(super) fn names(text: &str) -> Vec<(&str, Range<usize>)> {
 }
 
 /// Splits text the way the library does, but accepts anything. Spaces are left out.
-fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
+pub(super) fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
     let mut tokens = Vec::new();
     let mut start = 0;
     while let Some(first) = text[start..].chars().next() {

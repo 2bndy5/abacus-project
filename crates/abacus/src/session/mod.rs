@@ -7,6 +7,7 @@ mod graph;
 mod graph_work;
 mod line;
 mod memory;
+mod names;
 mod rates;
 mod saved;
 mod units;
@@ -24,6 +25,7 @@ pub use graph::{Area, Asked, CURVES, Graph, GraphAction, GraphLine, Place, read_
 pub use graph_work::{GraphJob, GraphOutcome};
 pub use line::{Edit, Line};
 pub use memory::{MemoryJob, MemoryOutcome};
+pub use names::{Meaning, Own};
 pub use rates::{Fetching, LONGEST_TABLE, Moment, RateTable, RatesFrom, RatesNote, Source};
 pub use units::{Converted, Pair};
 pub use words::{WordEntry, WordShown, Words};
@@ -211,6 +213,13 @@ pub enum Action {
     Edit(Edit),
     /// Finishes the calculation.
     Equals,
+    /// The `=` of a keyboard. In the REPL, it is typed where it gives something a name. Everywhere
+    /// else it finishes the calculation.
+    EqualsSign,
+    /// Types a name of the user, or puts the function around the item before the cursor.
+    UseName(String),
+    /// Removes a name of the user.
+    ForgetName(String),
     /// Closes the suggestions until something is typed.
     CloseSuggestions,
     /// Sets the unit of angles for what is typed next.
@@ -352,6 +361,8 @@ impl ExactEntry {
             && self.answer.angle == other.answer.angle
             && from(self) == from(other)
             && self.rates == other.rates
+            // A function of the user may have changed since.
+            && self.answer.expr == other.answer.expr
     }
 
     /// Whether the REPL shows it. It has no place for units.
@@ -442,6 +453,12 @@ pub struct Session {
     latest: Option<Value>,
     /// What `ans` and recalled memory stand for in the line.
     known: Vec<Known>,
+    /// The names of the user, the newest first.
+    own: Vec<Own>,
+    /// Those that the newest job needs.
+    job_own: Vec<Own>,
+    /// Those that the finished line was calculated with.
+    finished_own: Vec<Own>,
     /// How often a name lost its value.
     renames: u64,
     angle: AngleUnit,
@@ -501,6 +518,9 @@ impl Default for Session {
             latest: None,
             known: Vec::new(),
             is_typing: false,
+            own: Vec::new(),
+            job_own: Vec::new(),
+            finished_own: Vec::new(),
             renames: 0,
             angle: AngleUnit::Degrees,
             line_angle: AngleUnit::Degrees,
@@ -729,6 +749,11 @@ impl Session {
         self.memory.values()
     }
 
+    /// The variables and functions of the user, the newest first.
+    pub fn own(&self) -> &[Own] {
+        &self.own
+    }
+
     /// The name of a stored value, such as `m1`. It never changes.
     pub fn memory_name(&self, index: usize) -> Option<String> {
         self.memory.name(index)
@@ -797,7 +822,7 @@ impl Session {
         if self.mode != Mode::Repl || !self.is_typing {
             return Vec::new();
         }
-        complete::suggestions(&self.line, &self.known, |known| {
+        complete::suggestions(&self.line, &self.known, &self.own, |known| {
             let pairs = self.pairs().into_iter().rev();
             let mut answers = pairs.map(|(_, entry)| &entry.answer);
             let answer = answers.find(|answer| answer.value() == known.value)?;
@@ -808,9 +833,38 @@ impl Session {
     fn act_on(&mut self, action: Action) -> Option<Job> {
         match action {
             Action::CloseSuggestions => None,
-            Action::Edit(_) | Action::Equals | Action::Memory(_)
+            Action::Edit(_) | Action::Equals | Action::EqualsSign | Action::Memory(_)
                 if matches!(self.mode, Mode::TiCalculator | Mode::Date) =>
             {
+                None
+            }
+            Action::EqualsSign => {
+                let is_sign = self.mode == Mode::Repl
+                    && !self.is_done
+                    && !self.is_working
+                    && names::can_define(&self.line, &self.own);
+                if is_sign {
+                    self.edit(&Edit::Insert("=".into()))
+                } else {
+                    self.act_on(Action::Equals)
+                }
+            }
+            Action::UseName(_) if self.is_apart() => None,
+            Action::UseName(name) => {
+                let own = self.own.iter().find(|own| own.name == name)?;
+                let edit = match own.takes() {
+                    0 => Edit::Name(name),
+                    takes => Edit::CallOwn { name, takes },
+                };
+                self.edit(&edit)
+            }
+            Action::ForgetName(name) => {
+                let is_open = !self.is_done && !self.is_working && !self.is_empty();
+                let needs = names::reached(self.line.text(), &self.own);
+                self.own.retain(|own| own.name != name);
+                if is_open && needs.iter().any(|own| own.name == name) {
+                    return self.preview();
+                }
                 None
             }
             Action::Edit(edit) if self.is_programmer() => {
@@ -955,6 +1009,7 @@ impl Session {
                     let is_exact = |entry: &Entry| matches!(entry, Entry::Exact(_));
                     if self.history.iter().rposition(is_exact) == Some(index) {
                         self.finished = None;
+                        self.finished_own.clear();
                     }
                     let place = self.pairs().iter().position(|(at, _)| *at == Some(index));
                     self.history.remove(index);
@@ -981,7 +1036,9 @@ impl Session {
         self.closed = None;
         self.angle = entry.answer.angle;
         self.line_angle = self.angle;
-        let mut known = entry.known;
+        // The names of the user have today's values.
+        let (mut known, old): (Vec<_>, Vec<_>) =
+            (entry.known.into_iter()).partition(|known| names::is_of_line(&known.name));
         if let Some(value) = &self.latest
             && !known.iter().any(|known| known.name == "ans")
         {
@@ -991,6 +1048,14 @@ impl Session {
             });
         }
         self.set_known(known);
+        self.is_done = false;
+        if !old.is_empty() || self.needs_own(&entry.line) {
+            // The old answer may not be the one of today.
+            self.shown = Shown::Nothing;
+            self.converted = None;
+            self.convert_zero();
+            return self.preview();
+        }
         self.shown = Shown::Final(entry.answer);
         self.is_recalled = true;
         self.left_pair = None;
@@ -1017,6 +1082,15 @@ impl Session {
             return None;
         }
         self.convert()
+    }
+
+    /// Whether the answer of a line can change with the names of the user.
+    fn needs_own(&self, line: &str) -> bool {
+        names::used(line).iter().any(|(name, span)| {
+            let is_call = line[span.end..].starts_with('(') && !line::is_known(name);
+            // It may have been a function.
+            is_call || self.own.iter().any(|own| own.name == *name)
+        })
     }
 
     /// Brings back another line in the REPL.
@@ -1153,6 +1227,9 @@ impl Session {
         {
             let entry = entry.clone();
             self.shown = Shown::Final(entry.answer.clone());
+            if self.finished.as_ref() != Some(&entry) {
+                self.finished_own.clear();
+            }
             self.finished = Some(entry);
             self.is_done = true;
         }
@@ -1167,7 +1244,12 @@ impl Session {
         };
         self.line = Line::new(&entry.line);
         self.line_angle = entry.answer.angle;
-        self.set_known(entry.known);
+        let known = entry.known.into_iter();
+        self.set_known(
+            known
+                .filter(|known| names::is_of_line(&known.name))
+                .collect(),
+        );
         self.shown = Shown::Final(entry.answer);
     }
 
@@ -1355,9 +1437,27 @@ impl Session {
     /// that is still the newest.
     fn remember(&mut self, answer: &Answer, is_new: bool) {
         let line = self.line.text().to_string();
-        let names = line::names(&line);
-        let is_used = |known: &&Known| names.iter().any(|(name, _)| *name == known.name);
-        let known = self.known.iter().filter(is_used).cloned().collect();
+        let known = if names::defines_function(&line) {
+            Vec::new()
+        } else {
+            let names = names::used(&line);
+            let is_used = |known: &Known| names.iter().any(|(name, _)| *name == known.name);
+            let known = self.known.iter().cloned().chain(self.old_values());
+            let own = self.job_own.iter().filter_map(|own| match &own.meaning {
+                Meaning::Value(answer) => Some(Known {
+                    name: own.name.clone(),
+                    value: answer.value(),
+                }),
+                Meaning::Function { .. } => None,
+            });
+            let mut all: Vec<Known> = Vec::new();
+            for one in known.chain(own).filter(is_used) {
+                if !all.iter().any(|known| known.name == one.name) {
+                    all.push(one);
+                }
+            }
+            all
+        };
         let answer = answer.clone();
         let converted = self.converted.as_ref();
         let entry = ExactEntry {
@@ -1411,7 +1511,9 @@ impl Session {
         self.is_recalled |= self.is_done;
         self.is_done = false;
         let had_closed = self.closed.take().is_some();
-        self.closed = self.line.closed_by(edit);
+        // Brackets in a formula have names without a value.
+        let is_definition = self.line.text().contains('=');
+        self.closed = self.line.closed_by(edit).filter(|_| !is_definition);
         if self.line.text() == before.text() && !had_closed {
             return None;
         }
@@ -1424,6 +1526,7 @@ impl Session {
             Edit::Open
             | Edit::Call(_)
             | Edit::CallWith(_)
+            | Edit::CallOwn { .. }
             | Edit::Square
             | Edit::Cube
             | Edit::Reciprocal
@@ -1446,14 +1549,22 @@ impl Session {
             | Edit::Reciprocal
             | Edit::Negate
             | Edit::CallWith(_) => "ans",
-            Edit::Name(_) | Edit::Open | Edit::Close | Edit::ClearEntry | Edit::Clear => "",
+            Edit::Name(_)
+            | Edit::CallOwn { .. }
+            | Edit::Open
+            | Edit::Close
+            | Edit::ClearEntry
+            | Edit::Clear => "",
             Edit::Complete(_)
+            | Edit::CompleteOwn { .. }
             | Edit::Exponent
             | Edit::Backspace
             | Edit::Delete
             | Edit::Select { .. }
             | Edit::Write { .. } => return,
         };
+        // A function that was just defined is no answer.
+        let start = if self.latest.is_none() { "" } else { start };
         self.line = Line::new(start);
         self.forget_known();
     }
@@ -1487,10 +1598,22 @@ impl Session {
         self.is_waiting = true;
         self.has_missed_rates = false;
         self.job_pair = self.wanted_pair();
+        let known = self.known.iter().cloned().chain(self.old_values());
+        let known: Vec<_> = known.collect();
+        self.job_own = if self.is_done {
+            // It keeps what it was calculated with.
+            let old = self.finished_own.iter();
+            let is_new = |own: &&Own| !self.finished_own.iter().any(|old| old.name == own.name);
+            let all: Vec<_> = old.chain(self.own.iter().filter(is_new)).cloned().collect();
+            names::reached(&line, &all)
+        } else {
+            names::reached(&line, &self.own)
+        };
         Job {
             id: self.newest,
             line,
-            known: self.known.clone(),
+            known,
+            own: self.job_own.clone(),
             angle: self.line_angle,
             digits: self.settings.digits,
             answer: None,
@@ -1499,6 +1622,22 @@ impl Session {
             table: self.exchange.table.clone(),
             is_final,
         }
+    }
+
+    /// The values that the names of the user had in a finished line, also after a restart.
+    fn old_values(&self) -> impl Iterator<Item = Known> {
+        let finished = self.finished.as_ref().filter(|_| self.is_done);
+        let known = finished
+            .map(|entry| entry.known.clone())
+            .unwrap_or_default();
+        let known = known.into_iter();
+        known.filter(|known| !names::is_of_line(&known.name))
+    }
+
+    /// Gives a name its meaning, in place of an older one.
+    fn define(&mut self, own: Own) {
+        self.own.retain(|old| old.name != own.name);
+        self.own.insert(0, own);
     }
 
     /// Takes the outcome of a job. All but the newest are ignored.
@@ -1516,9 +1655,17 @@ impl Session {
         self.shown = match outcome.result {
             Ok(answer) if is_final && !is_new && !self.is_done => Shown::Final(answer),
             Ok(answer) if is_final => {
-                self.is_done = true;
-                self.latest = Some(answer.value());
+                if !names::defines_function(self.line.text()) {
+                    self.latest = Some(answer.value());
+                }
                 self.remember(&answer, is_new);
+                self.is_done = true;
+                if is_new {
+                    self.finished_own = std::mem::take(&mut self.job_own);
+                    if let Some(own) = outcome.defined {
+                        self.define(own);
+                    }
+                }
                 Shown::Final(answer)
             }
             Ok(answer) => Shown::Preview(answer),

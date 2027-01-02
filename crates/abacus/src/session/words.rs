@@ -313,6 +313,8 @@ impl Words {
             Edit::Call(_)
             | Edit::CallWith(_)
             | Edit::Complete(_)
+            | Edit::CompleteOwn { .. }
+            | Edit::CallOwn { .. }
             | Edit::Square
             | Edit::Cube
             | Edit::Reciprocal

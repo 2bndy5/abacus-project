@@ -25,7 +25,7 @@ const SIGN: f32 = 14.0;
 #[derive(Default)]
 pub struct Complete {
     /// The letters that something was chosen for, and what.
-    chosen: Option<(String, &'static str)>,
+    chosen: Option<(String, String)>,
     /// Whether the chosen entry may be out of sight.
     is_moved: bool,
     /// Whether there was room for the list in the last frame.
@@ -76,14 +76,14 @@ impl Complete {
         };
         let step = if is_next { 1 } else { count - 1 };
         let index = (self.index(session, &entries) + step) % count;
-        self.chosen = Some((letters.into(), entries[index].name));
+        self.chosen = Some((letters.into(), entries[index].name.to_string()));
         self.is_moved = true;
         true
     }
 
-    /// The name to complete: the chosen one, or the first without a list. There is none if it is
-    /// typed already.
-    pub fn accepted(&self, session: &Session) -> Option<&'static str> {
+    /// What completes the name: the chosen entry, or the first without a list. There is nothing to
+    /// do if it is typed already.
+    pub fn accepted(&self, session: &Session) -> Option<Edit> {
         let entries = session.suggestions();
         let index = if self.entries(session).is_empty() {
             0
@@ -91,7 +91,7 @@ impl Complete {
             self.index(session, &entries)
         };
         let entry = entries.get(index).filter(|entry| !entry.is_typed)?;
-        Some(entry.name)
+        Some(entry.edit())
     }
 
     /// Draws the list at the bottom of `above`, if there is something to show and room for it in
@@ -157,8 +157,7 @@ impl Complete {
                             ui.scroll_to_rect(rect, None);
                         }
                         if row(ui, rect, entry, is_chosen, is_touch, colors) {
-                            let edit = Edit::Complete(entry.name);
-                            command = Some(Command::Act(Action::Edit(edit)));
+                            command = Some(Command::Act(Action::Edit(entry.edit())));
                         }
                     }
                     command
@@ -181,13 +180,13 @@ fn row(
 ) -> bool {
     let title = match &entry.value {
         Some(value) => format!("{} = {}", entry.name, display::shown_as(value)),
-        None if entry.forms.is_empty() => entry.name.into(),
+        None if entry.forms.is_empty() => entry.name.to_string(),
         None => entry.forms.join(", "),
     };
     let name = format!("{title}: {}", entry.help);
     // The line keeps the focus.
     let button = Button::new(Label::Text(""), &name).without_focus();
-    let button = button.id(entry.name).marked(is_chosen);
+    let button = button.id(&entry.name).marked(is_chosen);
     let response = button.show(ui, rect, colors);
     let inside = rect.shrink2(vec2(SIDE, 0.0));
     // The texts of all entries end at the same place.
@@ -205,7 +204,7 @@ fn row(
     let width = end - inside.left();
     let left = cut(ui, title, 14.0, colors.text, 0.65 * width);
     let right = width - left.size().x - 10.0;
-    let help = cut(ui, entry.help.into(), 13.0, colors.dim, right);
+    let help = cut(ui, display::shown_as(&entry.help), 13.0, colors.dim, right);
     let left_at = Align2::LEFT_CENTER.align_size_within_rect(left.size(), inside);
     let help_at = Align2::RIGHT_CENTER.align_size_within_rect(help.size(), inside.with_max_x(end));
     ui.painter().galley(left_at.min, left, colors.text);

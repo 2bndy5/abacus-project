@@ -196,6 +196,9 @@ impl Command {
             Self::Act(
                 Action::Edit(_)
                 | Action::Equals
+                | Action::EqualsSign
+                | Action::UseName(_)
+                | Action::ForgetName(_)
                 | Action::Angle(_)
                 | Action::Memory(_)
                 | Action::Recall(_)
@@ -625,7 +628,10 @@ impl App {
                 if ends_typing(&action) {
                     self.set_field(ctx, None);
                 }
-                if matches!(action, Action::Edit(Edit::Complete(_))) {
+                if matches!(
+                    action,
+                    Action::Edit(Edit::Complete(_) | Edit::CompleteOwn { .. })
+                ) {
                     display::end_composition(ctx);
                 }
                 let view = &mut self.view;
@@ -636,7 +642,7 @@ impl App {
                 self.act(ctx, action);
             }
             Command::Accept => match view.complete.accepted(&self.session) {
-                Some(name) => self.follow(ctx, Command::Act(Action::Edit(Edit::Complete(name)))),
+                Some(edit) => self.follow(ctx, Command::Act(Action::Edit(edit))),
                 None => ctx.memory_mut(|memory| memory.move_focus(FocusDirection::Next)),
             },
             Command::Choose { is_next } => {
@@ -1196,7 +1202,7 @@ fn typed(text: &str, mode: Mode) -> Command {
         return Command::Act(Action::Edit(Edit::Insert(text.into())));
     }
     Command::Act(match text {
-        "=" if mode != Mode::Graphing => Action::Equals,
+        "=" if mode != Mode::Graphing => Action::EqualsSign,
         "@" if mode != Mode::Programmer => Action::Edit(Edit::Call("√")),
         "(" => Action::Edit(Edit::Open),
         // The REPL explains one without a partner.

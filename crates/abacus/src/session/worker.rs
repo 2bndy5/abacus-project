@@ -49,6 +49,7 @@ impl Work for Job {
                 span: None,
             }),
             converted: None,
+            defined: None,
         })
     }
 }

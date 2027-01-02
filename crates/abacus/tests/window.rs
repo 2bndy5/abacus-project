@@ -5462,8 +5462,8 @@ fn the_list_needs_room() {
     for _ in 1..count {
         press(&mut window, Key::ArrowDown);
     }
-    let last = window.state().session().suggestions()[count - 1].name;
-    assert_eq!(chosen(&window).as_deref(), Some(last));
+    let last = window.state().session().suggestions()[count - 1].name.to_string();
+    assert_eq!(chosen(&window), Some(last.clone()));
     let row = window.get_by_label_contains(&format!("{last}(x): ")).rect();
     let input = window.get_by_label("Calculation").rect();
     assert!(row.bottom() <= input.top() + 1.0, "{row} {input}");
