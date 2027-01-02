@@ -148,7 +148,8 @@ impl fmt::Display for ErrorKind {
                 found,
             } => write!(f, "`{function}` takes {expected} argument(s), not {found}"),
             Self::WrongDigit { digit, radix } => {
-                write!(f, "`{digit}` is not a {} digit", radix.adjective())
+                let article = if *radix == Radix::Octal { "an" } else { "a" };
+                write!(f, "`{digit}` is not {article} {} digit", radix.adjective())
             }
             Self::NotWhole(radix) => {
                 write!(f, "only whole numbers can be {}", radix.adjective())
@@ -197,6 +198,13 @@ mod tests {
             Error::new(ErrorKind::TooLarge).to_string(),
             "result is too large"
         );
+    }
+
+    #[test]
+    fn digits_of_a_base_have_the_right_article() {
+        let message = |radix| ErrorKind::WrongDigit { digit: '9', radix }.to_string();
+        assert_eq!(message(Radix::Octal), "`9` is not an octal digit");
+        assert_eq!(message(Radix::Hex), "`9` is not a hex digit");
     }
 
     #[test]
