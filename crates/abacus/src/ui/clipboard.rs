@@ -2,14 +2,14 @@
 
 use eframe::egui::Context;
 
-/// Copies a text.
-pub fn copy(ctx: &Context, text: String) {
+/// Copies a text. Returns whether that worked, as far as the system tells at once.
+pub fn copy(ctx: &Context, text: String) -> bool {
     #[cfg(target_arch = "wasm32")]
     if web::clipboard().is_none() {
-        web::copy(text);
-        return;
+        return web::copy(text);
     }
     ctx.copy_text(text);
+    true
 }
 
 /// Whether the app may ask for what was copied.
@@ -56,14 +56,14 @@ mod web {
     }
 
     /// Copies as older pages do, which also works without a secure connection.
-    pub fn copy(text: String) {
+    pub fn copy(text: String) -> bool {
         let Some(window) = web_sys::window() else {
-            return;
+            return false;
         };
         let document = window.document();
         let document = document.and_then(|page| page.dyn_into::<web_sys::HtmlDocument>().ok());
         let Some(document) = document else {
-            return;
+            return false;
         };
         let answer = Closure::<dyn FnMut(_)>::new(move |event: web_sys::ClipboardEvent| {
             if let Some(data) = event.clipboard_data() {
@@ -75,8 +75,9 @@ mod web {
         });
         let listener = answer.as_ref().unchecked_ref();
         let _ = window.add_event_listener_with_callback_and_bool("copy", listener, true);
-        let _ = document.exec_command("copy");
+        let is_copied = document.exec_command("copy").unwrap_or_default();
         let _ = window.remove_event_listener_with_callback_and_bool("copy", listener, true);
+        is_copied
     }
 
     /// Whether the page may read the clipboard. Older browsers cannot.
