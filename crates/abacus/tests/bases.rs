@@ -506,3 +506,18 @@ fn copied_answers_of_programmer_mode_keep_their_value() {
         assert_eq!(keys.last(), format!("{text} → {value}"));
     }
 }
+
+#[test]
+fn unfinished_lines_show_nothing_wrong() {
+    for (line, preview) in [
+        ("hex(", ""),
+        ("hex(F", "15"),
+        ("0xF", "15"),
+        ("1000 to hex", "1000"),
+    ] {
+        assert_eq!(repl(line).preview(), preview, "{line}");
+    }
+    let mut keys = repl("sin(hex(");
+    keys.act(Action::Edit(Close)).act(Action::Edit(Close));
+    assert_eq!(keys.line(), "sin(hex())");
+}

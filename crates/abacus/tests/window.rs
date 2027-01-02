@@ -5024,6 +5024,20 @@ fn pictures_of_the_repl() {
     all.extend_harness(&mut window);
 }
 
+#[test]
+fn pictures_of_bases() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = with_word(window_with((360.0, 560.0), theme));
+        type_in(&mut window, "hex(FF)+1=");
+        type_in(&mut window, "0xFF+1=");
+        type_in(&mut window, "1000 to hex=");
+        type_in(&mut window, "0b101*2");
+        window.snapshot(format!("repl-bases-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
 fn repl_lines(window: &Window) -> Vec<String> {
     let pairs = window.state().session().pairs().into_iter();
     pairs.map(|(_, entry)| entry.line().into()).collect()
