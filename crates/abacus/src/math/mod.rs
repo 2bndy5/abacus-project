@@ -266,6 +266,7 @@ impl Drawing<'_> {
             TypedView::Factorial(inner) => self.followed_by(inner, "!", size),
             TypedView::Percent(inner) => self.followed_by(inner, "%", size),
             TypedView::Call(function, args) => self.call(*function, args, size),
+            TypedView::Apply(name, args) => self.named(name, args, size),
         }
     }
 
@@ -436,20 +437,23 @@ impl Drawing<'_> {
             (Builtin::Abs, _) => square(false, false),
             (Builtin::Floor, _) => square(false, true),
             (Builtin::Ceil, _) => square(true, false),
-            _ => {
-                let mut inner = Part::default();
-                for (index, arg) in args.iter().enumerate() {
-                    if index > 0 {
-                        inner.push(self.text(",", size));
-                        inner.space(SPACE * size);
-                    }
-                    inner.push(self.draw(arg, size));
-                }
-                let mut part = self.text(function.name(), size);
-                part.push(self.brackets(inner, size));
-                part
-            }
+            _ => self.named(function.name(), args, size),
         }
+    }
+
+    /// Draws a function as its name and brackets.
+    fn named(&self, name: &str, args: &[Typed], size: f32) -> Part {
+        let mut inner = Part::default();
+        for (index, arg) in args.iter().enumerate() {
+            if index > 0 {
+                inner.push(self.text(",", size));
+                inner.space(SPACE * size);
+            }
+            inner.push(self.draw(arg, size));
+        }
+        let mut part = self.text(name, size);
+        part.push(self.brackets(inner, size));
+        part
     }
 
     fn brackets(&self, inner: Part, size: f32) -> Part {

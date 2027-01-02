@@ -31,6 +31,10 @@ fn shape(typed: &Typed) -> String {
             }));
             join(parts)
         }
+        TypedView::Apply(name, args) => {
+            let parts = args.iter().map(shape);
+            join([name.clone()].into_iter().chain(parts).collect())
+        }
         TypedView::Call(function, args) => {
             let mut parts = vec![function.name().to_string()];
             parts.extend(args.iter().map(shape));

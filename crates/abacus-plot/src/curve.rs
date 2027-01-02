@@ -328,7 +328,9 @@ fn names<'a>(typed: &'a Typed, found: &mut Vec<(&'a str, Range<usize>)>) {
             names(a, found);
             names(b, found);
         }
-        TypedView::Call(_, args) => args.iter().for_each(|arg| names(arg, found)),
+        TypedView::Call(_, args) | TypedView::Apply(_, args) => {
+            args.iter().for_each(|arg| names(arg, found))
+        }
     }
 }
 

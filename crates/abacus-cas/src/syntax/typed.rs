@@ -27,6 +27,11 @@ impl Typed {
         self.span.clone()
     }
 
+    /// How many levels it has.
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
+    }
+
     /// Whether it has a `%`, or a number with a decimal point or exponent. Either suggests that a
     /// decimal answer is wanted.
     pub fn has_decimal(&self) -> bool {
@@ -59,6 +64,8 @@ pub enum TypedView {
     Percent(Box<Typed>),
     /// A function and its arguments.
     Call(Builtin, Vec<Typed>),
+    /// A function that is not built in, and its arguments.
+    Apply(String, Vec<Typed>),
 }
 
 /// Whether a term is added or subtracted.
