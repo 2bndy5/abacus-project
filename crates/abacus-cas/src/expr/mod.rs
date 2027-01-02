@@ -25,7 +25,7 @@ mod sum;
 pub use function::Head;
 
 use crate::{
-    Constant, Error, ErrorKind, Limits, Rational,
+    Constant, Error, ErrorKind, Limits, Radix, Rational,
     shared::Shared,
     syntax::{Builtin, is_name},
 };
@@ -105,11 +105,12 @@ impl Expr {
     /// # Errors
     ///
     /// When `name` is not a letter followed by letters, digits or `_`, or is already the name of
-    /// a function or constant.
+    /// a function, constant or base.
     pub fn variable(name: &str) -> Result<Self, Error> {
         if !is_name(name)
             || Builtin::from_name(name).is_some()
             || Constant::from_name(name).is_some()
+            || Radix::ALL.iter().any(|radix| radix.name() == name)
         {
             return Err(ErrorKind::Syntax("not a valid variable name").into());
         }
