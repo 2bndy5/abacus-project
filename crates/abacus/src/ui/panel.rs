@@ -1,7 +1,8 @@
-//! The lists of finished lines and stored values.
+//! The lists of finished lines, stored values and names of the user.
 
+use super::complete::cut;
 use super::keypad::{Button, Label, cell};
-use super::{Command, display, fonts, theme::Colors, words};
+use super::{Command, display, fonts, square, theme::Colors, words};
 use crate::session::{Action, Answer, Entry, ExactEntry, MemoryKey, Mode, Note, Session};
 use abacus_icons::icons;
 use eframe::egui::{Align2, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
@@ -14,6 +15,27 @@ pub enum Panel {
     History,
     /// The stored values.
     Memory,
+    /// The variables and functions of the user.
+    Names,
+}
+
+/// The lists that a mode has, with their names.
+fn lists(mode: Mode) -> &'static [(&'static str, Panel)] {
+    let all = &[
+        ("History", Panel::History),
+        ("Memory", Panel::Memory),
+        ("Names", Panel::Names),
+    ];
+    match mode {
+        Mode::Programmer => &all[..2],
+        _ => all,
+    }
+}
+
+/// The list that is shown in a mode, if `chosen` was the last one.
+fn shown_in(mode: Mode, chosen: Panel) -> Panel {
+    let is_there = lists(mode).iter().any(|(_, panel)| *panel == chosen);
+    if is_there { chosen } else { Panel::default() }
 }
 
 /// Draws a list. Returns what was pressed.
@@ -24,6 +46,7 @@ pub fn show(
     session: &Session,
     colors: &Colors,
 ) -> Option<Command> {
+    let panel = shown_in(session.mode(), panel);
     let (count, height, nothing) = match panel {
         Panel::History => (session.history().len(), 74.0, "There is no history yet"),
         Panel::Memory => (
@@ -35,6 +58,7 @@ pub fn show(
             82.0,
             "There is nothing in the memory",
         ),
+        Panel::Names => (session.own().len(), 44.0, "There are no names yet"),
     };
     if count == 0 {
         let place = rect.left_top() + vec2(12.0, 14.0);
@@ -63,6 +87,7 @@ pub fn show(
                 // The newest comes first.
                 Panel::History => entry(ui, place, session, count - 1 - row, colors),
                 Panel::Memory => value(ui, place, session, row, colors),
+                Panel::Names => name(ui, place, session, row, colors),
             });
             command = pressed.inner.or(command.take());
         }
@@ -111,10 +136,11 @@ fn entry(
             }
         }
     };
+    let name = display::finished(&line, &answer);
     let name = if tag.is_empty() {
-        format!("{line} = {answer}")
+        name
     } else {
-        format!("{line} = {answer}, {tag}")
+        format!("{name}, {tag}")
     };
     let mut command = None;
     if Button::new(Label::Text(""), &name)
@@ -221,13 +247,56 @@ fn value(
     command
 }
 
-/// Draws the names of both lists. Returns which was pressed.
-pub fn tabs(ui: &mut Ui, rect: Rect, chosen: Panel, colors: &Colors) -> Option<Command> {
+/// Draws a name of the user with what it stands for.
+fn name(
+    ui: &mut Ui,
+    rect: Rect,
+    session: &Session,
+    index: usize,
+    colors: &Colors,
+) -> Option<Command> {
+    let own = session.own().get(index)?;
+    let (form, text) = (own.form(), display::shown_as(&own.text()));
     let mut command = None;
-    let tabs = [("History", Panel::History), ("Memory", Panel::Memory)];
-    for (column, (name, panel)) in tabs.into_iter().enumerate() {
-        let place = Rect::from_min_size(rect.min, vec2(180.0, rect.height()));
-        let place = cell(place, 2, 1, column, 0);
+    let label = format!("Type {form}, {text}");
+    let row = Button::new(Label::Text(""), &label).show(ui, rect, colors);
+    if row.clicked() {
+        command = Some(Command::Act(Action::UseName(own.name.clone())));
+    }
+    let delete = square(pos2(rect.right() - 36.0, rect.center().y));
+    let inside = rect.with_min_x(rect.left() + 12.0);
+    let inside = inside.with_max_x(delete.left() - 6.0);
+    let written = cut(
+        ui,
+        format!("{form} = {text}"),
+        15.0,
+        colors.text,
+        inside.width(),
+    );
+    let place = Align2::LEFT_CENTER.align_size_within_rect(written.size(), inside);
+    ui.painter().galley(place.min, written, colors.text);
+    let label = format!("Delete {form}");
+    let button = Button::new(Label::Icon(icons::DELETE), &label).size(12.0);
+    if button.show(ui, delete, colors).clicked() {
+        command = Some(Command::Act(Action::ForgetName(own.name.clone())));
+    }
+    command
+}
+
+/// Draws the names of the lists that a mode has. Returns which was pressed.
+pub fn tabs(
+    ui: &mut Ui,
+    rect: Rect,
+    chosen: Panel,
+    mode: Mode,
+    colors: &Colors,
+) -> Option<Command> {
+    let mut command = None;
+    let (tabs, chosen) = (lists(mode), shown_in(mode, chosen));
+    for (column, (name, panel)) in tabs.iter().copied().enumerate() {
+        let width = (90.0 * tabs.len() as f32).min(rect.width());
+        let place = Rect::from_min_size(rect.min, vec2(width, rect.height()));
+        let place = cell(place, tabs.len(), 1, column, 0);
         let response = Button::new(Label::Text(""), name).show(ui, place, colors);
         let is_chosen = chosen == panel;
         let color = if is_chosen { colors.text } else { colors.dim };

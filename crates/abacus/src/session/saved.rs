@@ -1,10 +1,11 @@
 //! What is kept between runs, as text.
 
 use super::{
-    Answer, Base, DecimalText, Entry, Exact, ExactEntry, Graph, Kind, Known, Mode, Pair, Plane,
-    Quantity, RatesFrom, Session, Settings, Size, Source, Value, WordEntry,
+    Answer, Base, DecimalText, Entry, Exact, ExactEntry, Graph, Kind, Known, Meaning, Mode, Own,
+    Pair, Plane, Quantity, RatesFrom, Session, Settings, Size, Source, Value, WordEntry,
     answer::written,
     memory::Stored,
+    names,
     rates::{read_day, write_day},
 };
 use abacus_cas::{AngleUnit, Expr, Limits, parse};
@@ -14,8 +15,8 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 /// Raised when an older Abacus could misread the file. The first version had no programmer mode, the
 /// second no converter, the third no graph, the fourth no TI calculator, the fifth no dates,
 /// the sixth no currencies, the seventh no HP calculator, the eighth no LCD setting, the ninth no
-/// pages of the wide TI models, and the tenth no REPL.
-const VERSION: u32 = 11;
+/// pages of the wide TI models, the tenth no REPL, and the eleventh no names of the user.
+const VERSION: u32 = 12;
 
 /// Taking factors out of a root is by far the slowest step. In a saved value, this was done.
 const ALREADY_TIDY: Limits = Limits {
@@ -37,6 +38,7 @@ struct File {
     word_numbers: Vec<u32>,
     units: SavedUnits,
     graph: SavedGraph,
+    names: Vec<SavedName>,
 }
 
 /// A part of a file as text, so that one that cannot be read does not cost the others.
@@ -68,6 +70,8 @@ struct Parts {
     units: Part,
     #[serde(deserialize_with = "present")]
     graph: Part,
+    #[serde(deserialize_with = "present")]
+    names: Part,
 }
 
 /// Reads a part that is there. The file does not say `Some`.
@@ -192,6 +196,20 @@ struct SavedEntry {
     /// The day of its exchange rates, and where they are from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rates: Option<(String, Source)>,
+}
+
+/// A name of the user.
+#[derive(Serialize, Deserialize)]
+enum SavedName {
+    Value {
+        name: String,
+        answer: SavedAnswer,
+    },
+    Function {
+        name: String,
+        parameters: Vec<String>,
+        body: String,
+    },
 }
 
 /// Exact values are saved the way the library writes them, with angles in radians.
@@ -451,6 +469,36 @@ impl SavedAnswer {
     }
 }
 
+impl SavedName {
+    fn new(own: &Own) -> Self {
+        let name = own.name.clone();
+        match &own.meaning {
+            Meaning::Value(answer) => Self::Value {
+                name,
+                answer: SavedAnswer::new(answer),
+            },
+            Meaning::Function { parameters, body } => Self::Function {
+                name,
+                parameters: parameters.clone(),
+                body: body.clone(),
+            },
+        }
+    }
+
+    /// A name that the user could have given.
+    fn read(self) -> Option<Own> {
+        let (name, meaning) = match self {
+            Self::Value { name, answer } => (name, Meaning::Value(answer.read()?)),
+            Self::Function {
+                name,
+                parameters,
+                body,
+            } => (name, Meaning::Function { parameters, body }),
+        };
+        Some(Own { name, meaning }).filter(names::can_be)
+    }
+}
+
 impl SavedEntry {
     fn new(entry: &ExactEntry) -> Self {
         let known = entry.known.iter();
@@ -518,6 +566,7 @@ impl Session {
                 pairs: self.units.pairs.map(SavedPair::new).into(),
             },
             graph: SavedGraph::new(&self.graph),
+            names: self.own.iter().map(SavedName::new).collect(),
         };
         ron::to_string(&file).unwrap_or_default()
     }
@@ -548,6 +597,8 @@ impl Session {
             entry.into_rust::<SavedLine>().ok()?.read()
         });
         let latest = history.iter().rev().find_map(|entry| match entry {
+            // A formula is no answer to go on from.
+            Entry::Exact(entry) if names::defines_function(&entry.line) => None,
             Entry::Exact(entry) => Some(entry.answer.value()),
             Entry::Word(_) => None,
         });
@@ -559,6 +610,15 @@ impl Session {
             answer.into_rust::<SavedAnswer>().ok()?.read()
         });
         let numbers = reader.newer_part(parts.memory_numbers);
+        let mut own: Vec<Own> = Vec::new();
+        if parts.names.is_some() {
+            for one in reader.list(parts.names, |name| {
+                name.into_rust::<SavedName>().ok()?.read()
+            }) {
+                let is_new = own.iter().all(|other| other.name != one.name);
+                own.extend(reader.note(is_new.then_some(one)));
+            }
+        }
         let angle = reader
             .part(parts.angle)
             .map_or(AngleUnit::Degrees, Unit::into);
@@ -569,6 +629,7 @@ impl Session {
             history,
             memory: Stored::new(memory, numbers),
             latest,
+            own,
             graph: reader.newer_part::<SavedGraph>(parts.graph).read(),
             ..Self::default()
         };

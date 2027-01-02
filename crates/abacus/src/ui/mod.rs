@@ -114,6 +114,8 @@ pub enum Command {
     Bits(bool),
     /// Opens a list, or closes it if it covers the keys.
     Open(Panel),
+    /// Shows the names of the user in place of the lines of the REPL, or hides them.
+    Names,
     /// Opens the settings.
     Settings,
     /// Opens the about page.
@@ -250,6 +252,8 @@ struct View {
     panel: Panel,
     /// Whether the list covers the keys.
     is_open: bool,
+    /// Whether the REPL shows the names of the user.
+    has_names: bool,
     is_settings: bool,
     is_about: bool,
     /// What to go back to after mini mode, while it is on.
@@ -639,6 +643,16 @@ impl App {
                 if let Action::Recall(_) | Action::Memory(MemoryKey::Recall(_)) = action {
                     view.is_open = false;
                 }
+                if let Action::UseName(_) = action {
+                    view.has_names = false;
+                }
+                if view.before.is_none()
+                    && self.session.mode() == Mode::Repl
+                    && matches!(action, Action::UseName(_) | Action::ForgetName(_))
+                {
+                    // Typing goes on.
+                    ctx.memory_mut(|memory| memory.request_focus(display::line_id()));
+                }
                 self.act(ctx, action);
             }
             Command::Accept => match view.complete.accepted(&self.session) {
@@ -769,6 +783,7 @@ impl App {
                 view.is_open = !view.is_wide && !(view.is_open && view.panel == panel);
                 view.panel = panel;
             }
+            Command::Names => view.has_names ^= true,
             Command::Settings => {
                 (view.is_settings, view.is_about) = (true, false);
             }
@@ -777,7 +792,7 @@ impl App {
             }
             Command::Close if view.is_settings => view.is_settings = false,
             Command::Close if view.is_about => view.is_about = false,
-            Command::Close => view.is_open = false,
+            Command::Close => (view.is_open, view.has_names) = (false, false),
             Command::Mini => {
                 self.set_field(ctx, None);
                 let view = &mut self.view;
@@ -905,7 +920,7 @@ impl App {
         let is_on_graph = focused == Some(graph::id());
         let view = *self.session.graph().view();
         let is_menu = Popup::is_any_open(ctx);
-        let is_covered = is_settings || self.view.is_open;
+        let is_covered = is_settings || self.view.is_open || self.view.has_names;
         let mode = self.session.mode();
         let has_list = mode == Mode::Repl && self.view.complete.is_open();
         // The text field keeps this key from moving the focus.
@@ -1502,6 +1517,10 @@ impl App {
             self.view.repl.leave();
             self.view.complete.leave();
         }
+        // The button that closes it is gone in all of these.
+        self.view.has_names &= self.session.mode() == Mode::Repl
+            && self.view.before.is_none()
+            && !self.session.own().is_empty();
         if self.view.is_about {
             let (header, below) = rect.split_top_bottom_at_y(rect.top() + 40.0);
             let back = Button::new(Label::Icon(icons::BACK), "Back");
@@ -1603,7 +1622,13 @@ impl App {
             rect = left;
             let right = right.with_min_x(right.left() + 8.0);
             let (tabs, list) = right.split_top_bottom_at_y(right.top() + 40.0);
-            commands.extend(panel::tabs(ui, tabs, self.view.panel, colors));
+            commands.extend(panel::tabs(
+                ui,
+                tabs,
+                self.view.panel,
+                self.session.mode(),
+                colors,
+            ));
             commands.extend(panel::show(
                 ui,
                 list,
@@ -1734,12 +1759,12 @@ impl App {
         let (rest, below) = rect.split_top_bottom_at_y(rect.bottom() - height);
         let (list, line) = rest.split_top_bottom_at_y(rest.bottom() - LINE);
         let edge = Stroke::new(1.0, colors.edge);
-        commands.extend((self.view.repl).list(
-            ui,
-            list.with_max_y((list.bottom() - 6.0).max(list.top())),
-            &self.session,
-            colors,
-        ));
+        let lines = list.with_max_y((list.bottom() - 6.0).max(list.top()));
+        commands.extend(if self.view.has_names {
+            panel::show(ui, lines, Panel::Names, &self.session, colors)
+        } else {
+            self.view.repl.list(ui, lines, &self.session, colors)
+        });
         ui.painter().hline(rect.x_range(), list.bottom(), edge);
         let prompt = line.left_center() + vec2(12.0, 0.0);
         let font = fonts::semibold(20.0);
@@ -2040,6 +2065,18 @@ impl App {
         } else if !self.view.is_untitled {
             if mode == Mode::Repl {
                 command = self.repl_angle(ui, next(), colors).or(command);
+                if !self.session.own().is_empty() {
+                    // The angle unit needs more room than an icon.
+                    let place = next().translate(vec2(-16.0, 0.0));
+                    let is_on = self.view.has_names;
+                    if is_on {
+                        ui.painter().rect_filled(place, 4.0, colors.flat[1]);
+                    }
+                    let button = Button::new(Label::Text("x="), "Names").size(15.0);
+                    if button.marked(is_on).show(ui, place, colors).clicked() {
+                        command = Some(Command::Names);
+                    }
+                }
             }
             title(ui, rect, mode_name(mode), colors);
         }

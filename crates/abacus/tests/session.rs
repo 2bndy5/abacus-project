@@ -992,7 +992,7 @@ fn everything_comes_back_after_a_restart() {
 fn damaged_files_give_a_working_calculator() {
     let text = used().0.to_text();
     let half: String = text.chars().take(text.len() / 2).collect();
-    let newer = text.replacen("version:11", "version:1099", 1);
+    let newer = text.replacen("version:12", "version:1099", 1);
     assert_ne!(newer, text);
     for damaged in ["", "(", "\0\u{1}é", &half] {
         let mut session = Keys(Session::from_text(damaged));
@@ -1279,8 +1279,8 @@ fn one_unreadable_part_does_not_cost_the_others() {
         ("digits:20", "digits:\"many\"", [false, false]),
         ("theme:", "theme:Pink,old:", [false, false]),
         ("mode:", "mode:Nothing,old:", [false, false]),
-        ("version:11", "version:1099", [false, false]),
-        ("version:11", "version:\"four\"", [false, false]),
+        ("version:12", "version:1099", [false, false]),
+        ("version:12", "version:\"four\"", [false, false]),
         ("history:[", "history:7,old:[", [true, false]),
         ("memory:[", "memory:(),old:[", [false, true]),
         ("graph:(", "graph:5,old:(", [false, false]),

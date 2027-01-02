@@ -371,6 +371,14 @@ pub fn main_name(answer: &Answer) -> String {
     main.map(|form| name(answer, &form)).unwrap_or_default()
 }
 
+/// What a finished line is called. `a=5` says its answer already.
+pub fn finished(line: &str, answer: &str) -> String {
+    match line.split_once('=') {
+        Some((_, value)) if value.trim() == answer => line.into(),
+        _ => format!("{line} = {answer}"),
+    }
+}
+
 /// Draws the main form of an answer in a list. If it is too long, a shorter decimal stands for it.
 /// Without a decimal, what does not fit is cut off.
 pub fn in_list(ui: &Ui, place: Rect, answer: &Answer, color: Color32) {

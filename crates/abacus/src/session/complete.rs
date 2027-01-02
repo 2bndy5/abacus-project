@@ -73,12 +73,8 @@ pub(super) fn suggestions(
     });
     let own = own.iter().map(|own| {
         let (forms, value, help) = match &own.meaning {
-            Meaning::Value(answer) => (
-                Vec::new(),
-                Some(answer.marked_text()),
-                "Your variable".into(),
-            ),
-            Meaning::Function { body, .. } => (vec![own.form().into()], None, body.clone().into()),
+            Meaning::Value(_) => (Vec::new(), Some(own.text()), "Your variable".into()),
+            Meaning::Function { .. } => (vec![own.form().into()], None, own.text().into()),
         };
         Suggestion {
             name: own.name.clone().into(),

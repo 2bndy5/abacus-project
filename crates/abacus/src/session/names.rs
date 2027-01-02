@@ -2,6 +2,7 @@
 
 use super::line::{self, Kind, Line};
 use super::{Answer, Mistake};
+use abacus_cas::{ErrorKind, Limits, parse};
 use std::ops::Range;
 
 /// A name that the user gave, and what it stands for.
@@ -35,6 +36,14 @@ impl Own {
             Meaning::Function { parameters, .. } => {
                 format!("{}({})", self.name, parameters.join(", "))
             }
+        }
+    }
+
+    /// What it stands for, as text that can be typed. A value has `…` if it was rounded.
+    pub fn text(&self) -> String {
+        match &self.meaning {
+            Meaning::Value(answer) => answer.marked_text(),
+            Meaning::Function { body, .. } => body.clone(),
         }
     }
 
@@ -145,6 +154,28 @@ pub(super) fn is_taken(name: &str) -> bool {
 /// Whether a line defines a function. Its answer is a formula then.
 pub(super) fn defines_function(line: &str) -> bool {
     matches!(definition(line), Some(Ok(definition)) if definition.parameters.is_some())
+}
+
+/// Whether the user could have given a name this meaning, maybe with others that are gone by now.
+pub(super) fn can_be(own: &Own) -> bool {
+    let form = own.form();
+    let is_form = left_side(&form).is_ok_and(|(name, parameters)| match &own.meaning {
+        Meaning::Value(_) => name == own.name && parameters.is_none(),
+        Meaning::Function {
+            parameters: ours, ..
+        } => name == own.name && parameters.as_ref() == Some(ours),
+    });
+    let Meaning::Function { parameters, body } = &own.meaning else {
+        return is_form;
+    };
+    let needs = mentioned(body, parameters);
+    let is_of_others = !needs.iter().any(|(name, _)| is_of_line(name));
+    // Only what it means may depend on the other names.
+    let is_readable = match parse(body, &Limits::DEFAULT) {
+        Ok(_) => true,
+        Err(error) => matches!(error.kind(), ErrorKind::UnknownFunction(_)),
+    };
+    is_form && is_of_others && is_readable
 }
 
 /// Whether `=` after the line would define something. `f(a)` asks for a value if it has one.

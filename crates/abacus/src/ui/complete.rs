@@ -204,7 +204,12 @@ fn row(
     let width = end - inside.left();
     let left = cut(ui, title, 14.0, colors.text, 0.65 * width);
     let right = width - left.size().x - 10.0;
-    let help = cut(ui, display::shown_as(&entry.help), 13.0, colors.dim, right);
+    let help = match entry.edit() {
+        // It is a formula.
+        Edit::CompleteOwn { .. } => display::shown_as(&entry.help),
+        _ => entry.help.to_string(),
+    };
+    let help = cut(ui, help, 13.0, colors.dim, right);
     let left_at = Align2::LEFT_CENTER.align_size_within_rect(left.size(), inside);
     let help_at = Align2::RIGHT_CENTER.align_size_within_rect(help.size(), inside.with_max_x(end));
     ui.painter().galley(left_at.min, left, colors.text);
@@ -213,7 +218,7 @@ fn row(
 }
 
 /// A text in one row, which ends with `…` where the room does.
-fn cut(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
+pub fn cut(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::simple_singleline(text, fonts::text(size), color);
     job.wrap.max_width = width.max(0.0);
     job.wrap.max_rows = 1;

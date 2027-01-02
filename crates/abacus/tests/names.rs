@@ -517,7 +517,102 @@ fn own_names_are_completed() {
         let edit = keys.0.suggestions()[0].edit();
         keys.act(Action::Edit(edit));
         assert_eq!(keys.line(), after, "{before}");
-        let times = usize::from(before == "ra|(2)") * "×".len();
-        assert_eq!(keys.0.line().selection().1, cursor + times, "{before}");
+        assert_eq!(keys.0.line().selection().1, cursor, "{before}");
     }
+}
+
+#[test]
+fn names_survive_a_restart() {
+    let keys = repl("a=1÷3\nr(x)=0.5x\nf(x, y)=a×x+r(y)\n7\ng(x)=√(x\n");
+    let text = keys.0.to_text();
+    let (session, is_whole) = Session::read(&text);
+    assert!(is_whole);
+    assert_eq!(session.own(), keys.0.own());
+    assert_eq!(session.to_text(), text);
+    let mut keys = Keys(session);
+    keys.type_in("f(3,4)\n");
+    assert_eq!(keys.last(), "f(3,4) → 3");
+}
+
+#[test]
+fn ans_after_a_restart_is_no_formula() {
+    let keys = repl("7\nf(x)=x+1\n");
+    let mut keys = Keys(Session::from_text(&keys.0.to_text()));
+    keys.type_in("+1\n");
+    assert_eq!(keys.last(), "ans+1 → 8");
+}
+
+#[test]
+fn a_finished_line_keeps_its_values_after_a_restart() {
+    let keys = repl("a=5\na÷3\n");
+    let mut keys = Keys(Session::from_text(&keys.0.to_text()));
+    keys.act(Action::ForgetName("a".into()));
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(keys.line(), "a÷3");
+    keys.act(Action::Change(Settings {
+        digits: 8,
+        ..Settings::default()
+    }));
+    let Shown::Final(answer) = keys.0.shown() else {
+        panic!("{:?}", keys.0.shown())
+    };
+    assert_eq!(answer.decimal.as_ref().unwrap().text, "1.6666667");
+}
+
+#[test]
+fn damaged_names_cost_only_themselves() {
+    let keys = repl("a=5\nb=6\nf(x)=x+1\ng(x)=f(x)\n");
+    let text = keys.0.to_text();
+    for (old, new, left) in [
+        ("name:\"b\"", "name:\"sin\"", 3),
+        ("name:\"b\"", "name:\"a\"", 3),
+        ("name:\"b\"", "name:\"2b\"", 3),
+        ("name:\"b\"", "name:\"b=\"", 3),
+        ("name:\"b\"", "name:\"b(x)\"", 3),
+        ("name:\"b\"", "nome:\"b\"", 3),
+        ("body:\"x+1\"", "body:\"x+\"", 3),
+        ("body:\"x+1\"", "body:\"ans\"", 3),
+        ("body:\"x+1\"", "body:\"\"", 3),
+        (
+            "parameters:[\"x\"],body:\"x+1\"",
+            "parameters:[],body:\"1\"",
+            3,
+        ),
+        (
+            "parameters:[\"x\"],body:\"x+1\"",
+            "parameters:[\"x\",\"x\"],body:\"x\"",
+            3,
+        ),
+    ] {
+        let damaged = text.replacen(old, new, 1);
+        assert_ne!(damaged, text, "{old}");
+        let (session, is_whole) = Session::read(&damaged);
+        assert!(!is_whole, "{new}");
+        assert_eq!(session.own().len(), left, "{new}");
+        assert_eq!(session.history().len(), 4);
+    }
+    // One that uses something that is gone is fine.
+    let mut keys = keys;
+    keys.act(Action::ForgetName("f".into()));
+    let (session, is_whole) = Session::read(&keys.0.to_text());
+    assert!(is_whole);
+    assert_eq!(session.own().len(), 3);
+}
+
+#[test]
+fn files_of_the_twelfth_version_still_load() {
+    let text = include_str!("saved-12.ron");
+    let (session, is_whole) = Session::read(text);
+    assert!(is_whole && text.starts_with("(version:12,"));
+    let mut keys = Keys(session);
+    assert_eq!(
+        keys.names(),
+        ["hyp(x, y) = √(x^2+y^2)", "f(x) = a×x^2+1", "a = 5"]
+    );
+    assert_eq!(keys.pairs()[2], "f(3)+a → 51");
+    keys.type_in("hyp(3,4)+a\n");
+    assert_eq!(keys.last(), "hyp(3,4)+a → 10");
+
+    let (older, is_whole) = Session::read(include_str!("saved-11.ron"));
+    assert!(is_whole && older.own().is_empty());
 }

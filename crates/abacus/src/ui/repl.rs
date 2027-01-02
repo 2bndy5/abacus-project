@@ -284,7 +284,7 @@ fn menu(
 /// Draws a line and its answer.
 fn pair(ui: &mut Ui, rect: Rect, entry: &ExactEntry, is_chosen: bool, colors: &Colors) -> Response {
     let line = display::shown_as(&entry.line);
-    let name = format!("{line} = {}", display::main_name(&entry.answer));
+    let name = display::finished(&line, &display::main_name(&entry.answer));
     let response = Button::new(Label::Text(""), &name).show(ui, rect, colors);
     if is_chosen {
         mark(ui, rect, colors);
