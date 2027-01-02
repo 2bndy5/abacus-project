@@ -52,6 +52,8 @@ value:** `sin(x)^2 + cos(x)^2` is not equal to `1` until it is simplified.
   tan sec csc cot asin acos atan sinh cosh tanh asinh acosh atanh`.
 - `Builtin::ALL` and `Constant::ALL` list all names. `forms` says how a function is written, and `help`
   what a name means.
+- `parse_with` also reads functions that it is told about, such as `f(3)`. `tidy_using` takes their formulas and
+  calculates them with the arguments filled in, in the unit of angles of the input.
 - `root(x,n)` is `x^(1/n)`. The degree can be any number except 0, so `root(8,1/2)` is 64.
 
 ## Decimal results
@@ -66,6 +68,9 @@ value:** `sin(x)^2 + cos(x)^2` is not equal to `1` until it is simplified.
 `Limits` bounds the size of numbers and expressions, so that input such as `9^9^9^9` gives an error
 at once. Each limit applies to one step, so a long input with many hard steps can still take
 seconds. An app should calculate outside its drawing thread.
+
+Functions of your own that use each other count together: how deeply their formulas are nested, and how many parts of them
+are worked on. So one that uses itself gives an error too.
 
 To end a calculation that is no longer needed, set `should_stop` to a function that says so. It is asked often, and
 after a yes the result is the error `Stopped`.

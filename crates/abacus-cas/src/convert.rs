@@ -1,20 +1,46 @@
 //! Turning what was typed into a tidy expression.
 
 use crate::{
-    AngleUnit, Builtin, Constant, Error, Expr, Head, Limits, ProductOp, Rational, Settings, Sign,
-    Typed, TypedView, Undefined,
+    AngleUnit, Builtin, Constant, Error, ErrorKind, Expr, Head, Limits, Names, ProductOp, Rational,
+    Settings, Sign, Typed, TypedView, Undefined,
 };
 use alloc::{vec, vec::Vec};
+use core::cell::Cell;
 
 /// What tidying needs to know besides the expression.
 struct Context<'a> {
     settings: &'a Settings,
-    values: &'a [(&'a str, &'a Expr)],
+    names: &'a Names<'a>,
+    /// What the parameters of the function stand for, inside of one.
+    arguments: &'a [(&'a str, Expr)],
+    /// The depths of the input and of the functions around this.
+    depth: usize,
+    /// Whether this is a part of a function.
+    is_inside: bool,
+    /// How many of those were worked on.
+    visited: &'a Cell<usize>,
 }
 
 impl Context<'_> {
     fn limits(&self) -> &Limits {
         &self.settings.limits
+    }
+
+    fn value(&self, name: &str) -> Option<&Expr> {
+        let argument = self.arguments.iter().find(|(known, _)| *known == name);
+        let value = || self.names.values.iter().find(|(known, _)| *known == name);
+        argument
+            .map(|(_, value)| value)
+            .or_else(|| value().map(|(_, value)| *value))
+    }
+
+    /// Counts a part of a function. A short formula can use others many times.
+    fn count(&self) -> Result<(), Error> {
+        self.visited.set(self.visited.get() + 1);
+        if self.visited.get() > self.limits().nodes {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        self.limits().go_on()
     }
 }
 
@@ -38,19 +64,44 @@ impl Typed {
     ///
     /// As for [`Typed::tidy`].
     pub fn tidy_with(&self, settings: &Settings, values: &[(&str, &Expr)]) -> Result<Expr, Error> {
-        self.tidy_in(&Context { settings, values })
+        let names = Names {
+            values,
+            ..Names::default()
+        };
+        self.tidy_using(settings, &names)
+    }
+
+    /// Like [`Typed::tidy_with`], also with functions that are not built in.
+    ///
+    /// The places in an error are those of this text. If something inside of a function is wrong,
+    /// that is where the function is used.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Typed::tidy`]. Functions inside of each other count together for the limits, so one
+    /// that uses itself is too large.
+    pub fn tidy_using(&self, settings: &Settings, names: &Names<'_>) -> Result<Expr, Error> {
+        self.tidy_in(&Context {
+            settings,
+            names,
+            arguments: &[],
+            depth: self.depth(),
+            is_inside: false,
+            visited: &Cell::new(0),
+        })
     }
 
     fn tidy_in(&self, context: &Context<'_>) -> Result<Expr, Error> {
+        if context.is_inside {
+            context.count()?;
+        }
         let result = match self.view() {
             TypedView::Number(value) => Ok(Expr::number(value.clone())),
             TypedView::Constant(constant) => Ok(Expr::constant(*constant)),
-            TypedView::Variable(name) => {
-                match context.values.iter().find(|(known, _)| known == name) {
-                    Some((_, value)) => Ok((*value).clone()),
-                    None => Expr::variable(name),
-                }
-            }
+            TypedView::Variable(name) => match context.value(name) {
+                Some(value) => Ok(value.clone()),
+                None => Expr::variable(name),
+            },
             TypedView::Group(inner) => inner.tidy_in(context),
             TypedView::Negate(inner) => negate(inner, context),
             TypedView::Sum(terms) => sum(terms, context),
@@ -59,9 +110,43 @@ impl Typed {
             TypedView::Factorial(inner) => factorial(inner, context),
             TypedView::Percent(inner) => percent(inner, context),
             TypedView::Call(function, args) => call(*function, args, context),
+            TypedView::Apply(name, args) => apply(name, args, context),
         };
         result.map_err(|error| error.with_span(self.span()))
     }
+}
+
+/// Calculates a function that is not built in, with its arguments filled in.
+fn apply(name: &str, args: &[Typed], context: &Context<'_>) -> Result<Expr, Error> {
+    let function = context.names.functions.iter();
+    let function = function.copied().find(|(known, _)| *known == name);
+    let Some((_, function)) = function else {
+        return Err(ErrorKind::UnknownFunction(name.into()).into());
+    };
+    let parameters = function.parameters();
+    if parameters.len() != args.len() {
+        return Err(Error::new(ErrorKind::WrongCount {
+            function: name.into(),
+            expected: parameters.len(),
+            found: args.len(),
+        }));
+    }
+    let depth = context.depth + function.body().depth() + 1;
+    if depth > context.limits().depth {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let mut arguments = Vec::with_capacity(args.len());
+    for (parameter, arg) in parameters.iter().zip(args) {
+        arguments.push((parameter.as_str(), arg.tidy_in(context)?));
+    }
+    let inside = Context {
+        arguments: &arguments,
+        depth,
+        is_inside: true,
+        ..*context
+    };
+    // Its places are those of another text.
+    (function.body().tidy_in(&inside)).map_err(Error::without_span)
 }
 
 fn negate(inner: &Typed, context: &Context<'_>) -> Result<Expr, Error> {
