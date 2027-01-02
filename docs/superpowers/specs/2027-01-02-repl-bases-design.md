@@ -74,7 +74,7 @@ the [REPL](2026-12-31-repl-design.md).
 | `hex(G)`, `0xG` | `G is not a hex digit` |
 | `hex()` | `Digits are missing here` |
 | `hex(F.8)`, `0xF.8` | `Only whole numbers can be hex` |
-| `hex(ans)`, `hex(1+2)`, `hex(-5)`, also with a name of the user | `Only hex digits can stand here. To show an answer in hex, end the line with to hex` |
+| `hex(ans)`, `hex(rate)`, `hex(1+2)`, `hex(-5)`: a word with other letters, or a calculation | `Only hex digits can stand here. To show an answer in hex, end the line with to hex` |
 
 - `hex(e)` and `hex(add)` are numbers, 14 and 2781, since each letter is a digit. The answer shows that (call).
 - **Auto-complete** lists `hex(digits)`, `bin(digits)` and `oct(digits)`, with one line of help each. They go around a selection
@@ -128,7 +128,8 @@ the [REPL](2026-12-31-repl-design.md).
 ## How it works
 
 - `abacus-cas`: the lexer reads a whole `hex(FF)` or `0xFF` as one number, so the parser and everything after it stay as they
-  are. `Builtin` gets the three names, with their forms and help. The existing limit for the digits of a number holds.
+  are. The three names, with their forms and help, are a new `Radix` beside `Builtin`, since they take no value. The
+  existing limit for the digits of a number holds.
 - `session/line.rs` splits a line the same way, so that no digit in it is taken for a name or an exponent: `0x1E+3` is 33.
 - `to hex` is read by the app, next to definitions, and is not part of the library.
 - The second form is made from the line and its answer when it is drawn. Nothing new is saved, and the file stays version 12.
