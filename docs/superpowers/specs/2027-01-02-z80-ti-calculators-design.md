@@ -58,11 +58,11 @@ not kept.
 | Does it start? | Yes, both models. They calculate, draw a graph, switch off and on again |
 | Is `iz80` fast enough? | Six seconds of drawing a graph took 0.15 to 0.24 s here, natively. The browser was not measured |
 | Can the emulator know that 2nd or alpha is active? | Yes, from one byte of the system's memory. Right for 2nd, alpha and alpha lock |
-| Is an update enough? | Yes, joined with the boot page of the owner's images, which is BootFree 11.259. Every screen was the same as with the image |
+| Is an update enough? | Yes, joined with the published BootFree, which is the boot page of the owner's images to the byte. Every screen was the same as with the image |
+| Does the archive work? | Yes, on both models |
 | What if there is only the boot page? | BootFree says that no system is loaded, without anything of TI |
 
-Not tried: other versions of the system, a boot page of TI, writing to the archive, games, and the published BootFree, which
-is version 11.258.
+Not tried: other versions of the system, a boot page of TI, and games.
 
 ## The library `ti-emu-z80`
 
@@ -79,12 +79,14 @@ runs only when told to, never looks at the computer's clock, and gives an error 
 ### The processor
 
 `iz80` is used in one private module only, and does not show in the public interface. Our own processor could take its
-place there (decided). Three things need care:
+place there (decided). Four things need care:
 
 - **It does not tell reading an instruction from reading data.** The TI-84 Plus forbids running some memory. The module
   knows where the instruction starts, and the machine compares addresses. In the trial, it raised no false alarm.
 - **It does not advance while it sleeps.** The machine moves the time to the next event itself. This also makes a waiting
   calculator cost almost nothing.
+- **It runs on after a HALT with interrupts off,** as soon as an interrupt waits. A real one stays halted, so the module holds
+  the interrupt back.
 - **Its saved form is its own.** Our state writes the registers in our layout, and checks them when it loads. So another
   processor can read old states, and a damaged one cannot cause the one panic in `iz80`. The version of `iz80` is pinned
   exactly, since this depends on its internals.
@@ -101,7 +103,7 @@ ports answer "no cable".
   of the state.
 - Keys that are pressed together show up as on the real keyboard, with its false extra keys.
 - An unknown port reads as 0. It never stops the calculator.
-- The state has a version, the model and a check that it belongs to this ROM.
+- The state has a version, the model and a checksum, as in the sibling. It holds the flash, so it does not need the ROM.
 
 ### Which modifier is active
 
