@@ -98,6 +98,7 @@ the converter:
 
 - `=` is typed only after a new name, or after one with names in brackets, such as `f(x, y)`. Everywhere else it calculates,
   as Enter always does. In mini mode, the `=` among the keys calculates too.
+- A formula cannot be stored in the memory or converted.
 - A variable keeps its value until you give it another one. `a = a+1` adds 1 to it. A function uses the values of the moment
   when you use it, and the angle unit too.
 - A line that comes back uses today's values. Its old answer stays in the list.

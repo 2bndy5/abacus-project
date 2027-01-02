@@ -7148,6 +7148,17 @@ fn a_word_of_a_phone_can_be_defined() {
     assert_eq!(line(&window), "rate=2");
 }
 
+#[test]
+fn the_converter_shows_a_formula() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Converter));
+    window.event(Event::Paste("f(x)=x+1".into()));
+    settle(&mut window);
+    window.get_by_label("Answer: x + 1");
+    press(&mut window, Key::Enter);
+    window.get_by_label("Answer: x + 1");
+}
+
 /// Writes a word the way the keyboard of a phone does.
 fn compose(window: &mut Harness<'static, App>, text: &str) {
     window.event(Event::Ime(ImeEvent::Preedit {

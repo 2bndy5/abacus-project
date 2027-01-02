@@ -142,8 +142,11 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         }
     };
 
+    // A formula is shown with its names, and has no units.
+    let is_formula = parameters.is_some();
     let convert = |expr: &Expr| {
-        let converted = job.pair.map(|pair| {
+        let pair = job.pair.filter(|_| !is_formula);
+        let converted = pair.map(|pair| {
             let result = units::convert(
                 expr,
                 pair,
@@ -187,8 +190,6 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
     let known: Vec<_> = job.known.iter().filter(used).collect();
     names::check(&job.line, &job.own, is_known)?;
 
-    // A formula is shown with its names.
-    let is_formula = parameters.is_some();
     let variables = job.own.iter().filter(|_| !is_formula);
     let variables: Vec<_> = variables
         .filter_map(|own| match &own.meaning {

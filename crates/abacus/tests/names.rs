@@ -691,3 +691,70 @@ fn many_uses_of_a_long_formula_are_quick() {
     keys.write(&vec!["f(1)"; 10_000].join("+"));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn a_formula_is_not_stored() {
+    let store = |keys: &mut Keys| {
+        keys.act(Action::Memory(MemoryKey::Store));
+        for key in [MemoryKey::Add(0), MemoryKey::Subtract(0)] {
+            keys.act(Action::Memory(key));
+            assert!(keys.0.memory_job().is_none());
+        }
+        keys.0.memory().len()
+    };
+    let mut keys = repl("4\nf(x)=x+1\n");
+    assert_eq!(store(&mut keys), 0);
+    // The other modes show the formula.
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(store(&mut keys), 0);
+    keys.act(Action::Mode(Mode::Repl));
+    assert_eq!(store(&mut keys), 0);
+    // Also when its line is deleted, or not finished.
+    keys.act(Action::Forget(1));
+    assert_eq!(store(&mut keys), 0);
+    keys.type_in("+1\n");
+    assert_eq!(keys.last(), "ans+1 → 5");
+    keys.type_in("h(x)=x\n").act(Action::ClearHistory);
+    assert_eq!(store(&mut keys), 0);
+    keys.write("g(x)=x+2");
+    assert_eq!(store(&mut keys), 0);
+
+    // Values still are.
+    keys.write("a=5").act(Action::Equals);
+    keys.act(Action::Memory(MemoryKey::Store));
+    assert_eq!(keys.0.memory().len(), 1);
+}
+
+#[test]
+fn a_function_can_be_defined_in_the_converter() {
+    let mut keys = repl("");
+    keys.act(Action::Mode(Mode::Converter));
+    keys.write("f(x)=x+1").act(Action::Equals);
+    assert!(
+        matches!(keys.0.shown(), Shown::Final(_)),
+        "{:?}",
+        keys.0.shown()
+    );
+    assert!(keys.0.converted().is_none());
+    assert_eq!(keys.names(), ["f(x) = x+1"]);
+    // Other units change nothing about it.
+    keys.act(Action::Swap);
+    assert!(matches!(keys.0.shown(), Shown::Final(_)));
+    keys.write("f(1)").act(Action::Equals);
+    assert!(keys.0.converted().is_some());
+
+    // Also when the mode changes before it is finished, or after.
+    let mut keys = repl("");
+    keys.0.act(Action::Edit(Insert("g(x)=x+1".into())));
+    let first = keys.0.act(Action::Equals);
+    let job = keys.0.act(Action::Mode(Mode::Converter)).or(first).unwrap();
+    keys.0.finish(calculate(&job));
+    assert_eq!(keys.names(), ["g(x) = x+1"]);
+    let mut keys = repl("g(x)=x+1\n");
+    keys.act(Action::Mode(Mode::Converter));
+    assert!(
+        matches!(keys.0.shown(), Shown::Final(_)),
+        "{:?}",
+        keys.0.shown()
+    );
+}

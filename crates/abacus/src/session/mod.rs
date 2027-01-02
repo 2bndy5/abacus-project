@@ -769,10 +769,22 @@ impl Session {
         }
     }
 
+    /// Whether the line defines a function, so that its answer is a formula and not a value.
+    pub fn has_formula(&self) -> bool {
+        // The REPL shows a finished line in its list.
+        let finished = self.finished.as_ref().filter(|_| self.is_empty());
+        names::defines_function(finished.map_or(self.line.text(), |entry| &entry.line))
+    }
+
+    /// The answer as a value for the memory.
+    fn value_to_store(&self) -> Option<&Answer> {
+        self.main_answer().filter(|_| !self.has_formula())
+    }
+
     /// The answer as it is shown: in the converter, the converted one.
     fn main_answer(&self) -> Option<&Answer> {
         let answer = self.answer()?;
-        if self.mode != Mode::Converter {
+        if self.mode != Mode::Converter || self.has_formula() {
             return Some(answer);
         }
         self.converted().map(|converted| &converted.answer)
@@ -1008,7 +1020,7 @@ impl Session {
                 if index < self.history.len() {
                     let is_exact = |entry: &Entry| matches!(entry, Entry::Exact(_));
                     if self.history.iter().rposition(is_exact) == Some(index) {
-                        self.finished = None;
+                        self.forget_finished();
                     }
                     let place = self.pairs().iter().position(|(at, _)| *at == Some(index));
                     self.history.remove(index);
@@ -1023,10 +1035,19 @@ impl Session {
                 self.revision += 1;
                 self.follow_pairs(0..self.pairs().len());
                 self.history.clear();
-                self.finished = None;
+                self.forget_finished();
                 None
             }
         }
+    }
+
+    /// Lets go of the finished line, which left the history.
+    fn forget_finished(&mut self) {
+        if self.is_empty() && self.has_formula() {
+            // Nothing else would tell that the answer is a formula.
+            self.shown = Shown::Nothing;
+        }
+        self.finished = None;
     }
 
     /// Brings back a finished line with its answer.
@@ -1306,7 +1327,7 @@ impl Session {
     fn use_memory(&mut self, key: MemoryKey) -> Option<Job> {
         match key {
             MemoryKey::Store => {
-                if let Some(answer) = self.main_answer() {
+                if let Some(answer) = self.value_to_store() {
                     self.memory.store(answer.clone());
                 }
             }
@@ -1330,7 +1351,7 @@ impl Session {
 
     /// Adds the answer to a stored value later, or stores it if there is none.
     fn add_to_memory(&mut self, index: usize, is_subtracted: bool) {
-        let Some(answer) = self.main_answer() else {
+        let Some(answer) = self.value_to_store() else {
             return;
         };
         let addition = Addition {
