@@ -1,7 +1,7 @@
 //! The line that is being typed.
 
 use super::Mistake;
-use abacus_cas::{Builtin, Constant};
+use abacus_cas::{Builtin, Constant, Radix};
 use std::ops::Range;
 
 /// A line of text with a cursor. The text between `anchor` and `cursor` is selected. Both are
@@ -348,7 +348,8 @@ impl Line {
             Edit::CallOwn { name, .. } => self.call(name),
             Edit::Complete(name) => {
                 let function = Builtin::ALL.iter().find(|one| one.name() == *name);
-                let takes = function.map_or(0, |function| {
+                let others = usize::from(is_base(name));
+                let takes = function.map_or(others, |function| {
                     let takes_two = function.forms().iter().all(|form| form.contains(','));
                     if takes_two { 2 } else { 1 }
                 });
@@ -730,9 +731,16 @@ pub(super) fn open_brackets(text: &str) -> usize {
 
 /// Whether the app has a constant or a function of that name.
 pub(super) fn is_known(name: &str) -> bool {
-    name == "ans"
-        || Constant::ALL.iter().any(|one| one.name() == name)
-        || Builtin::ALL.iter().any(|one| one.name() == name)
+    name == "ans" || Constant::ALL.iter().any(|one| one.name() == name) || is_function(name)
+}
+
+fn is_function(name: &str) -> bool {
+    Builtin::ALL.iter().any(|one| one.name() == name) || is_base(name)
+}
+
+/// Whether digits of another base follow in brackets, as in `hex(FF)`.
+fn is_base(name: &str) -> bool {
+    Radix::ALL.iter().any(|one| one.name() == name)
 }
 
 /// Whether the first bracket closes with the last token.
@@ -771,9 +779,7 @@ fn item_at_start(text: &str) -> Option<(usize, bool)> {
     }
     let first = tokens.iter().position(|(kind, _)| *kind != Kind::Root)?;
     let (kind, range) = &tokens[first];
-    let is_function = Builtin::ALL
-        .iter()
-        .any(|one| one.name() == &text[range.clone()]);
+    let is_function = is_function(&text[range.clone()]);
     // Only the bracket of a function may come after spaces. `x (2)` is a product.
     let is_call = *kind == Kind::Name
         && tokens.get(first + 1).is_some_and(|(next, open)| {
@@ -828,7 +834,12 @@ pub(super) fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
     let mut start = 0;
     while let Some(first) = text[start..].chars().next() {
         let rest = &text[start..];
+        let is_in_base = is_after_base(&tokens, text);
         let (kind, length) = match first {
+            _ if let Some(length) = is_in_base.then(|| digits(rest)).flatten() => {
+                (Kind::Number, length)
+            }
+            '0'..='9' if let Some(length) = with_prefix(rest) => (Kind::Number, length),
             '0'..='9' | '.' => (Kind::Number, number(rest)),
             'a'..='z' | 'A'..='Z' => {
                 let length = count(rest, |c| c.is_ascii_alphanumeric() || c == '_');
@@ -858,6 +869,34 @@ pub(super) fn tokens(text: &str) -> Vec<(Kind, Range<usize>)> {
         start += length;
     }
     tokens
+}
+
+/// Whether the last tokens are the start of `hex(FF)`.
+fn is_after_base(tokens: &[(Kind, Range<usize>)], text: &str) -> bool {
+    matches!(tokens, [.., (Kind::Name, name), (Kind::Open, _)] if is_base(&text[name.clone()]))
+}
+
+/// The length of what is in the brackets of `hex(FF)`, if it could be a number. The rest may still
+/// have to be typed.
+fn digits(text: &str) -> Option<usize> {
+    let is_part = |c: char| is_in_name(c) || c == '.' || c.is_whitespace();
+    let end = count(text, is_part);
+    let length = text[..end].trim_end().len();
+    let is_whole = text[end..].is_empty() || text[end..].starts_with(')');
+    (is_whole && length > 0 && !text.starts_with(char::is_whitespace)).then_some(length)
+}
+
+/// The length of a number such as `0xFF`. In `0x+1`, there is none.
+fn with_prefix(text: &str) -> Option<usize> {
+    let (prefix, rest) = text.split_at_checked(2)?;
+    let mut all = Radix::ALL.iter();
+    let length = count(rest, is_in_name);
+    let is_one = length > 0 && all.any(|one| prefix.eq_ignore_ascii_case(one.prefix()));
+    is_one.then_some(2 + length)
+}
+
+fn is_in_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 fn count(text: &str, belongs: impl Fn(char) -> bool) -> usize {

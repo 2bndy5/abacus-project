@@ -5,7 +5,7 @@ use super::{
     worker::is_unwanted,
 };
 use abacus_cas::{
-    AngleUnit, Error, ErrorKind, Expr, Function, Limits, Names, Settings, Undefined, parse,
+    AngleUnit, Error, ErrorKind, Expr, Function, Limits, Names, Radix, Settings, Undefined, parse,
     parse_with,
 };
 use std::sync::Arc;
@@ -325,6 +325,7 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
             "two numbers in a row need an operator" => "Two numbers in a row need a sign between",
             "a decimal point needs a digit" => "A decimal point needs a digit",
             "a number can only have one decimal point" => "A number has one decimal point at most",
+            "digits are missing" => "Digits are missing here",
             message => message,
         }
         .into(),
@@ -354,6 +355,17 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
                 0 => format!("{function} takes {expected} {values}"),
                 _ => format!("{function} takes {expected} {values}, not {found}"),
             }
+        }
+        ErrorKind::WrongDigit { digit, radix } => {
+            let article = if *radix == Radix::Octal { "an" } else { "a" };
+            format!("{digit} is not {article} {} digit", radix.adjective())
+        }
+        ErrorKind::NotWhole(radix) => format!("Only whole numbers can be {}", radix.adjective()),
+        ErrorKind::NeedsDigits(radix) => {
+            let (kind, name) = (radix.adjective(), radix.name());
+            format!(
+                "Only {kind} digits can stand here. To show an answer in {kind}, end the line with to {name}"
+            )
         }
         ErrorKind::Undefined(reason) => match reason {
             Undefined::DivisionByZero => "Cannot divide by zero".into(),

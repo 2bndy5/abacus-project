@@ -1,7 +1,7 @@
 //! The names that complete what is being typed.
 
 use super::{Edit, Known, Line, Meaning, Own};
-use abacus_cas::{Builtin, Constant};
+use abacus_cas::{Builtin, Constant, Radix};
 use std::borrow::Cow;
 
 /// A name that can complete what is being typed.
@@ -72,6 +72,10 @@ pub(super) fn suggestions(
             .collect(),
         ..constant(function.name(), None, function.help())
     });
+    let bases = Radix::ALL.iter().map(|radix| Suggestion {
+        forms: vec![radix.form().into()],
+        ..constant(radix.name(), None, radix.help())
+    });
     let own = own.iter().map(|own| {
         let (forms, value, help) = match &own.meaning {
             Meaning::Value(_) => (Vec::new(), Some(own.text()), "Your variable".into()),
@@ -86,7 +90,11 @@ pub(super) fn suggestions(
             takes: Some(own.takes()),
         }
     });
-    let all = constants.chain(ans).chain(functions).chain(own);
+    let all = constants
+        .chain(ans)
+        .chain(functions)
+        .chain(bases)
+        .chain(own);
     let all = all.map(|one| (one.name.to_ascii_lowercase(), one));
     let mut found: Vec<_> = all.filter(|(name, _)| name.contains(&letters)).collect();
     // What was typed in full is meant, in the same case if there are several. Then come names that
