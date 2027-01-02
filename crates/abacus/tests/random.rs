@@ -9,7 +9,7 @@ use proptest::prelude::*;
 fn text() -> impl Strategy<Value = String> {
     let parts = vec![
         "1", "2.5", "3e-4", "x", "e", "pi", "lo", "sin(", "√", "π", "−", "é", "+", "-", "×", "÷",
-        "^", "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}",
+        "^", "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}", "=", "f(", "a",
     ];
     let part = proptest::sample::select(parts);
     proptest::collection::vec(part, 0..12).prop_map(|parts| parts.concat())
@@ -51,6 +51,13 @@ fn action() -> impl Strategy<Value = Action> {
         "ans",
         "2e-3",
         "tan(x+30)",
+        "a",
+        "f(2)",
+        "a=3",
+        "a=a",
+        "f(x)=x",
+        "f(x)=a×x",
+        "x=1÷x",
     ];
     let signs = vec!["+", "-", "×", "÷", "^2", "^", "%", "!", ")", "(", "+10%"];
     let units = vec![AngleUnit::Degrees, AngleUnit::Radians, AngleUnit::Gradians];
@@ -63,6 +70,13 @@ fn action() -> impl Strategy<Value = Action> {
             .prop_map(Action::Edit),
         5 => Just(Action::Equals),
         1 => Just(Action::CloseSuggestions),
+        2 => Just(Action::EqualsSign),
+        2 => proptest::sample::select(vec!["a", "f", "x"]).prop_flat_map(|name| {
+            proptest::sample::select(vec![
+                Action::UseName(name.into()),
+                Action::ForgetName(name.into()),
+            ])
+        }),
         1 => Just(Action::Mode(Mode::TiCalculator)),
         2 => Just(Action::Mode(Mode::Standard)),
         3 => Just(Action::Mode(Mode::Repl)),
@@ -147,9 +161,9 @@ proptest! {
         for one in session.suggestions() {
             prop_assert!(session.line().letters().is_some());
             let mut line = session.line().clone();
-            line.edit(&Complete(one.name));
+            line.edit(&one.edit());
             prop_assert_eq!(line.text() == session.line().text(), one.is_typed);
-            prop_assert!(line.text().contains(one.name));
+            prop_assert!(line.text().contains(one.name.as_ref()));
             let (anchor, cursor) = line.selection();
             prop_assert!(anchor == cursor && line.text().is_char_boundary(cursor));
         }
@@ -172,6 +186,23 @@ proptest! {
                     job.line
                 ),
                 Err(error) => prop_assert!(false, "{exact} from {}: {error}", job.line),
+            }
+        }
+    }
+
+    #[test]
+    fn old_answers_never_change(actions in proptest::collection::vec(action(), 1..25)) {
+        let mut session = Session::default();
+        for action in actions {
+            let before = session.history().to_vec();
+            let shown = format!("{action:?}");
+            if let Some(job) = session.act(action) {
+                session.finish(calculate(&job));
+            }
+            // Only the newest can be new, or get other digits.
+            let old = session.history().split_last().map_or(&[][..], |(_, old)| old);
+            for entry in old {
+                prop_assert!(before.contains(entry), "{shown} changed {}", entry.line());
             }
         }
     }

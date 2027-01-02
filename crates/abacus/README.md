@@ -83,6 +83,30 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
 - A `)` without a partner can be typed here. Enter then says what is wrong.
 - Lines of programmer mode and the converter are not shown.
 
+### Your own names
+
+![The names with what they stand for](tests/snapshots/names-repl-dark.png)
+
+Give a value or a formula a name in the REPL, and use it in the lines after that, also in standard mode, scientific mode and
+the converter:
+
+| Line | Answer |
+|---|---|
+| `a = 5` | 5 |
+| `f(x) = a×x^2+1` | the formula |
+| `f(3)+a` | 51 |
+
+- `=` is typed only after a new name, or after one with names in brackets, such as `f(x, y)`. Everywhere else it calculates,
+  as Enter always does. In mini mode, the `=` among the keys calculates too.
+- A formula cannot be stored in the memory or converted.
+- A variable keeps its value until you give it another one. `a = a+1` adds 1 to it. A function uses the values of the moment
+  when you use it, and the angle unit too.
+- A line that comes back uses today's values. Its old answer stays in the list.
+- `x=` at the top shows all names. Click one to type it, or delete it there. In a wide window, they are beside the history
+  and the memory of the other modes. Clearing the history does not delete them.
+- The names of Abacus, such as `e` and `sin`, and those of stored values, such as `m1`, are taken. So are `E` and names
+  such as `E1`, since `2E1` is a number.
+
 ## Mini mode
 
 | On a computer | In a browser |
@@ -216,7 +240,7 @@ Everything that can be typed on the keys can be typed on the keyboard, such as `
 
 | Keys | What they do |
 |---|---|
-| Enter or `=` | Finish the calculation |
+| Enter or `=` | Finish the calculation. In the REPL, `=` after a new name [defines it](#your-own-names) |
 | Escape | Clear, or close what is open. In a browser, also leave mini mode |
 | `@` | Square root of the item before the cursor, or of what comes next |
 | F9 | Change the sign |
@@ -261,8 +285,8 @@ In the mode with the TI calculator, characters are typed with whatever keys they
 
 ## The saved file
 
-Settings, history, memory and exchange rates are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and
-`~/.local/share/abacus` on Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are
+Settings, history, memory, your names, the last answer and exchange rates are in `app.ron`, in
+`%APPDATA%\abacus\data` on Windows and `~/.local/share/abacus` on Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are
 still used. The old text is kept in the same file under `abacus-unread-1` and so on. A file that cannot be read at all
 is copied to `app-unread-1.ron` beside it. There can be 20 of each. Only exchange rates that cannot be read are not
 kept, since Abacus can get them again.

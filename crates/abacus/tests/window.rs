@@ -5462,8 +5462,10 @@ fn the_list_needs_room() {
     for _ in 1..count {
         press(&mut window, Key::ArrowDown);
     }
-    let last = window.state().session().suggestions()[count - 1].name;
-    assert_eq!(chosen(&window).as_deref(), Some(last));
+    let last = window.state().session().suggestions()[count - 1]
+        .name
+        .to_string();
+    assert_eq!(chosen(&window), Some(last.clone()));
     let row = window.get_by_label_contains(&format!("{last}(x): ")).rect();
     let input = window.get_by_label("Calculation").rect();
     assert!(row.bottom() <= input.top() + 1.0, "{row} {input}");
@@ -7091,4 +7093,277 @@ fn a_tap_elsewhere_takes_the_offer_back() {
     tap_at(&mut window, at);
     pause(&mut window);
     assert!(!offers_paste(&window));
+}
+
+/// What the names of the user stand for, the newest first.
+fn own(window: &Window) -> Vec<String> {
+    let own = window.state().session().own().iter();
+    own.map(|own| format!("{} = {}", own.form(), own.text()))
+        .collect()
+}
+
+#[test]
+fn names_can_be_defined_by_typing() {
+    let mut window = repl("");
+    // All in one frame, also right after a line that takes a while.
+    for character in slow_line().chars() {
+        window.event(Event::Text(character.into()));
+    }
+    window.key_press(Key::Enter);
+    for part in ["a=5", "f(x)=a*x^2+1", "f(3)+a"] {
+        for character in part.chars() {
+            window.event(Event::Text(character.into()));
+        }
+        window.key_press(Key::Enter);
+    }
+    settle(&mut window);
+    assert_eq!(own(&window), ["f(x) = a×x^2+1", "a = 5"]);
+    assert_eq!(repl_lines(&window)[1..], ["a=5", "f(x)=a×x^2+1", "f(3)+a"]);
+    type_in(&mut window, "+1=");
+    assert_eq!(repl_lines(&window).last().unwrap(), "ans+1");
+
+    // A phone sends a word, or the whole line.
+    for parts in [&["rate=0.19"][..], &["rate", "=", "0.19"]] {
+        let mut window = repl("");
+        for part in parts {
+            window.event(Event::Ime(ImeEvent::Commit((*part).into())));
+            settle(&mut window);
+        }
+        press(&mut window, Key::Enter);
+        assert_eq!(own(&window), ["rate = 0.19"], "{parts:?}");
+    }
+}
+
+#[test]
+fn a_word_of_a_phone_can_be_defined() {
+    let mut window = repl("");
+    window.event(Event::Ime(ImeEvent::Preedit {
+        text: "rate".into(),
+        active_range_chars: None,
+    }));
+    window.event(Event::Ime(ImeEvent::Commit("rate".into())));
+    window.event(Event::Text("=".into()));
+    settle(&mut window);
+    type_in(&mut window, "2");
+    assert_eq!(line(&window), "rate=2");
+}
+
+#[test]
+fn the_converter_shows_a_formula() {
+    let mut window = window();
+    act(&mut window, Action::Mode(Mode::Converter));
+    window.event(Event::Paste("f(x)=x+1".into()));
+    settle(&mut window);
+    window.get_by_label("Answer: x + 1");
+    press(&mut window, Key::Enter);
+    window.get_by_label("Answer: x + 1");
+}
+
+/// Writes a word the way the keyboard of a phone does.
+fn compose(window: &mut Harness<'static, App>, text: &str) {
+    window.event(Event::Ime(ImeEvent::Preedit {
+        text: text.into(),
+        active_range_chars: None,
+    }));
+    settle(window);
+    window.event(Event::Ime(ImeEvent::Commit(text.into())));
+    settle(window);
+}
+
+#[test]
+fn an_equals_sign_that_a_phone_composes_is_the_key() {
+    for parts in [&["1+1", "="][..], &["1+1="]] {
+        let mut window = repl("");
+        for part in parts {
+            compose(&mut window, part);
+        }
+        assert_eq!(repl_lines(&window), ["1+1"], "{parts:?}");
+        for part in ["rate", "=", "0.19"] {
+            compose(&mut window, part);
+        }
+        assert_eq!(line(&window), "rate=0.19");
+    }
+    let mut window = window();
+    compose(&mut window, "1+1=");
+    assert_eq!(window.state().session().history().len(), 1);
+}
+
+#[test]
+fn equals_still_calculates_in_other_lines() {
+    for mode in [
+        Mode::Standard,
+        Mode::Scientific,
+        Mode::Converter,
+        Mode::Programmer,
+        Mode::Repl,
+    ] {
+        let mut window = window();
+        act(&mut window, Action::Mode(mode));
+        type_in(&mut window, "1+1=");
+        assert_eq!(window.state().session().history().len(), 1, "{mode:?}");
+    }
+}
+
+#[test]
+fn names_have_a_list() {
+    let mut window = repl("1+1=");
+    assert!(window.query_by_label("Names").is_none());
+    for line in ["a=5", "f(x)=a*x^2+1"] {
+        type_in(&mut window, line);
+        press(&mut window, Key::Enter);
+    }
+    type_in(&mut window, "2*");
+    click(&mut window, &["Names"]);
+    let rows = ["Type f(x), a×x^2+1", "Type a, 5"];
+    let places = rows.map(|row| window.get_by_label(row).rect());
+    assert!(places[0].top() < places[1].top(), "the newest is first");
+    assert!(
+        window.query_by_label_contains("1+1 = 2").is_none(),
+        "the lines are covered"
+    );
+    click(&mut window, &[rows[0]]);
+    assert_eq!(line(&window), "2×f(");
+    assert!(has_line_focus(&window));
+    assert!(window.query_by_label(rows[0]).is_none(), "it closes");
+    window.get_by_label("1+1 = 2");
+
+    // Escape only closes it.
+    click(&mut window, &["Names"]);
+    press(&mut window, Key::Escape);
+    assert!(window.query_by_label(rows[0]).is_none());
+    assert_eq!(line(&window), "2×f(");
+
+    press(&mut window, Key::Escape);
+    type_in(&mut window, "a*2");
+    click(&mut window, &["Names", "Delete a"]);
+    assert_eq!(answer(&window), "2a");
+    assert_eq!(own(&window), ["f(x) = a×x^2+1"]);
+    window.get_by_label(rows[0]);
+    click(&mut window, &["Delete f(x)"]);
+    assert!(window.query_by_label("Names").is_none());
+    window.get_by_label("1+1 = 2");
+    assert!(has_line_focus(&window));
+    assert_eq!(line(&window), "a×2");
+}
+
+#[test]
+fn the_list_of_names_works_without_a_mouse() {
+    let mut window = repl("a=5");
+    press(&mut window, Key::Enter);
+    tab_back_to(&mut window, "Names");
+    press(&mut window, Key::Enter);
+    tab_back_to(&mut window, "Type a, 5");
+    press(&mut window, Key::Enter);
+    assert_eq!(line(&window), "a");
+    assert!(has_line_focus(&window));
+}
+
+fn tab_back_to(window: &mut Window, name: &str) {
+    for _ in 0..40 {
+        chord(window, Modifiers::SHIFT, Key::Tab);
+        if window.get_by_label(name).accesskit_node().is_focused() {
+            return;
+        }
+    }
+    panic!("{name} cannot be reached");
+}
+
+#[test]
+fn the_list_of_names_is_a_tab() {
+    let mut window = repl("a=5");
+    press(&mut window, Key::Enter);
+    window.set_size(vec2(900.0, 580.0));
+    for mode in [Mode::Standard, Mode::Scientific, Mode::Converter] {
+        act(&mut window, Action::Mode(mode));
+        press(&mut window, Key::Escape);
+        click(&mut window, &["Names", "Type a, 5"]);
+        assert_eq!(line(&window), "a", "{mode:?}");
+        window.get_by_label("Type a, 5");
+    }
+    act(&mut window, Action::Mode(Mode::Programmer));
+    assert!(window.query_by_label("Names").is_none());
+    window.get_by_label("Clear history");
+    act(&mut window, Action::Mode(Mode::Standard));
+    click(&mut window, &["Delete a"]);
+    window.get_by_label("There are no names yet");
+}
+
+#[test]
+fn mini_mode_has_no_list_of_names() {
+    let mut window = repl("a=5");
+    press(&mut window, Key::Enter);
+    click(&mut window, &["Names", "Keep on top"]);
+    assert!(window.query_by_label("Names").is_none());
+    assert!(window.query_by_label("Type a, 5").is_none());
+    window.get_by_label("a=5");
+}
+
+#[test]
+fn the_title_of_the_repl_has_room() {
+    let mut window = repl("a=5");
+    press(&mut window, Key::Enter);
+    window.set_size(vec2(300.0, 460.0));
+    settle(&mut window);
+    let buttons = ["Menu", "Names", "Angle unit: degrees", "Keep on top"];
+    let places = buttons.map(|name| window.get_by_label(name).rect());
+    for pair in places.windows(2) {
+        assert!(pair[0].right() <= pair[1].left() + 0.5, "{places:?}");
+    }
+    // The name of the mode is before them.
+    assert!(places[1].left() >= places[0].right() + 60.0, "{places:?}");
+}
+
+#[test]
+fn pictures_of_the_names() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    let lines = [
+        "a=5",
+        "rate=1/3",
+        "f(x)=a*x^2+1",
+        "hyp(x, y)=√(x^2+y^2)",
+        "long(x)=(x+1)*(x+2)*(x+3)*(x+4)*(x+5)",
+    ];
+    let filled = |window: &mut Window| {
+        for line in lines {
+            type_in(window, line);
+            press(window, Key::Enter);
+        }
+    };
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = window_with((340.0, 580.0), theme);
+        act(&mut window, Action::Mode(Mode::Repl));
+        filled(&mut window);
+        type_in(&mut window, "f(3)+a");
+        click(&mut window, &["Names"]);
+        window.hover_at(window.get_by_label("Type a, 5").rect().center());
+        settle(&mut window);
+        window.snapshot(format!("names-repl-{name}"));
+        all.extend_harness(&mut window);
+    }
+    let mut window = window_with((900.0, 500.0), Theme::Light);
+    act(&mut window, Action::Mode(Mode::Repl));
+    filled(&mut window);
+    act(&mut window, Action::Mode(Mode::Scientific));
+    click(&mut window, &["Names"]);
+    window.snapshot("names-wide-light");
+    all.extend_harness(&mut window);
+}
+
+#[test]
+fn the_answer_appears_in_place_of_the_names() {
+    for end in ["", "="] {
+        let mut window = repl("a=5");
+        press(&mut window, Key::Enter);
+        click(&mut window, &["Names"]);
+        // More can be defined while they are shown.
+        type_in(&mut window, "b=");
+        window.get_by_label("Type a, 5");
+        type_in(&mut window, "7=");
+        window.get_by_label("Type b, 7");
+        type_in(&mut window, &format!("a*3{end}"));
+        if end.is_empty() {
+            press(&mut window, Key::Enter);
+        }
+        window.get_by_label("a×3 = 15");
+    }
 }

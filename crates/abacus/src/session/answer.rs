@@ -1,9 +1,13 @@
 //! Calculating a line.
 
 use super::{
-    Answer, Converted, DecimalText, Mistake, Pair, RateTable, line, units, worker::is_unwanted,
+    Answer, Converted, DecimalText, Meaning, Mistake, Own, Pair, RateTable, line, names, units,
+    worker::is_unwanted,
 };
-use abacus_cas::{AngleUnit, Error, ErrorKind, Expr, Limits, Settings, Undefined, parse};
+use abacus_cas::{
+    AngleUnit, Error, ErrorKind, Expr, Function, Limits, Names, Settings, Undefined, parse,
+    parse_with,
+};
 use std::sync::Arc;
 
 /// Exact forms longer than this are left out when there is a decimal to show instead.
@@ -18,12 +22,16 @@ pub struct Job {
     pub line: String,
     /// The values of `ans` and of recalled memory.
     pub known: Vec<Known>,
+    /// The variables and functions of the user that the line needs, also through functions.
+    pub own: Vec<Own>,
     /// The unit of angles.
     pub angle: AngleUnit,
     /// How many digits decimals get.
     pub digits: usize,
-    /// The answer, if only the units are new.
+    /// The answer, if only the units or the digits are new.
     pub answer: Option<Answer>,
+    /// Whether that answer has to be written with other digits.
+    pub has_new_digits: bool,
     /// The units to convert the answer between.
     pub pair: Option<Pair>,
     /// Whether a value that cannot be converted is a mistake.
@@ -61,6 +69,8 @@ pub struct Outcome {
     pub result: Result<Answer, Mistake>,
     /// The answer in other units, if the job asked for it.
     pub converted: Option<Converted>,
+    /// What the line defined, if `=` was pressed.
+    pub defined: Option<Own>,
 }
 
 /// Calculates a line. This can take a second or so, and needs about 300 KB of stack.
@@ -69,11 +79,37 @@ pub fn calculate(job: &Job) -> Outcome {
         Ok((answer, converted)) => (Ok(answer), converted),
         Err(mistake) => (Err(mistake), None),
     };
+    let defined = result.as_ref().ok().filter(|_| job.is_final);
+    let defined = defined.and_then(|answer| defined_by(job, answer));
     Outcome {
         id: job.id,
         result,
         converted,
+        defined,
     }
+}
+
+/// What a line without mistakes defines.
+fn defined_by(job: &Job, answer: &Answer) -> Option<Own> {
+    let line = &job.line;
+    let definition = names::definition(line)?.ok()?;
+    let body = line[definition.body].trim();
+    let meaning = match definition.parameters {
+        Some(parameters) => Meaning::Function {
+            body: closed(&names::with_plain_calls(body, &parameters, &job.own)),
+            parameters,
+        },
+        None => Meaning::Value(answer.clone()),
+    };
+    Some(Own {
+        name: definition.name,
+        meaning,
+    })
+}
+
+/// A formula with the brackets that are missing at its end.
+fn closed(text: &str) -> String {
+    format!("{text}{}", ")".repeat(line::open_brackets(text)))
 }
 
 fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
@@ -92,9 +128,13 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         limits,
     };
     let limits = &settings.limits;
+    let definition = names::definition(&job.line).transpose()?;
+    let start = (definition.as_ref()).map_or(0, |definition| definition.body.start);
+    let parameters = definition.and_then(|definition| definition.parameters);
     let in_line = |error: Error| {
         let length = job.line.len();
         let span = error.span();
+        let span = span.map(|span| start + span.start..start + span.end);
         Mistake {
             message: explain(error.kind()),
             // Brackets that were filled in are not in the line.
@@ -102,8 +142,11 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         }
     };
 
+    // A formula is shown with its names, and has no units.
+    let is_formula = parameters.is_some();
     let convert = |expr: &Expr| {
-        let converted = job.pair.map(|pair| {
+        let pair = job.pair.filter(|_| !is_formula);
+        let converted = pair.map(|pair| {
             let result = units::convert(
                 expr,
                 pair,
@@ -123,15 +166,19 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         }
     };
     if let Some(answer) = &job.answer {
-        return Ok((answer.clone(), convert(&answer.expr)?));
+        let rewritten = job.has_new_digits.then(|| {
+            let value = answer.value();
+            both_forms(value, answer.angle, job.digits, limits).ok()
+        });
+        let rewritten = rewritten.flatten();
+        let converted = convert(&answer.expr)?;
+        return Ok((rewritten.unwrap_or_else(|| answer.clone()), converted));
     }
 
-    let missing = line::open_brackets(&job.line);
-    let text = format!("{}{}", job.line, ")".repeat(missing));
-    let typed = parse(&text, limits).map_err(in_line)?;
-    let names = line::names(&job.line);
+    let names = names::used(&job.line);
     let is_known = |name: &str| job.known.iter().any(|known| known.name == name);
-    if let Some((_, span)) = names.iter().find(|(name, _)| *name == "ans")
+    if parameters.is_none()
+        && let Some((_, span)) = names.iter().find(|(name, _)| *name == "ans")
         && !is_known("ans")
     {
         return Err(Mistake {
@@ -141,12 +188,59 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
     }
     let used = |known: &&Known| names.iter().any(|(name, _)| *name == known.name);
     let known: Vec<_> = job.known.iter().filter(used).collect();
-    let values: Vec<_> = (known.iter())
-        .map(|known| (known.name.as_str(), &known.value.expr))
+    names::check(&job.line, &job.own, is_known)?;
+
+    let variables = job.own.iter().filter(|_| !is_formula);
+    let variables: Vec<_> = variables
+        .filter_map(|own| match &own.meaning {
+            Meaning::Value(answer) => Some((own.name.as_str(), answer)),
+            Meaning::Function { .. } => None,
+        })
+        .collect();
+    // What was typed with the line comes first.
+    let values = known
+        .iter()
+        .map(|known| (known.name.as_str(), &known.value.expr));
+    let values: Vec<_> = values
+        .chain(variables.iter().map(|(name, answer)| (*name, &answer.expr)))
         .collect();
 
-    let expr = typed.tidy_with(&settings, &values).map_err(in_line)?;
-    let is_decimal = typed.has_decimal() || known.iter().any(|known| known.value.is_decimal);
+    let signatures: Vec<_> = (job.own.iter())
+        .filter(|own| own.takes() > 0 && !known.iter().any(|known| known.name == own.name))
+        .map(|own| (own.name.as_str(), own.takes()))
+        .collect();
+    let read = |text: &str, parameters: &[String]| {
+        let is_free = |(name, _): &&(&str, usize)| !parameters.iter().any(|one| one == name);
+        let signatures: Vec<_> = signatures.iter().filter(is_free).copied().collect();
+        parse_with(&closed(text), limits, &signatures)
+    };
+    let mut functions = Vec::new();
+    for own in &job.own {
+        let Meaning::Function { parameters, body } = &own.meaning else {
+            continue;
+        };
+        let body = read(body, parameters).map_err(|error| Mistake {
+            message: format!("In {}: {}", own.name, explain(error.kind())),
+            span: Some(start..job.line.len()),
+        })?;
+        functions.push((own.name.as_str(), Function::new(parameters.clone(), body)));
+    }
+    let functions: Vec<_> = functions.iter().map(|(name, one)| (*name, one)).collect();
+
+    let typed = read(
+        &job.line[start..],
+        parameters.as_deref().unwrap_or_default(),
+    );
+    let typed = typed.map_err(in_line)?;
+    let meanings = Names {
+        values: &values,
+        functions: &functions,
+    };
+    let expr = typed.tidy_using(&settings, &meanings).map_err(in_line)?;
+    let is_decimal = typed.has_decimal()
+        || known.iter().any(|known| known.value.is_decimal)
+        || variables.iter().any(|(_, answer)| answer.decimal_first)
+        || functions.iter().any(|(_, one)| one.body().has_decimal());
     let value = Value { expr, is_decimal };
     let converted = convert(&value.expr);
     // A value that has no decimal at all is explained as such.
@@ -235,6 +329,18 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
         }
         .into(),
         ErrorKind::MissingParentheses(name) => format!("Write {name} with brackets: {name}(…)"),
+        ErrorKind::MissingArguments(name) => format!("Write {name} with brackets: {name}(…)"),
+        ErrorKind::WrongCount {
+            function,
+            expected,
+            found,
+        } => {
+            let values = if *expected == 1 { "value" } else { "values" };
+            match found {
+                0 => format!("{function} takes {expected} {values}"),
+                _ => format!("{function} takes {expected} {values}, not {found}"),
+            }
+        }
         ErrorKind::UnknownFunction(name) => {
             format!("There is no function {name}. To multiply, write {name}×(…)")
         }

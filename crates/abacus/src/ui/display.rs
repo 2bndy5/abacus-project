@@ -371,6 +371,14 @@ pub fn main_name(answer: &Answer) -> String {
     main.map(|form| name(answer, &form)).unwrap_or_default()
 }
 
+/// What a finished line is called. `a=5` says its answer already.
+pub fn finished(line: &str, answer: &str) -> String {
+    match line.split_once('=') {
+        Some((_, value)) if value.trim() == answer => line.into(),
+        _ => format!("{line} = {answer}"),
+    }
+}
+
 /// Draws the main form of an answer in a list. If it is too long, a shorter decimal stands for it.
 /// Without a decimal, what does not fit is cut off.
 pub fn in_list(ui: &Ui, place: Rect, answer: &Answer, color: Color32) {
@@ -480,24 +488,29 @@ pub fn converted(
         explain(ui, rect, mistake, colors);
         return;
     }
-    let Some(converted) = session.converted() else {
-        return;
+    let (answer, rates) = match (session.converted(), session.shown()) {
+        (Some(converted), _) => (&converted.answer, converted.rates),
+        // It has no units.
+        (None, Shown::Preview(answer) | Shown::Final(answer)) if session.has_formula() => {
+            (answer, None)
+        }
+        _ => return,
     };
     let is_preview = matches!(session.shown(), Shown::Preview(_));
     let color = if is_preview { colors.dim } else { colors.text };
-    let (main, other) = forms(&converted.answer);
+    let (main, other) = forms(answer);
     if let Some(form) = &main {
-        let name = format!("Answer: {}", name(&converted.answer, form));
+        let name = format!("Answer: {}", name(answer, form));
         show(ui, rect, form, 40.0, 18.0, color, &name);
     }
-    let decimal = converted.answer.decimal.as_ref();
+    let decimal = answer.decimal.as_ref();
     let is_rounded = decimal.is_some_and(|decimal| decimal.rounded);
     // Nobody thinks of money as a fraction.
-    let is_money = converted.rates.is_some();
+    let is_money = rates.is_some();
     if let Some(form) = other.filter(|_| is_rounded && !is_money) {
         let (width, height) = form.fit(ui.ctx(), beside, 16.0, 11.0, fonts::text).size;
         if width <= beside.width() && height <= beside.height() {
-            let name = format!("Also: {}", name(&converted.answer, &form));
+            let name = format!("Also: {}", name(answer, &form));
             show(ui, beside, &form, 16.0, 11.0, colors.dim, &name);
         }
     }
