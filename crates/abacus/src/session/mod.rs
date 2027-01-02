@@ -1572,9 +1572,8 @@ impl Session {
             // `ans2` would be another name.
             self.line.edit(&Edit::Insert("×".into()));
         }
-        let is_start = "to".starts_with(self.line.text().trim());
         self.line.edit(edit);
-        if is_start && matches!(edit, Edit::Insert(_) | Edit::Write { .. }) {
+        if matches!(edit, Edit::Insert(_) | Edit::Write { .. }) {
             self.convert_latest();
         }
         if self.line == before {

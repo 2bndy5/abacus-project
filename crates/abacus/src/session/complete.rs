@@ -92,7 +92,7 @@ pub(super) fn suggestions(
             .map(|radix| constant(radix.name(), None, shown_in(*radix)))
             .collect();
         for one in &mut bases {
-            one.is_typed = one.name == letters;
+            one.is_typed = one.name == typed;
         }
         return bases;
     }

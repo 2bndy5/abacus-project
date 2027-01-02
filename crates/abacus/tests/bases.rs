@@ -570,3 +570,55 @@ fn numbers_in_other_bases_have_no_exponent() {
     keys.act(Action::Edit(Exponent));
     assert_eq!(keys.line(), "hex(1)+2e");
 }
+
+#[test]
+fn to_hex_can_replace_a_line_at_once() {
+    for edit in [
+        Insert("to hex".into()),
+        Write {
+            text: "to hex".into(),
+            anchor: 6,
+            cursor: 6,
+        },
+    ] {
+        let mut keys = repl("1000\n2+3");
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: 3,
+        }));
+        keys.act(Action::Edit(edit)).act(Action::Equals);
+        assert_eq!(keys.last(), "ans to hex → 1000");
+    }
+}
+
+#[test]
+fn capitals_complete_to_the_name_of_the_base() {
+    for (line, is_typed) in [("1000 to HEX", false), ("1000 to hex", true)] {
+        let mut keys = repl(line);
+        let found = &keys.0.suggestions()[0];
+        assert_eq!((&*found.name, found.is_typed), ("hex", is_typed));
+        keys.act(Action::Edit(found.edit()));
+        assert_eq!(keys.line(), "1000 to hex");
+    }
+}
+
+#[test]
+fn a_space_before_the_bracket_keeps_a_call_together() {
+    for (line, called) in [
+        ("hex (FF)", "sin(hex (FF))"),
+        ("2+cos (30)", "2+sin(cos (30))"),
+        ("x (2)", "x sin(2)"),
+    ] {
+        let mut keys = repl("");
+        keys.write(line).act(Action::Edit(Call("sin")));
+        assert_eq!(keys.line().replace('×', ""), called);
+    }
+}
+
+#[test]
+fn many_spaces_before_digits_take_no_time() {
+    let start = std::time::Instant::now();
+    repl("").write(&format!("hex({}F)", " ".repeat(50_000)));
+    let time = start.elapsed();
+    assert!(time < std::time::Duration::from_secs(1), "{time:?}");
+}

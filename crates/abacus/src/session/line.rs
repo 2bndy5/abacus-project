@@ -630,6 +630,7 @@ impl Kind {
 
 /// The parts of a line up to the cursor, or to the end of the number or name it is in.
 struct Items {
+    text: String,
     tokens: Vec<(Kind, Range<usize>)>,
     /// What comes next.
     after: Option<Kind>,
@@ -641,7 +642,11 @@ impl Items {
         let count = tokens.partition_point(|(_, range)| range.start < line.cursor);
         let after = tokens.get(count).map(|(kind, _)| *kind);
         tokens.truncate(count);
-        Self { tokens, after }
+        Self {
+            text: line.text.clone(),
+            tokens,
+            after,
+        }
     }
 
     fn kind(&self, index: usize) -> Kind {
@@ -671,9 +676,11 @@ impl Items {
                     }
                     open == 0
                 })?;
+                // A space may stand after the name of a function. `x (2)` is a product.
                 let is_call = first > 0
                     && self.kind(first - 1) == Kind::Name
-                    && self.tokens[first - 1].1.end == self.tokens[first].1.start;
+                    && (self.tokens[first - 1].1.end == self.tokens[first].1.start
+                        || is_function(&self.text[self.tokens[first - 1].1.clone()]));
                 first - usize::from(is_call)
             }
             _ => return None,
@@ -891,11 +898,15 @@ fn is_after_base(tokens: &[(Kind, Range<usize>)], text: &str) -> bool {
 /// The length of what is in the brackets of `hex(FF)`, if it could be a number. The rest may still
 /// have to be typed.
 fn digits(text: &str) -> Option<usize> {
+    // Each space would look through all that follow.
+    if text.starts_with(char::is_whitespace) {
+        return None;
+    }
     let is_part = |c: char| is_in_name(c) || c == '.' || c.is_whitespace();
     let end = count(text, is_part);
     let length = text[..end].trim_end().len();
     let is_whole = text[end..].is_empty() || text[end..].starts_with(')');
-    (is_whole && length > 0 && !text.starts_with(char::is_whitespace)).then_some(length)
+    (is_whole && length > 0).then_some(length)
 }
 
 /// The length of a number such as `0xFF`. In `0x+1`, there is none.
