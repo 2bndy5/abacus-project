@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.0](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.6...abacus-app/v0.2.0) - 2027-01-02
+
+### 💥 Breaking changes
+
+- **Breaking:** Calculate functions of the user in [#82](https://github.com/2bndy5/abacus-project/pull/82)
+
+### 🚀 Added
+
+- List all constants and functions with a line of help in [#72](https://github.com/2bndy5/abacus-project/pull/72)
+- Read hex, octal and binary numbers in [#84](https://github.com/2bndy5/abacus-project/pull/84)
+- Add the TI-92 Plus and Voyage 200 in [#65](https://github.com/2bndy5/abacus-project/pull/65)
+- Wrap values in functions, jump to mistakes and drag the cursor in [#68](https://github.com/2bndy5/abacus-project/pull/68)
+- Add a REPL mode in [#70](https://github.com/2bndy5/abacus-project/pull/70)
+- Suggest and complete names in the REPL in [#75](https://github.com/2bndy5/abacus-project/pull/75)
+- Say which numbers a function takes in [#76](https://github.com/2bndy5/abacus-project/pull/76)
+- Show the REPL in mini mode, also in browsers in [#78](https://github.com/2bndy5/abacus-project/pull/78)
+- Give stored values names that stay in [#79](https://github.com/2bndy5/abacus-project/pull/79)
+- Select by touch, and put brackets around a selection in [#80](https://github.com/2bndy5/abacus-project/pull/80)
+- Name values and functions in the REPL in [#83](https://github.com/2bndy5/abacus-project/pull/83)
+- Use number bases in the REPL in [#85](https://github.com/2bndy5/abacus-project/pull/85)
+
+### 🛠️ Fixed
+
+- Count only the brackets that are still open in [#69](https://github.com/2bndy5/abacus-project/pull/69)
+- Keep the text if cutting could not copy it in [#81](https://github.com/2bndy5/abacus-project/pull/81)
+
 ## [0.1.6](https://github.com/2bndy5/abacus-project/compare/abacus-app/v0.1.5...abacus-app/v0.1.6) - 2026-12-30
 
 ### 🚀 Added

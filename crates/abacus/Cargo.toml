@@ -1,6 +1,6 @@
 [package]
 name = "abacus-app"
-version = "0.1.6"
+version = "0.2.0"
 description = "A calculator with exact answers"
 edition.workspace = true
 license.workspace = true
@@ -22,11 +22,11 @@ pkg-url = "{ repo }/releases/download/{ name }/v{ version }/abacus-{ version }-{
 workspace = true
 
 [dependencies]
-abacus-cas = { version = "0.1.0", path = "../abacus-cas" }
+abacus-cas = { version = "0.2.0", path = "../abacus-cas" }
 abacus-dates = { version = "0.1.0", path = "../abacus-dates" }
-abacus-icons = { version = "0.1.3", path = "../abacus-icons" }
-abacus-plot = { version = "0.1.1", path = "../abacus-plot" }
-abacus-units = { version = "0.1.1", path = "../abacus-units" }
+abacus-icons = { version = "0.1.4", path = "../abacus-icons" }
+abacus-plot = { version = "0.2.0", path = "../abacus-plot" }
+abacus-units = { version = "0.1.2", path = "../abacus-units" }
 abacus-words = { version = "0.1.0", path = "../abacus-words" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

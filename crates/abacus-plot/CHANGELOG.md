@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0](https://github.com/2bndy5/abacus-project/compare/abacus-plot/v0.1.1...abacus-plot/v0.2.0) - 2027-01-02
+
+### 💥 Breaking changes
+
+- **Breaking:** Calculate functions of the user in [#82](https://github.com/2bndy5/abacus-project/pull/82)
+
 ## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-plot/v0.1.0...abacus-plot/v0.1.1) - 2026-12-26
 
 ### 🛠️ Fixed

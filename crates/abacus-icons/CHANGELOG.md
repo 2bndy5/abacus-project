@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.3...abacus-icons/v0.1.4) - 2027-01-02
+
+### 🚀 Added
+
+- Add the TI-92 Plus and Voyage 200 in [#65](https://github.com/2bndy5/abacus-project/pull/65)
+- Show the REPL in mini mode, also in browsers in [#78](https://github.com/2bndy5/abacus-project/pull/78)
+
 ## [0.1.3](https://github.com/2bndy5/abacus-project/compare/abacus-icons/v0.1.2...abacus-icons/v0.1.3) - 2026-12-30
 
 ### 🚀 Added

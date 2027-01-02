@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/2bndy5/abacus-project/compare/abacus-cas/v0.1.0...abacus-cas/v0.2.0) - 2027-01-02
+
+### 💥 Breaking changes
+
+- **Breaking:** Calculate functions of the user in [#82](https://github.com/2bndy5/abacus-project/pull/82)
+
+### 🚀 Added
+
+- List all constants and functions with a line of help in [#72](https://github.com/2bndy5/abacus-project/pull/72)
+- Read hex, octal and binary numbers in [#84](https://github.com/2bndy5/abacus-project/pull/84)
+
 ## [0.1.0](https://github.com/2bndy5/abacus-project/releases/tag/abacus-cas/v0.1.0) - 2026-12-24
 
 ### 💥 Breaking changes

@@ -1,6 +1,6 @@
 [package]
 name = "abacus-plot"
-version = "0.1.1"
+version = "0.2.0"
 description = "Curves in the plane: points to draw, zeros, slopes, areas and lengths"
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,7 @@ default = ["sync"]
 sync = ["abacus-cas/sync"]
 
 [dependencies]
-abacus-cas = { version = "0.1.0", path = "../abacus-cas", default-features = false }
+abacus-cas = { version = "0.2.0", path = "../abacus-cas", default-features = false }
 libm = { version = "0.2", default-features = false }
 
 [dev-dependencies]
