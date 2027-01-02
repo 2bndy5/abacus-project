@@ -7,7 +7,7 @@ use super::{
     typed::{ProductOp, Sign, Typed, TypedView},
 };
 use crate::{Error, ErrorKind, Limits, Rational};
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, vec, vec::Vec};
 use core::ops::Range;
 
 /// Reads an expression.
@@ -17,10 +17,25 @@ use core::ops::Range;
 /// When the text is not a valid expression or is larger than `limits` allow. The error carries
 /// the byte range of the problem.
 pub fn parse(text: &str, limits: &Limits) -> Result<Typed, Error> {
+    parse_with(text, limits, &[])
+}
+
+/// Like [`parse`], for input that can use more functions: each with its name and its number of
+/// arguments. A name that the library has itself keeps its meaning.
+///
+/// # Errors
+///
+/// As for [`parse`].
+pub fn parse_with(
+    text: &str,
+    limits: &Limits,
+    functions: &[(&str, usize)],
+) -> Result<Typed, Error> {
     let (token, span) = lexer::next(text, 0)?;
     let mut parser = Parser {
         text,
         limits,
+        functions,
         token,
         span,
         previous: Token::End,
@@ -46,12 +61,20 @@ enum Open {
     Power(Box<Typed>),
     Root(usize),
     Group(usize),
-    Call(usize, Builtin, Vec<Typed>),
+    Call(usize, Callee, Vec<Typed>),
+}
+
+/// What is called.
+enum Callee {
+    Builtin(Builtin),
+    /// One that is not built in, and how many arguments it takes.
+    Other(String, usize),
 }
 
 struct Parser<'a> {
     text: &'a str,
     limits: &'a Limits,
+    functions: &'a [(&'a str, usize)],
     token: Token,
     span: Range<usize>,
     /// The last token consumed and where it ended.
@@ -109,7 +132,7 @@ impl Parser<'_> {
             }
             TypedView::Percent(a) => (a.depth + 1, true),
             TypedView::Power(a, b) => (a.depth.max(b.depth) + 1, a.decimal || b.decimal),
-            TypedView::Call(_, args) => {
+            TypedView::Call(_, args) | TypedView::Apply(_, args) => {
                 let (depth, decimal) = deepest(args.iter());
                 (depth + 1, decimal)
             }
@@ -172,21 +195,35 @@ impl Parser<'_> {
         let name = &self.text[span.clone()];
         self.advance()?;
         let calls = self.token == Token::Open;
-        if let Some(function) = Builtin::from_name(name) {
+        if let Some(constant) = Constant::from_name(name) {
+            return self.node(start, TypedView::Constant(constant)).map(Some);
+        }
+        let other = self.functions.iter().find(|(known, _)| *known == name);
+        let callee = match (Builtin::from_name(name), other) {
+            (Some(function), _) => Some(Callee::Builtin(function)),
+            (None, Some((_, count))) => Some(Callee::Other(name.into(), *count)),
+            (None, None) => None,
+        };
+        if let Some(callee) = callee {
             if !calls {
-                let kind = ErrorKind::MissingParentheses(function.name());
+                let kind = match callee {
+                    Callee::Builtin(function) => ErrorKind::MissingParentheses(function.name()),
+                    Callee::Other(name, _) => ErrorKind::MissingArguments(name),
+                };
                 return Err(Error::new(kind).with_span(span));
             }
-            self.nest(Open::Call(start, function, Vec::new()))?;
+            self.nest(Open::Call(start, callee, Vec::new()))?;
             self.advance()?;
             if self.token != Token::Close {
                 return Ok(None);
             }
-            self.unnest();
-            return self.call(start, function, Vec::new()).map(Some);
-        }
-        if let Some(constant) = Constant::from_name(name) {
-            return self.node(start, TypedView::Constant(constant)).map(Some);
+            return match self.open.pop() {
+                Some(Open::Call(start, callee, args)) => {
+                    self.level -= 1;
+                    self.call(start, callee, args).map(Some)
+                }
+                _ => Ok(None),
+            };
         }
         if calls && self.span.start == span.end {
             return Err(Error::new(ErrorKind::UnknownFunction(name.into())).with_span(span));
@@ -195,8 +232,22 @@ impl Parser<'_> {
     }
 
     /// Consumes the `)` after a function's last argument.
-    fn call(&mut self, start: usize, function: Builtin, args: Vec<Typed>) -> Result<Typed, Error> {
+    fn call(&mut self, start: usize, callee: Callee, args: Vec<Typed>) -> Result<Typed, Error> {
         self.advance()?;
+        let function = match callee {
+            Callee::Builtin(function) => function,
+            Callee::Other(name, expected) if args.len() == expected => {
+                return self.node(start, TypedView::Apply(name, args));
+            }
+            Callee::Other(function, expected) => {
+                let kind = ErrorKind::WrongCount {
+                    function,
+                    expected,
+                    found: args.len(),
+                };
+                return Err(Error::new(kind).with_span(start..self.end));
+            }
+        };
         let (least, most) = function.arguments();
         if (least..=most).contains(&args.len()) {
             return self.node(start, TypedView::Call(function, args));
@@ -313,14 +364,14 @@ impl Parser<'_> {
                     self.advance()?;
                     value = self.node(start, TypedView::Group(Box::new(value)))?;
                 }
-                (Some(Open::Call(start, function, mut args)), Token::Close) => {
+                (Some(Open::Call(start, callee, mut args)), Token::Close) => {
                     self.level -= 1;
                     args.push(value);
-                    value = self.call(start, function, args)?;
+                    value = self.call(start, callee, args)?;
                 }
-                (Some(Open::Call(start, function, mut args)), Token::Comma) => {
+                (Some(Open::Call(start, callee, mut args)), Token::Comma) => {
                     args.push(value);
-                    self.open.push(Open::Call(start, function, args));
+                    self.open.push(Open::Call(start, callee, args));
                     self.advance()?;
                     return Ok(None);
                 }

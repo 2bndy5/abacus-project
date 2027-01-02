@@ -3,7 +3,7 @@
 
 mod common;
 
-use abacus_cas::{Error, ErrorKind, Expr, Limits, Settings, parse};
+use abacus_cas::{Error, ErrorKind, Expr, Function, Limits, Names, Settings, parse, parse_with};
 use common::expr;
 use std::cell::Cell;
 
@@ -57,6 +57,21 @@ fn every_slow_operation_stops_when_asked() {
     stops("a long root", tidy("sqrt(10^500+1)"));
     stops("a factorial", tidy("3000!"));
     stops("a sum", tidy("x+x^2+sin(x)"));
+    stops("a function in a function", |limits| {
+        let known = [("f", 1), ("g", 1)];
+        let body = |text| parse_with(text, limits, &known).unwrap();
+        let f = Function::new(vec!["x".into()], body("g(g(x))"));
+        let g = Function::new(vec!["x".into()], body("x"));
+        let names = Names {
+            values: &[],
+            functions: &[("f", &f), ("g", &g)],
+        };
+        let settings = Settings {
+            limits: limits.clone(),
+            ..Settings::default()
+        };
+        body("f(f(1))").tidy_using(&settings, &names)
+    });
     stops("a decimal", |limits| {
         expr("sin(sqrt(2))").approx(50, &[], limits)
     });

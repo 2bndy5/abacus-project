@@ -150,6 +150,7 @@ pub fn value_of(typed: &Typed, x: f64) -> Option<f64> {
             }
             value
         }
+        TypedView::Apply(..) => return None,
         TypedView::Call(function, args) => {
             let a = of(&args[0])?;
             let b = args.get(1).map(of);

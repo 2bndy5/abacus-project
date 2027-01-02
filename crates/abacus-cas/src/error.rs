@@ -21,6 +21,11 @@ impl Error {
         self
     }
 
+    /// Forgets the place, which is in another text.
+    pub(crate) fn without_span(self) -> Self {
+        Self { span: None, ..self }
+    }
+
     /// What went wrong.
     pub fn kind(&self) -> &ErrorKind {
         &self.kind
@@ -60,6 +65,17 @@ pub enum ErrorKind {
         function: &'static str,
         /// How many arguments it takes, in words.
         expected: &'static str,
+        /// How many it was given.
+        found: usize,
+    },
+    /// A function that is not built in was used without its parentheses.
+    MissingArguments(String),
+    /// A function that is not built in was given the wrong number of arguments.
+    WrongCount {
+        /// The function's name.
+        function: String,
+        /// How many arguments it takes.
+        expected: usize,
         /// How many it was given.
         found: usize,
     },
@@ -109,6 +125,12 @@ impl fmt::Display for ErrorKind {
                 "unknown function `{name}`; to multiply, write {name}*(...)"
             ),
             Self::WrongArgumentCount {
+                function,
+                expected,
+                found,
+            } => write!(f, "`{function}` takes {expected} argument(s), not {found}"),
+            Self::MissingArguments(name) => write!(f, "`{name}` needs parentheses: {name}(...)"),
+            Self::WrongCount {
                 function,
                 expected,
                 found,
