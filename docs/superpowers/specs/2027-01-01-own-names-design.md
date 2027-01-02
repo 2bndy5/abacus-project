@@ -124,6 +124,8 @@ This is [issue 67](https://github.com/2bndy5/abacus-project/issues/67), the foll
   line reaches. The worker calculates, and its outcome says what was defined.
 - The history keeps the values of variables in a line, as it does for `ans`. Two equal lines with different answers are two
   entries.
+- `ans` is saved on its own, since definitions can push its line out of the history. That is so without a history too
+  (decided in the review).
 - File version 12, since an older Abacus would lose the names. `saved-11.ron` must still load.
 
 ## Order

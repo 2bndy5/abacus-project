@@ -610,6 +610,7 @@ fn files_of_the_twelfth_version_still_load() {
         ["hyp(x, y) = √(x^2+y^2)", "f(x) = a×x^2+1", "a = 5"]
     );
     assert_eq!(keys.pairs()[2], "f(3)+a → 51");
+    assert!(text.contains(",ans:Some((exact:\"51\""));
     keys.type_in("hyp(3,4)+a\n");
     assert_eq!(keys.last(), "hyp(3,4)+a → 10");
 
@@ -774,5 +775,59 @@ fn the_name_that_was_typed_comes_first() {
         let edit = keys.0.suggestions()[0].edit();
         keys.act(Action::Edit(edit));
         assert_eq!(keys.line(), name);
+    }
+}
+
+#[test]
+fn ans_survives_a_restart_without_its_line() {
+    let restarted = |keys: &Keys| {
+        let text = keys.0.to_text();
+        let (session, is_whole) = Session::read(&text);
+        assert!(is_whole);
+        assert_eq!(session.to_text(), text);
+        Keys(session)
+    };
+    for history_limit in [0, 1] {
+        let mut keys = repl("");
+        keys.act(Action::Change(Settings {
+            history_limit,
+            ..Settings::default()
+        }));
+        keys.type_in("1÷3\nf(x)=x\n");
+        let mut keys = restarted(&keys);
+        keys.write("ans×3").act(Action::Equals);
+        assert_eq!(keys.last(), "ans×3 → 1");
+
+        // Programmer mode has its own.
+        keys.act(Action::Mode(Mode::Programmer));
+        keys.write("7").act(Action::Equals);
+        keys.act(Action::Mode(Mode::Repl));
+        keys.type_in("5\n");
+        let mut keys = restarted(&keys);
+        keys.act(Action::Mode(Mode::Programmer));
+        keys.write("ans+1").act(Action::Equals);
+        assert_eq!(keys.0.words().answer().unwrap().word.exact(), 8.into());
+    }
+
+    // There is none yet, and that is no damage.
+    let mut keys = restarted(&repl("f(x)=x\n"));
+    keys.write("ans").act(Action::Equals);
+    assert!(matches!(keys.0.shown(), Shown::Mistake(_)));
+}
+
+#[test]
+fn a_damaged_ans_is_the_one_of_the_history() {
+    let text = repl("4\n").0.to_text();
+    for (old, new) in [
+        (",ans:Some((exact:\"4\"", ",ans:Some((exact:\"4+\""),
+        (",ans:Some(", ",ans:Sum("),
+    ] {
+        let damaged = text.replacen(old, new, 1);
+        assert_ne!(damaged, text);
+        let (session, is_whole) = Session::read(&damaged);
+        assert!(!is_whole);
+        let mut keys = Keys(session);
+        keys.write("ans+1").act(Action::Equals);
+        assert_eq!(keys.last(), "ans+1 → 5");
     }
 }

@@ -39,6 +39,9 @@ struct File {
     units: SavedUnits,
     graph: SavedGraph,
     names: Vec<SavedName>,
+    /// The history may not have its line any more.
+    ans: Option<SavedValue>,
+    word_ans: Option<String>,
 }
 
 /// A part of a file as text, so that one that cannot be read does not cost the others.
@@ -72,6 +75,10 @@ struct Parts {
     graph: Part,
     #[serde(deserialize_with = "present")]
     names: Part,
+    #[serde(deserialize_with = "present")]
+    ans: Part,
+    #[serde(deserialize_with = "present")]
+    word_ans: Part,
 }
 
 /// Reads a part that is there. The file does not say `Some`.
@@ -99,6 +106,24 @@ impl Reader {
         match part {
             Some(part) => self.part(Some(part)).unwrap_or_default(),
             None => T::default(),
+        }
+    }
+
+    /// Reads the value of `ans`. Older files do not have it, but the history may.
+    fn ans<S: DeserializeOwned, T>(
+        &mut self,
+        part: Part,
+        read: impl FnOnce(S) -> Option<T>,
+        of_history: Option<T>,
+    ) -> Option<T> {
+        if part.is_none() {
+            return of_history;
+        }
+        match self.part::<Option<S>>(part) {
+            Some(Some(saved)) => self.note(read(saved)).or(of_history),
+            // There was none yet.
+            Some(None) => None,
+            None => of_history,
         }
     }
 
@@ -567,6 +592,8 @@ impl Session {
             },
             graph: SavedGraph::new(&self.graph),
             names: self.own.iter().map(SavedName::new).collect(),
+            ans: self.latest.as_ref().map(SavedValue::new),
+            word_ans: self.words.latest.as_ref().map(Exact::to_string),
         };
         ron::to_string(&file).unwrap_or_default()
     }
@@ -606,6 +633,12 @@ impl Session {
             Entry::Exact(_) => None,
             Entry::Word(entry) => Some(entry.answer.word.exact()),
         });
+        let latest = reader.ans(parts.ans, |value: SavedValue| value.read(), latest);
+        let latest_word = reader.ans(
+            parts.word_ans,
+            |text: String| read_exact(&text),
+            latest_word,
+        );
         let memory = reader.list(parts.memory, |answer| {
             answer.into_rust::<SavedAnswer>().ok()?.read()
         });

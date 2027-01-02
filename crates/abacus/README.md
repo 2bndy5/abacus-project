@@ -285,8 +285,8 @@ In the mode with the TI calculator, characters are typed with whatever keys they
 
 ## The saved file
 
-Settings, history, memory and exchange rates are in `app.ron`, in `%APPDATA%\abacus\data` on Windows and
-`~/.local/share/abacus` on Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are
+Settings, history, memory, your names, the last answer and exchange rates are in `app.ron`, in
+`%APPDATA%\abacus\data` on Windows and `~/.local/share/abacus` on Linux. If a part of it cannot be read, or if a newer version wrote it, the other parts are
 still used. The old text is kept in the same file under `abacus-unread-1` and so on. A file that cannot be read at all
 is copied to `app-unread-1.ron` beside it. There can be 20 of each. Only exchange rates that cannot be read are not
 kept, since Abacus can get them again.
