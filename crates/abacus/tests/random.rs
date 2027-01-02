@@ -82,6 +82,7 @@ fn action() -> impl Strategy<Value = Action> {
             ])
         }),
         1 => Just(Action::Mode(Mode::TiCalculator)),
+        1 => Just(Action::Mode(Mode::Programmer)),
         2 => Just(Action::Mode(Mode::Standard)),
         3 => Just(Action::Mode(Mode::Repl)),
         3 => proptest::sample::select(vec![Step::Older, Step::Newer, Step::To(1)])

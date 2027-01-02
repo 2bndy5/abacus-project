@@ -35,9 +35,9 @@ use crate::fetch::{Fetch, Offline, Online};
 use crate::hp::store::Store as HpStore;
 use crate::hp::{Hp, HpModel};
 use crate::session::{
-    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Fetching, Form, GraphAction,
-    GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote, Session,
-    Settings, Size, Source, Worker,
+    self, Action, Area, Base, Date, DateField, DatesAction, Edit, Entry, Fetching, Form,
+    GraphAction, GraphJob, Job, Line, MemoryJob, MemoryKey, Mode, Moment, Part, Place, RatesNote,
+    Session, Settings, Size, Source, Worker,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::start::Start;
@@ -628,6 +628,14 @@ impl App {
             }
             Command::Act(Action::Edit(edit)) if self.field.is_some() => self.edit_field(ctx, &edit),
             Command::Act(Action::Equals) if self.field.is_some() => self.set_field(ctx, None),
+            // Mini mode only has the REPL.
+            Command::Act(Action::Recall(index))
+                if view.before.is_some()
+                    && matches!(self.session.history().get(index), Some(Entry::Word(_))) =>
+            {
+                self.follow(ctx, Command::Mini);
+                self.follow(ctx, Command::Act(Action::Recall(index)));
+            }
             Command::Act(action) => {
                 if ends_typing(&action) {
                     self.set_field(ctx, None);

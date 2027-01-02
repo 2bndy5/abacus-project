@@ -1450,7 +1450,8 @@ fn repl(typed: &str) -> Keys {
 fn pairs(keys: &Keys) -> Vec<(String, String)> {
     let pairs = keys.0.pairs().into_iter();
     pairs
-        .map(|(_, entry)| (entry.line.clone(), entry.answer.text().unwrap().clone()))
+        .filter_map(|(_, entry)| entry.exact())
+        .map(|entry| (entry.line.clone(), entry.answer.text().unwrap().clone()))
         .collect()
 }
 
@@ -1815,7 +1816,10 @@ fn the_angle_of_an_old_line_ends_with_it() {
         assert_eq!(keys.0.angle(), AngleUnit::Degrees);
         end(&mut keys);
         assert_eq!(keys.0.angle(), AngleUnit::Radians);
-        assert_eq!(keys.0.pairs()[0].1.answer.angle, AngleUnit::Degrees);
+        assert_eq!(
+            keys.0.pairs()[0].1.exact().unwrap().answer.angle,
+            AngleUnit::Degrees
+        );
         // One that was chosen meanwhile stays.
         steps(&mut keys, &[Older]);
         keys.act(Action::Angle(AngleUnit::Gradians));

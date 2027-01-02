@@ -1,13 +1,13 @@
 //! The REPL: the finished lines with their answers, and the next line below them.
 
 use super::keypad::{Button, Label};
-use super::{Command, display, fonts, item_height, mark, theme::Colors};
-use crate::session::{Action, ExactEntry, Session, Step};
+use super::{Command, display, fonts, item_height, mark, theme::Colors, words};
+use crate::session::{Action, Listed, Session, Step, WordEntry};
 use abacus_icons::icons;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    Color32, Context, Galley, Key, Modifiers, Popup, Pos2, Rect, Response, ScrollArea, Sense,
-    SetOpenCommand, Ui, UiBuilder, pos2, vec2,
+    Align, Color32, Context, Galley, Key, Modifiers, Popup, Pos2, Rect, Response, ScrollArea,
+    Sense, SetOpenCommand, Ui, UiBuilder, pos2, vec2,
 };
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -121,9 +121,9 @@ impl Repl {
                 );
                 let is_chosen = stepped == Some(index);
                 let pressed = ui.push_id(place.unwrap_or(index), |ui| {
-                    let response = pair(ui, rect, entry, is_chosen, colors);
+                    let response = pair(ui, rect, *entry, is_chosen, colors);
                     let is_by_key = wants_menu && (is_chosen || response.has_focus());
-                    let chosen = menu(&response, is_by_key, *place, entry, colors);
+                    let chosen = menu(&response, is_by_key, *place, *entry, colors);
                     // Without a history, there is only the latest one.
                     let back = place.map_or(Action::Step(Step::To(index)), Action::Recall);
                     // The first click of several may have been on a list of names above it.
@@ -131,7 +131,9 @@ impl Repl {
                     chosen
                         .or_else(|| (response.clicked() && is_first).then_some(Command::Act(back)))
                 });
-                if pressed.inner.is_some() {
+                let opens = matches!(entry, Listed::Word(_))
+                    && matches!(pressed.inner, Some(Command::Act(Action::Recall(_))));
+                if pressed.inner.is_some() && !opens {
                     // What is typed next goes to the line.
                     ui.memory_mut(|memory| memory.request_focus(display::line_id()));
                 }
@@ -155,7 +157,7 @@ impl Repl {
         ctx: &Context,
         width: f32,
         session: &Session,
-        pairs: &[(Option<usize>, &ExactEntry)],
+        pairs: &[(Option<usize>, Listed<'_>)],
     ) -> bool {
         let measured = Some([width, ctx.pixels_per_point()]);
         let is_changed = self.revision != Some(session.revision());
@@ -170,12 +172,20 @@ impl Repl {
         self.rows.clear();
         for (index, (_, entry)) in pairs.iter().enumerate() {
             let mut hasher = DefaultHasher::new();
-            let answer = &entry.answer;
-            let decimal = answer.decimal.as_ref().map(|decimal| &decimal.text);
-            (&entry.line, &answer.exact, decimal, answer.decimal_first).hash(&mut hasher);
+            match entry {
+                Listed::Exact(entry) => {
+                    let answer = &entry.answer;
+                    let decimal = answer.decimal.as_ref().map(|decimal| &decimal.text);
+                    (&entry.line, &answer.exact, decimal, answer.decimal_first).hash(&mut hasher);
+                }
+                Listed::Word(entry) => {
+                    let answer = words::grouped(entry.answer.word, entry.base);
+                    (&entry.line, words::entry_tag(entry), answer).hash(&mut hasher);
+                }
+            }
             let key = hasher.finish();
             let height = self.heights.get(&key).copied();
-            let height = height.unwrap_or_else(|| height_of(ctx, width, entry));
+            let height = height.unwrap_or_else(|| height_of(ctx, width, *entry));
             heights.insert(key, height);
             if index > 0 {
                 top += BETWEEN;
@@ -214,8 +224,43 @@ fn wrapped(ctx: &Context, width: f32, line: &str, colors: Option<&Colors>) -> Ar
     ctx.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn height_of(ctx: &Context, width: f32, entry: &ExactEntry) -> f32 {
-    let line = wrapped(ctx, width, &entry.line, None).size().y;
+/// What was calculated in programmer mode: how, and the answer in as many rows as it needs.
+struct WordTexts {
+    tag: Arc<Galley>,
+    answer: Arc<Galley>,
+}
+
+impl WordTexts {
+    fn new(ctx: &Context, width: f32, entry: &WordEntry, colors: Option<&Colors>) -> Self {
+        let color = |color: fn(&Colors) -> Color32| colors.map_or(Color32::PLACEHOLDER, color);
+        let text = words::grouped(entry.answer.word, entry.base);
+        let is_short = display::width(ctx, &text, fonts::semibold(20.0)) <= width;
+        let font = fonts::semibold(if is_short { 20.0 } else { 14.0 });
+        let mut answer = LayoutJob::simple(text, font, color(|colors| colors.text), width);
+        answer.halign = Align::RIGHT;
+        let tag = LayoutJob::simple(
+            words::entry_tag(entry),
+            fonts::text(11.0),
+            color(|colors| colors.dim),
+            width,
+        );
+        ctx.fonts_mut(|fonts| Self {
+            tag: fonts.layout_job(tag),
+            answer: fonts.layout_job(answer),
+        })
+    }
+}
+
+fn height_of(ctx: &Context, width: f32, entry: Listed<'_>) -> f32 {
+    let line = wrapped(ctx, width, entry.line(), None).size().y;
+    let entry = match entry {
+        Listed::Exact(entry) => entry,
+        Listed::Word(entry) => {
+            let texts = WordTexts::new(ctx, width - 2.0 * SIDE, entry, None);
+            let height = texts.tag.size().y + line + BETWEEN_ROWS + texts.answer.size().y;
+            return (2.0 * AROUND + height).ceil();
+        }
+    };
     let in_base = entry.in_base();
     let width = width - 2.0 * SIDE;
     let answer = display::PairAnswer::new(ctx, width, &entry.answer, in_base.as_deref());
@@ -236,7 +281,7 @@ fn menu(
     response: &Response,
     is_by_key: bool,
     place: Option<usize>,
-    entry: &ExactEntry,
+    entry: Listed<'_>,
     colors: &Colors,
 ) -> Option<Command> {
     let mut popup = Popup::context_menu(response);
@@ -258,10 +303,13 @@ fn menu(
     let shown = popup.show(|ui| {
         // Without a history, there is only the latest one.
         let delete = place.map_or(Action::ClearHistory, Action::Forget);
-        let answer = entry.answer.text().cloned().unwrap_or_default();
+        let answer = match entry {
+            Listed::Exact(entry) => entry.answer.text().cloned().unwrap_or_default(),
+            Listed::Word(entry) => entry.to_type(),
+        };
         let items = [
             ("", "Copy answer", Command::CopyText(answer)),
-            ("", "Copy line", Command::CopyText(entry.line.clone())),
+            ("", "Copy line", Command::CopyText(entry.line().into())),
             (icons::DELETE, "Delete", Command::Act(delete)),
             ("", "Clear history", Command::Act(Action::ClearHistory)),
         ];
@@ -284,7 +332,11 @@ fn menu(
 }
 
 /// Draws a line and its answer.
-fn pair(ui: &mut Ui, rect: Rect, entry: &ExactEntry, is_chosen: bool, colors: &Colors) -> Response {
+fn pair(ui: &mut Ui, rect: Rect, entry: Listed<'_>, is_chosen: bool, colors: &Colors) -> Response {
+    let entry = match entry {
+        Listed::Exact(entry) => entry,
+        Listed::Word(entry) => return word_pair(ui, rect, entry, colors),
+    };
     let line = display::shown_as(&entry.line);
     let in_base = entry.in_base();
     let mut name = display::finished(&line, &display::main_name(&entry.answer));
@@ -301,5 +353,23 @@ fn pair(ui: &mut Ui, rect: Rect, entry: &ExactEntry, is_chosen: bool, colors: &C
     ui.painter().galley(inside.min, galley, colors.text);
     display::PairAnswer::new(ui.ctx(), inside.width(), &entry.answer, in_base.as_deref())
         .draw(ui, below, colors);
+    response
+}
+
+/// Draws a line of programmer mode, with how it was calculated above it.
+fn word_pair(ui: &mut Ui, rect: Rect, entry: &WordEntry, colors: &Colors) -> Response {
+    let inside = rect.shrink2(vec2(SIDE, AROUND));
+    let texts = WordTexts::new(ui.ctx(), inside.width(), entry, Some(colors));
+    let line = display::shown_as(&entry.line);
+    let finished = display::finished(&line, texts.answer.text());
+    let name = format!("{}: {finished}. Open in programmer mode", texts.tag.text());
+    let response = Button::new(Label::Text(""), &name).show(ui, rect, colors);
+    let line = wrapped(ui.ctx(), rect.width(), &entry.line, Some(colors));
+    let below_tag = inside.top() + texts.tag.size().y;
+    let below_line = below_tag + line.size().y + BETWEEN_ROWS;
+    let painter = ui.painter();
+    painter.galley(inside.min, texts.tag, colors.dim);
+    painter.galley(pos2(inside.left(), below_tag), line, colors.text);
+    painter.galley(pos2(inside.right(), below_line), texts.answer, colors.text);
     response
 }

@@ -19,6 +19,16 @@ pub struct WordEntry {
     pub answer: Answer,
 }
 
+impl WordEntry {
+    /// The answer as it can be typed in the REPL: its value, and not its bits.
+    pub fn to_type(&self) -> String {
+        let value = self.answer.word.exact();
+        let sign = if value.is_negative() { "-" } else { "" };
+        let value = Exact::new(false, value.magnitude());
+        format!("{sign}{}{}", self.base.prefix(), value.to_text(self.base))
+    }
+}
+
 /// What stands below the line in programmer mode.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum WordShown {

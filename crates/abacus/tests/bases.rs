@@ -2,7 +2,9 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
 use abacus::session::Edit::*;
-use abacus::session::{Action, Mode, Session, Shown, calculate};
+use abacus::session::{
+    Action, Base, Listed, Mode, Session, Settings, Shown, Size, Step, WordShown, calculate,
+};
 
 /// A session that calculates each job at once.
 struct Keys(Session);
@@ -33,6 +35,15 @@ impl Keys {
         self.act(Action::Edit(Insert(line.into())))
     }
 
+    /// Finishes a line of programmer mode, in 8 bits.
+    fn in_words(&mut self, base: Base, signed: bool, line: &str) {
+        self.act(Action::Mode(Mode::Programmer));
+        self.act(Action::Base(base));
+        self.act(Action::Size(Size::Bits8));
+        self.act(Action::Signed(signed));
+        self.write(line).act(Action::Equals);
+    }
+
     fn line(&self) -> &str {
         self.0.line().text()
     }
@@ -49,7 +60,8 @@ impl Keys {
     fn pairs(&self) -> Vec<String> {
         let pairs = self.0.pairs().into_iter();
         pairs
-            .map(|(_, entry)| format!("{} → {}", entry.line, entry.answer.text().unwrap()))
+            .filter_map(|(_, entry)| entry.exact())
+            .map(|entry| format!("{} → {}", entry.line, entry.answer.text().unwrap()))
             .collect()
     }
 
@@ -201,7 +213,7 @@ fn brackets_of_other_bases_close() {
 
 /// The last answer in its base.
 fn last_form(keys: &Keys) -> Option<String> {
-    keys.0.pairs().pop().unwrap().1.in_base()
+    keys.0.pairs().pop().unwrap().1.exact().unwrap().in_base()
 }
 
 #[test]
@@ -379,4 +391,118 @@ fn bases_complete_after_to() {
     let mut keys = repl("5 two he");
     keys.act(Action::Edit(edit));
     assert_eq!(keys.line(), "5 two hex(");
+}
+
+/// `FF+1` in programmer mode, between two lines of the REPL. In 8 bits, it is 0.
+fn mixed() -> Keys {
+    let mut keys = repl("1+1\n");
+    keys.in_words(Base::Hex, false, "FF+1");
+    keys.act(Action::Mode(Mode::Repl)).type_in("2+2\n");
+    keys
+}
+
+fn lines(keys: &Keys) -> Vec<String> {
+    let pairs = keys.0.pairs().into_iter();
+    pairs.map(|(_, entry)| entry.line().into()).collect()
+}
+
+#[test]
+fn lines_of_programmer_mode_are_listed() {
+    let mut keys = mixed();
+    assert_eq!(lines(&keys), ["1+1", "FF+1", "2+2"]);
+    assert!(matches!(keys.0.pairs()[1], (Some(1), Listed::Word(_))));
+    keys.type_in("7");
+    for (step, line, place) in [
+        (Step::Older, "2+2", Some(2)),
+        (Step::Older, "1+1", Some(0)),
+        (Step::Older, "1+1", Some(0)),
+        (Step::Newer, "2+2", Some(2)),
+        (Step::Newer, "7", None),
+    ] {
+        keys.act(Action::Step(step));
+        assert_eq!((keys.line(), keys.0.stepped()), (line, place));
+    }
+    // There is nothing newer to go to, but the draft.
+    let mut keys = repl("1+1\n");
+    keys.in_words(Base::Hex, false, "FF+1");
+    keys.act(Action::Mode(Mode::Repl)).type_in("7");
+    for (step, line) in [(Step::Older, "1+1"), (Step::Newer, "7")] {
+        keys.act(Action::Step(step));
+        assert_eq!(keys.line(), line);
+    }
+}
+
+#[test]
+fn the_place_stays_when_a_line_of_programmer_mode_goes() {
+    for (steps, line, place) in [(1, "2+2", 1), (2, "1+1", 0)] {
+        let mut keys = mixed();
+        for _ in 0..steps {
+            keys.act(Action::Step(Step::Older));
+        }
+        keys.act(Action::Forget(1));
+        assert_eq!(lines(&keys), ["1+1", "2+2"]);
+        assert_eq!((keys.line(), keys.0.stepped()), (line, Some(place)));
+    }
+    // One that leaves a full history moves the others.
+    let mut keys = mixed();
+    keys.act(Action::Step(Step::Older));
+    keys.act(Action::Change(Settings {
+        history_limit: 1,
+        ..Settings::default()
+    }));
+    assert_eq!(
+        (lines(&keys), keys.0.stepped()),
+        (vec!["2+2".into()], Some(0))
+    );
+}
+
+#[test]
+fn ans_stays_that_of_the_repl() {
+    let mut keys = mixed();
+    let before = keys.0.revision();
+    keys.in_words(Base::Hex, false, "FF+2");
+    assert_ne!(keys.0.revision(), before);
+    keys.act(Action::Mode(Mode::Repl)).type_in("+1\n");
+    assert_eq!(keys.last(), "ans+1 → 5");
+}
+
+#[test]
+fn a_line_of_programmer_mode_is_recalled_there() {
+    let mut keys = mixed();
+    keys.act(Action::Mode(Mode::Programmer));
+    keys.act(Action::Base(Base::Decimal));
+    keys.act(Action::Size(Size::Bits64));
+    keys.act(Action::Mode(Mode::Repl)).act(Action::Recall(1));
+    let words = keys.0.words();
+    assert_eq!((keys.0.mode(), keys.line()), (Mode::Programmer, "FF+1"));
+    assert_eq!((words.base(), words.kind().size), (Base::Hex, Size::Bits8));
+    assert!(!words.kind().signed);
+    let WordShown::Final(answer) = words.shown() else {
+        panic!("{:?}", words.shown());
+    };
+    assert_eq!(answer.word.bits(), 0);
+}
+
+#[test]
+fn copied_answers_of_programmer_mode_keep_their_value() {
+    for (base, signed, line, text, value) in [
+        (Base::Hex, false, "FF", "0xFF", "255"),
+        (Base::Hex, true, "FF", "-0x1", "-1"),
+        (Base::Hex, true, "80", "-0x80", "-128"),
+        (Base::Hex, false, "FF+1", "0x0", "0"),
+        (Base::Binary, false, "101", "0b101", "5"),
+        (Base::Octal, false, "17", "0o17", "15"),
+        (Base::Decimal, true, "-12", "-12", "-12"),
+    ] {
+        let mut keys = repl("");
+        keys.in_words(base, signed, line);
+        let (_, Listed::Word(entry)) = keys.0.pairs()[0] else {
+            panic!("{line}");
+        };
+        let copied = entry.to_type();
+        assert_eq!(copied, text);
+        keys.act(Action::Mode(Mode::Repl));
+        keys.write(&copied).act(Action::Equals);
+        assert_eq!(keys.last(), format!("{text} → {value}"));
+    }
 }

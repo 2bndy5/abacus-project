@@ -338,6 +338,33 @@ impl Entry {
     }
 }
 
+/// A finished line that the REPL shows.
+#[derive(Clone, Copy, Debug)]
+pub enum Listed<'a> {
+    /// One of its own, or of standard or scientific mode.
+    Exact(&'a ExactEntry),
+    /// One of programmer mode, which can only be opened there.
+    Word(&'a WordEntry),
+}
+
+impl<'a> Listed<'a> {
+    /// The text of the line.
+    pub fn line(self) -> &'a str {
+        match self {
+            Self::Exact(entry) => &entry.line,
+            Self::Word(entry) => &entry.line,
+        }
+    }
+
+    /// The line, if it can be brought back to the REPL.
+    pub fn exact(self) -> Option<&'a ExactEntry> {
+        match self {
+            Self::Exact(entry) => Some(entry),
+            Self::Word(_) => None,
+        }
+    }
+}
+
 /// A finished line of standard or scientific mode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactEntry {
@@ -685,16 +712,17 @@ impl Session {
 
     /// The finished lines that the REPL shows, oldest first, with their place in the history. The
     /// latest one is there even if no history is kept.
-    pub fn pairs(&self) -> Vec<(Option<usize>, &ExactEntry)> {
+    pub fn pairs(&self) -> Vec<(Option<usize>, Listed<'_>)> {
         let entries = self.history.iter().enumerate();
-        let kept = entries.filter_map(|(index, entry)| match entry {
-            Entry::Exact(entry) => Some((Some(index), entry)),
-            Entry::Word(_) => None,
+        let kept = entries.map(|(index, entry)| match entry {
+            Entry::Exact(entry) => (Some(index), Listed::Exact(entry)),
+            Entry::Word(entry) => (Some(index), Listed::Word(entry)),
         });
         let has_history = self.settings.history_limit > 0;
         let latest = self.finished.iter().filter(|_| !has_history);
-        let entries = kept.chain(latest.map(|entry| (None, entry)));
-        entries.filter(|(_, entry)| entry.is_pair()).collect()
+        let entries = kept.chain(latest.map(|entry| (None, Listed::Exact(entry))));
+        let is_pair = |entry: Listed<'_>| entry.exact().is_none_or(ExactEntry::is_pair);
+        entries.filter(|(_, entry)| is_pair(*entry)).collect()
     }
 
     /// Changes whenever [`Session::pairs`] does.
@@ -837,7 +865,7 @@ impl Session {
         }
         complete::suggestions(&self.line, &self.known, &self.own, |known| {
             let pairs = self.pairs().into_iter().rev();
-            let mut answers = pairs.map(|(_, entry)| &entry.answer);
+            let mut answers = pairs.filter_map(|(_, entry)| Some(&entry.exact()?.answer));
             let answer = answers.find(|answer| answer.value() == known.value)?;
             Some(answer.marked_text()).filter(|text| !text.is_empty())
         })
@@ -1127,16 +1155,26 @@ impl Session {
         if self.mode != Mode::Repl {
             return None;
         }
-        let count = self.pairs().len();
+        let pairs = self.pairs();
+        // Those of programmer mode are passed over, since an arrow key should not change the mode.
+        let is_exact = |place: &usize| {
+            let entry = pairs.get(*place);
+            entry.is_some_and(|(_, entry)| entry.exact().is_some())
+        };
+        let older = |end: usize| (0..end).rev().find(is_exact);
         let at = self.stepped.as_ref();
         let place = match (step, at) {
             (Step::To(place), _) => place,
-            (Step::Older, None) => count.checked_sub(1)?,
-            (Step::Older, Some(at)) => at.place.checked_sub(1)?,
+            (Step::Older, None) => older(pairs.len())?,
+            (Step::Older, Some(at)) => older(at.place)?,
             (Step::Newer, None) => return None,
-            (Step::Newer, Some(at)) => at.place + usize::from(!at.is_gone),
+            (Step::Newer, Some(at)) => {
+                let start = at.place + usize::from(!at.is_gone);
+                (start..pairs.len()).find(is_exact).unwrap_or(pairs.len())
+            }
         };
-        let Some(entry) = self.pairs().get(place).map(|(_, entry)| (*entry).clone()) else {
+        let entry = pairs.get(place).and_then(|(_, entry)| entry.exact());
+        let Some(entry) = entry.cloned() else {
             return match step {
                 Step::Newer => self.back_to_draft(),
                 _ => None,
