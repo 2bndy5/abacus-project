@@ -714,6 +714,13 @@ fn a_formula_is_not_stored() {
     assert_eq!(store(&mut keys), 0);
     keys.type_in("+1\n");
     assert_eq!(keys.last(), "ans+1 → 5");
+    for remove in [Action::Forget(2), Action::ClearHistory] {
+        // Also while an older line is looked at.
+        keys.type_in("h(x)=x\n").act(Action::Step(Step::Older));
+        keys.act(remove).act(Action::Step(Step::Newer));
+        assert_eq!(keys.line(), "");
+        assert_eq!(store(&mut keys), 0);
+    }
     keys.type_in("h(x)=x\n").act(Action::ClearHistory);
     assert_eq!(store(&mut keys), 0);
     keys.write("g(x)=x+2");
@@ -757,4 +764,15 @@ fn a_function_can_be_defined_in_the_converter() {
         "{:?}",
         keys.0.shown()
     );
+}
+
+#[test]
+fn the_name_that_was_typed_comes_first() {
+    for name in ["rate", "RATE", "Rate"] {
+        let mut keys = repl("rate=1\nRate=2\nRATE=3\n");
+        keys.type_in(name);
+        let edit = keys.0.suggestions()[0].edit();
+        keys.act(Action::Edit(edit));
+        assert_eq!(keys.line(), name);
+    }
 }

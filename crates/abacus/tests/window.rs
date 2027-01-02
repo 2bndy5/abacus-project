@@ -7350,11 +7350,20 @@ fn pictures_of_the_names() {
 }
 
 #[test]
-fn enter_shows_the_answer_in_place_of_the_names() {
-    let mut window = repl("a=5");
-    press(&mut window, Key::Enter);
-    click(&mut window, &["Names"]);
-    type_in(&mut window, "a*3");
-    press(&mut window, Key::Enter);
-    window.get_by_label("a×3 = 15");
+fn the_answer_appears_in_place_of_the_names() {
+    for end in ["", "="] {
+        let mut window = repl("a=5");
+        press(&mut window, Key::Enter);
+        click(&mut window, &["Names"]);
+        // More can be defined while they are shown.
+        type_in(&mut window, "b=");
+        window.get_by_label("Type a, 5");
+        type_in(&mut window, "7=");
+        window.get_by_label("Type b, 7");
+        type_in(&mut window, &format!("a*3{end}"));
+        if end.is_empty() {
+            press(&mut window, Key::Enter);
+        }
+        window.get_by_label("a×3 = 15");
+    }
 }

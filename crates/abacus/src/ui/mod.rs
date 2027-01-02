@@ -643,10 +643,9 @@ impl App {
                 if let Action::Recall(_) | Action::Memory(MemoryKey::Recall(_)) = action {
                     view.is_open = false;
                 }
-                // The answer appears where the names are, but one can look up names to define more.
-                let has_answer =
-                    matches!(action, Action::Equals) && !self.session.line().text().contains('=');
-                if has_answer || matches!(action, Action::UseName(_)) {
+                let is_end = matches!(action, Action::Equals | Action::EqualsSign)
+                    && !self.session.line().text().contains('=');
+                if matches!(action, Action::UseName(_)) {
                     view.has_names = false;
                 }
                 if view.before.is_none()
@@ -657,6 +656,11 @@ impl App {
                     ctx.memory_mut(|memory| memory.request_focus(display::line_id()));
                 }
                 self.act(ctx, action);
+                // The answer appears where the names are. They stay for a definition, which may
+                // need them.
+                if is_end && !self.session.line().text().contains('=') {
+                    self.view.has_names = false;
+                }
             }
             Command::Accept => match view.complete.accepted(&self.session) {
                 Some(edit) => self.follow(ctx, Command::Act(Action::Edit(edit))),

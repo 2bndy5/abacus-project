@@ -42,9 +42,10 @@ pub(super) fn suggestions(
     own: &[Own],
     value_of: impl Fn(&Known) -> Option<String>,
 ) -> Vec<Suggestion> {
-    let Some(letters) = line.letters().map(str::to_ascii_lowercase) else {
+    let Some(typed) = line.letters() else {
         return Vec::new();
     };
+    let letters = typed.to_ascii_lowercase();
     let constant = |name: &'static str, value, help: &'static str| Suggestion {
         name: name.into(),
         forms: Vec::new(),
@@ -88,11 +89,12 @@ pub(super) fn suggestions(
     let all = constants.chain(ans).chain(functions).chain(own);
     let all = all.map(|one| (one.name.to_ascii_lowercase(), one));
     let mut found: Vec<_> = all.filter(|(name, _)| name.contains(&letters)).collect();
-    // What was typed in full is meant. Of the others, those of the user come first, and the shorter
+    // What was typed in full is meant, in the same case if there are several. Of the others, those of the user come first, and the shorter
     // name is the more likely one.
     found.sort_by_key(|(name, one)| {
         let starts = name.starts_with(&letters);
-        (*name != letters, !starts, one.takes.is_none(), name.len())
+        let is_other = (one.name != typed, *name != letters);
+        (is_other, !starts, one.takes.is_none(), name.len())
     });
     let mut found: Vec<_> = found.into_iter().map(|(_, one)| one).collect();
     for one in &mut found {

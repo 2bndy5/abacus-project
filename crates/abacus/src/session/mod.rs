@@ -1047,6 +1047,14 @@ impl Session {
             // Nothing else would tell that the answer is a formula.
             self.shown = Shown::Nothing;
         }
+        if let Some(entry) = &self.finished
+            && names::defines_function(&entry.line)
+            && let Some(Stepped { draft, .. }) = &mut self.stepped
+            && draft.line.text().trim().is_empty()
+        {
+            // The same for the empty line that comes back after an older one.
+            draft.shown = Shown::Nothing;
+        }
         self.finished = None;
     }
 
