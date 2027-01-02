@@ -3,7 +3,7 @@
 use super::line::{self, Kind, Line};
 use super::{Answer, Mistake};
 use abacus_cas::{ErrorKind, Limits, parse};
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range};
 
 /// A name that the user gave, and what it stands for.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,8 +147,11 @@ pub(super) fn is_of_line(name: &str) -> bool {
 
 /// Whether Abacus has a meaning for a name, so that the user cannot give it another.
 pub(super) fn is_taken(name: &str) -> bool {
+    // `2E3` is a number, so `E` and `E3` cannot be used after one.
+    let is_exponent = (name.strip_prefix(['e', 'E']))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()));
     // The signs `π` and `θ` are no names.
-    is_of_line(name) || line::is_known(name) || !name.is_ascii()
+    is_of_line(name) || line::is_known(name) || is_exponent || !name.is_ascii()
 }
 
 /// Whether a line defines a function. Its answer is a formula then.
@@ -196,6 +199,22 @@ pub(super) fn can_define(line: &Line, own: &[Own]) -> bool {
         Some(parameters) => !(is(&name, true) && parameters.iter().all(|name| is(name, false))),
         None => true,
     }
+}
+
+/// A formula without spaces between the functions of the user and their brackets. Without the
+/// function, `f (x)` would be a multiplication.
+pub(super) fn with_plain_calls(body: &str, parameters: &[String], own: &[Own]) -> String {
+    let mut plain = String::new();
+    let mut from = 0;
+    for (name, range) in mentioned(body, parameters) {
+        let rest = body[range.end..].trim_start();
+        let is_function = own.iter().any(|one| one.name == name && one.takes() > 0);
+        if is_function && rest.starts_with('(') {
+            plain.push_str(&body[from..range.end]);
+            from = body.len() - rest.len();
+        }
+    }
+    plain + &body[from..]
 }
 
 /// The names in a formula, without its parameters.
@@ -246,7 +265,10 @@ pub(super) fn check(
     own: &[Own],
     has_value: impl Fn(&str) -> bool,
 ) -> Result<(), Mistake> {
-    let names = used(text);
+    let mut names = used(text);
+    // Each name once is enough, since a long line can use one thousands of times.
+    let mut seen = BTreeSet::new();
+    names.retain(|(name, _)| seen.insert(*name));
     let is_own = |name: &str| own.iter().any(|one| one.name == name);
     if let Some(Ok(definition)) = definition(text) {
         let Definition {

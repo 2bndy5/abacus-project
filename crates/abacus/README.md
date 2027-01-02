@@ -103,7 +103,8 @@ the converter:
 - A line that comes back uses today's values. Its old answer stays in the list.
 - `x=` at the top shows all names. Click one to type it, or delete it there. In a wide window, they are beside the history
   and the memory of the other modes. Clearing the history does not delete them.
-- The names of Abacus, such as `e` and `sin`, and those of stored values, such as `m1`, are taken.
+- The names of Abacus, such as `e` and `sin`, and those of stored values, such as `m1`, are taken. So are `E` and names
+  such as `E1`, since `2E1` is a number.
 
 ## Mini mode
 

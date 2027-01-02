@@ -69,7 +69,7 @@ This is [issue 67](https://github.com/2bndy5/abacus-project/issues/67), the foll
 | Line | Explanation |
 |---|---|
 | `a = b+1`, `f(x) = b×x`, without a `b` | `b has no value yet` |
-| `sin = 3` (pasted), `f(e) = 2` | `sin has a meaning already. Choose another name` |
+| `sin = 3` (pasted), `f(e) = 2`, `E = 5` (`2E3` is a number) | `sin has a meaning already. Choose another name` |
 | `f(x) = f(x-1)` | `f cannot use itself` |
 | `f(x) = g(x)`, when `g` uses `f` | `f would use itself, through g` |
 | `f(x, x) = x` | `x is there twice` |

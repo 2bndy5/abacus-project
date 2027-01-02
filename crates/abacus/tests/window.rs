@@ -7148,6 +7148,35 @@ fn a_word_of_a_phone_can_be_defined() {
     assert_eq!(line(&window), "rate=2");
 }
 
+/// Writes a word the way the keyboard of a phone does.
+fn compose(window: &mut Harness<'static, App>, text: &str) {
+    window.event(Event::Ime(ImeEvent::Preedit {
+        text: text.into(),
+        active_range_chars: None,
+    }));
+    settle(window);
+    window.event(Event::Ime(ImeEvent::Commit(text.into())));
+    settle(window);
+}
+
+#[test]
+fn an_equals_sign_that_a_phone_composes_is_the_key() {
+    for parts in [&["1+1", "="][..], &["1+1="]] {
+        let mut window = repl("");
+        for part in parts {
+            compose(&mut window, part);
+        }
+        assert_eq!(repl_lines(&window), ["1+1"], "{parts:?}");
+        for part in ["rate", "=", "0.19"] {
+            compose(&mut window, part);
+        }
+        assert_eq!(line(&window), "rate=0.19");
+    }
+    let mut window = window();
+    compose(&mut window, "1+1=");
+    assert_eq!(window.state().session().history().len(), 1);
+}
+
 #[test]
 fn equals_still_calculates_in_other_lines() {
     for mode in [
@@ -7307,4 +7336,14 @@ fn pictures_of_the_names() {
     click(&mut window, &["Names"]);
     window.snapshot("names-wide-light");
     all.extend_harness(&mut window);
+}
+
+#[test]
+fn enter_shows_the_answer_in_place_of_the_names() {
+    let mut window = repl("a=5");
+    press(&mut window, Key::Enter);
+    click(&mut window, &["Names"]);
+    type_in(&mut window, "a*3");
+    press(&mut window, Key::Enter);
+    window.get_by_label("a×3 = 15");
 }

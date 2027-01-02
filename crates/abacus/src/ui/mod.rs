@@ -643,7 +643,10 @@ impl App {
                 if let Action::Recall(_) | Action::Memory(MemoryKey::Recall(_)) = action {
                     view.is_open = false;
                 }
-                if let Action::UseName(_) = action {
+                // The answer appears where the names are, but one can look up names to define more.
+                let has_answer =
+                    matches!(action, Action::Equals) && !self.session.line().text().contains('=');
+                if has_answer || matches!(action, Action::UseName(_)) {
                     view.has_names = false;
                 }
                 if view.before.is_none()
@@ -931,7 +934,7 @@ impl App {
         let late_events = &mut self.late_events;
         ctx.input_mut(|input| {
             input.events.splice(0..0, earlier);
-            input.events.retain(|event| {
+            input.events.retain_mut(|event| {
                 // The text field would see this before the late commands are done.
                 let is_early = matches!(event, Event::Ime(_)) && !late.is_empty();
                 let is_typed = matches!(
@@ -1025,7 +1028,19 @@ impl App {
                     _ => None,
                 };
                 is_late |= matches!(event, Event::Ime(_));
-                let is_left = command.is_none();
+                let mut is_left = command.is_none();
+                let mut command = command;
+                // A phone can send the sign as a word, or at the end of one. The text field gets
+                // the rest.
+                if let Event::Ime(egui::ImeEvent::Commit(text)) = event
+                    && !is_settings
+                    && mode != Mode::Graphing
+                    && text.ends_with('=')
+                {
+                    text.pop();
+                    command = Some(typed("=", mode));
+                    is_left = true;
+                }
                 if is_late {
                     late.extend(command);
                 } else {

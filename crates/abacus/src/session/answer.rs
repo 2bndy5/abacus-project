@@ -28,8 +28,10 @@ pub struct Job {
     pub angle: AngleUnit,
     /// How many digits decimals get.
     pub digits: usize,
-    /// The answer, if only the units are new.
+    /// The answer, if only the units or the digits are new.
     pub answer: Option<Answer>,
+    /// Whether that answer has to be written with other digits.
+    pub has_new_digits: bool,
     /// The units to convert the answer between.
     pub pair: Option<Pair>,
     /// Whether a value that cannot be converted is a mistake.
@@ -78,7 +80,7 @@ pub fn calculate(job: &Job) -> Outcome {
         Err(mistake) => (Err(mistake), None),
     };
     let defined = result.as_ref().ok().filter(|_| job.is_final);
-    let defined = defined.and_then(|answer| defined_by(&job.line, answer));
+    let defined = defined.and_then(|answer| defined_by(job, answer));
     Outcome {
         id: job.id,
         result,
@@ -88,13 +90,14 @@ pub fn calculate(job: &Job) -> Outcome {
 }
 
 /// What a line without mistakes defines.
-fn defined_by(line: &str, answer: &Answer) -> Option<Own> {
+fn defined_by(job: &Job, answer: &Answer) -> Option<Own> {
+    let line = &job.line;
     let definition = names::definition(line)?.ok()?;
     let body = line[definition.body].trim();
     let meaning = match definition.parameters {
         Some(parameters) => Meaning::Function {
+            body: closed(&names::with_plain_calls(body, &parameters, &job.own)),
             parameters,
-            body: closed(body),
         },
         None => Meaning::Value(answer.clone()),
     };
@@ -160,7 +163,13 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
         }
     };
     if let Some(answer) = &job.answer {
-        return Ok((answer.clone(), convert(&answer.expr)?));
+        let rewritten = job.has_new_digits.then(|| {
+            let value = answer.value();
+            both_forms(value, answer.angle, job.digits, limits).ok()
+        });
+        let rewritten = rewritten.flatten();
+        let converted = convert(&answer.expr)?;
+        return Ok((rewritten.unwrap_or_else(|| answer.clone()), converted));
     }
 
     let names = names::used(&job.line);

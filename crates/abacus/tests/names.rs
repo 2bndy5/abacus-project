@@ -616,3 +616,78 @@ fn files_of_the_twelfth_version_still_load() {
     let (older, is_whole) = Session::read(include_str!("saved-11.ron"));
     assert!(is_whole && older.own().is_empty());
 }
+
+#[test]
+fn names_that_numbers_are_written_with_are_taken() {
+    // `2E+3` is a number, so it could not use a variable `E`.
+    for name in ["E", "E1", "e2", "E1x"] {
+        let message = format!("{name} has a meaning already. Choose another name");
+        let line = format!("{name}=5");
+        assert_eq!(mistake(&[], &line), (message.clone(), name.into()));
+        assert_eq!(mistake(&[], &format!("f({name})=5")).0, message);
+    }
+    assert_eq!(value(&["Ex=5"], "2Ex"), "10");
+}
+
+#[test]
+fn a_space_before_a_bracket_changes_nothing() {
+    let mut keys = repl("");
+    for line in ["h(x,y)=x-y", "f(x)=2h  (x , 1)+x (2)", "g(x)=f (x)+1"] {
+        keys.write(line).act(Action::Equals);
+    }
+    assert_eq!(keys.names()[1], "f(x) = 2h(x , 1)+x (2)");
+    let (session, is_whole) = Session::read(&keys.0.to_text());
+    assert!(is_whole);
+    assert_eq!(session.own(), keys.0.own());
+
+    keys.write("f (3)").act(Action::Equals);
+    assert_eq!(keys.last(), "f (3) → 10");
+    keys.write("f=3").act(Action::Equals);
+    keys.write("g(2)").act(Action::Equals);
+    assert!(matches!(keys.0.shown(), Shown::Mistake(_)));
+    // The answer of a function that is gone does not come back.
+    keys.act(Action::ForgetName("f".into()));
+    keys.act(Action::Step(Step::To(3)));
+    assert_eq!((keys.line(), keys.preview().as_str()), ("f (3)", "3f"));
+}
+
+fn with_digits(keys: &mut Keys, digits: usize) -> String {
+    keys.act(Action::Change(Settings {
+        digits,
+        ..Settings::default()
+    }));
+    let Shown::Final(answer) = keys.0.shown() else {
+        panic!("{:?}", keys.0.shown())
+    };
+    answer.text().unwrap().clone()
+}
+
+#[test]
+fn other_digits_never_change_the_value() {
+    let mut keys = repl("a=5\na=a+1\n");
+    keys.act(Action::Mode(Mode::Standard));
+    keys.act(Action::Forget(1));
+    assert_eq!(with_digits(&mut keys, 8), "6");
+
+    let keys = repl("a=5\nf(x)=a×x\na=f(2)\n");
+    let mut keys = Keys(Session::from_text(&keys.0.to_text()));
+    keys.act(Action::Mode(Mode::Standard));
+    assert_eq!(with_digits(&mut keys, 8), "10");
+
+    let mut keys = repl("a=5\nf(x)=a×x\nf(3)\na=7\n");
+    keys.act(Action::Forget(3));
+    for mode in [Mode::Standard, Mode::Repl, Mode::Standard] {
+        keys.act(Action::Mode(mode));
+    }
+    assert_eq!(with_digits(&mut keys, 8), "15");
+}
+
+#[test]
+fn many_uses_of_a_long_formula_are_quick() {
+    let mut keys = repl("g(x)=x\n");
+    let long = vec!["g(x)"; 3_000].join("+");
+    keys.write(&format!("f(x)={long}")).act(Action::Equals);
+    let started = Instant::now();
+    keys.write(&vec!["f(1)"; 10_000].join("+"));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

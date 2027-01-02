@@ -1009,7 +1009,6 @@ impl Session {
                     let is_exact = |entry: &Entry| matches!(entry, Entry::Exact(_));
                     if self.history.iter().rposition(is_exact) == Some(index) {
                         self.finished = None;
-                        self.finished_own.clear();
                     }
                     let place = self.pairs().iter().position(|(at, _)| *at == Some(index));
                     self.history.remove(index);
@@ -1087,7 +1086,7 @@ impl Session {
     /// Whether the answer of a line can change with the names of the user.
     fn needs_own(&self, line: &str) -> bool {
         names::used(line).iter().any(|(name, span)| {
-            let is_call = line[span.end..].starts_with('(') && !line::is_known(name);
+            let is_call = line[span.end..].trim_start().starts_with('(') && !line::is_known(name);
             // It may have been a function.
             is_call || self.own.iter().any(|own| own.name == *name)
         })
@@ -1283,10 +1282,11 @@ impl Session {
         if !is_final && !matches!(self.shown, Shown::Preview(_)) {
             return self.preview();
         }
-        Some(Job {
-            answer,
-            ..self.job(is_final)
-        })
+        let mut job = self.job(is_final);
+        if answer.is_some() {
+            (job.answer, job.has_new_digits) = (answer, false);
+        }
+        Some(job)
     }
 
     fn convert_zero(&mut self) {
@@ -1609,6 +1609,13 @@ impl Session {
         } else {
             names::reached(&line, &self.own)
         };
+        // A finished line keeps its value, whatever its names stand for by now.
+        let answer = match &self.shown {
+            _ if !self.is_done => None,
+            Shown::Final(answer) => Some(answer),
+            _ => self.finished.as_ref().map(|entry| &entry.answer),
+        };
+        let answer = answer.cloned();
         Job {
             id: self.newest,
             line,
@@ -1616,7 +1623,8 @@ impl Session {
             own: self.job_own.clone(),
             angle: self.line_angle,
             digits: self.settings.digits,
-            answer: None,
+            has_new_digits: answer.is_some(),
+            answer,
             pair: self.job_pair.or(self.left_pair),
             must_convert: self.job_pair.is_some(),
             table: self.exchange.table.clone(),
