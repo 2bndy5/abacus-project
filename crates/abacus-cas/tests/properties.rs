@@ -3,7 +3,7 @@
 
 mod common;
 
-use abacus_cas::{AngleUnit, Error, ErrorKind, Expr, Limits, Node, Settings, parse};
+use abacus_cas::{AngleUnit, Error, ErrorKind, Expr, Limits, Node, Radix, Settings, parse};
 use common::{POINTS, close, expression, value_of};
 use proptest::prelude::*;
 
@@ -196,6 +196,22 @@ proptest! {
     }
 
     #[test]
+    fn digits_in_other_bases_read_back(value in any::<i64>(), factor in any::<i64>()) {
+        let number = exact(&format!("{value}*{factor}"));
+        let Node::Number(whole) = number.view() else { panic!("{number}") };
+        for radix in Radix::ALL {
+            let digits = whole.digits_in(*radix, 200).unwrap();
+            let (sign, digits) = digits.strip_prefix('-').map_or(("", &*digits), |one| ("-", one));
+            for text in [
+                format!("{sign}{}({digits})", radix.name()),
+                format!("{sign}{}{digits}", radix.prefix()),
+            ] {
+                prop_assert_eq!(&exact(&text), &number, "{}", text);
+            }
+        }
+    }
+
+    #[test]
     fn nothing_panics(text in prop_oneof!["\\PC{0,30}", token_soup()]) {
         if let Err(error) = parse(&text, &L) {
             let span = error.span().unwrap();
@@ -228,7 +244,7 @@ fn token_soup() -> impl Strategy<Value = String> {
     let tokens = vec![
         "1", "2", "9", "0", ".5", "1e3", "x", "y", "e", "pi", "+", "-", "*", "/", "^", "!", "(",
         ")", ",", "√", "×", "sin(", "ln(", "sqrt(", "mod(", "root(", "atanh(", "gcd(", "x)", "9)",
-        "^9", "!)", " ",
+        "^9", "!)", " ", "0x", "0b", "hex(", "bin(", "F", "_",
     ];
     proptest::collection::vec(proptest::sample::select(tokens), 0..14).prop_map(|t| t.concat())
 }
