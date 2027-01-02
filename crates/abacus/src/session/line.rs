@@ -1,6 +1,6 @@
 //! The line that is being typed.
 
-use super::Mistake;
+use super::{Mistake, bases};
 use abacus_cas::{Builtin, Constant, Radix};
 use std::ops::Range;
 
@@ -259,6 +259,14 @@ impl Line {
         (!is_inside || is_before).then_some(name)
     }
 
+    /// Whether the letters before the cursor belong to the end of a line such as `1000 to hex`.
+    pub(super) fn is_after_to(&self) -> bool {
+        let end = self.selected().end;
+        let letters = self.letters().map_or(0, str::len);
+        let before = &self.text[..end - letters];
+        self.text[end..].trim().is_empty() && bases::before_to(before).is_some()
+    }
+
     /// The name that ends at the cursor.
     pub(super) fn name_before(&self) -> Option<&str> {
         self.name_ending_at(self.selected().start)
@@ -353,6 +361,7 @@ impl Line {
                     let takes_two = function.forms().iter().all(|form| form.contains(','));
                     if takes_two { 2 } else { 1 }
                 });
+                let takes = if self.is_after_to() { 0 } else { takes };
                 self.complete(name, takes, replaced);
             }
             Edit::CompleteOwn { name, takes } => self.complete(name, *takes, replaced),

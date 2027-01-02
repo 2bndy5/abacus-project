@@ -34,6 +34,15 @@ impl Suggestion {
     }
 }
 
+/// What `to hex` and the like do.
+fn shown_in(radix: Radix) -> &'static str {
+    match radix {
+        Radix::Hex => "Shows the answer in hex",
+        Radix::Binary => "Shows the answer in binary",
+        Radix::Octal => "Shows the answer in octal",
+    }
+}
+
 /// The names that start with the letters before the cursor or contain them, the best first.
 /// `value_of` finds what a known value was shown as.
 pub(super) fn suggestions(
@@ -76,6 +85,17 @@ pub(super) fn suggestions(
         forms: vec![radix.form().into()],
         ..constant(radix.name(), None, radix.help())
     });
+    if line.is_after_to() {
+        let bases = Radix::ALL.iter();
+        let bases = bases.filter(|radix| radix.name().starts_with(&letters));
+        let mut bases: Vec<_> = bases
+            .map(|radix| constant(radix.name(), None, shown_in(*radix)))
+            .collect();
+        for one in &mut bases {
+            one.is_typed = one.name == letters;
+        }
+        return bases;
+    }
     let own = own.iter().map(|own| {
         let (forms, value, help) = match &own.meaning {
             Meaning::Value(_) => (Vec::new(), Some(own.text()), "Your variable".into()),

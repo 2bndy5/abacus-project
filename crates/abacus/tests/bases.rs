@@ -198,3 +198,185 @@ fn brackets_of_other_bases_close() {
     keys.act(Action::Edit(Call("sin")));
     assert_eq!(keys.line(), "sin(hex(FF))");
 }
+
+/// The last answer in its base.
+fn last_form(keys: &Keys) -> Option<String> {
+    keys.0.pairs().pop().unwrap().1.in_base()
+}
+
+#[test]
+fn whole_answers_show_the_base() {
+    for (line, answer, form) in [
+        ("hex(FF)+1", "256", Some("hex(100)")),
+        ("0xff+1", "256", Some("0x100")),
+        ("0XFF", "255", Some("0xFF")),
+        ("1000 to hex", "1000", Some("hex(3E8)")),
+        ("1000to hex ", "1000", Some("hex(3E8)")),
+        ("5 to bin", "5", Some("bin(101)")),
+        ("8 to  oct", "8", Some("oct(10)")),
+        ("(1+2 to bin", "3", Some("bin(11)")),
+        ("hex(FF to bin", "255", Some("bin(11111111)")),
+        ("0xFF+1 to bin", "256", Some("0b100000000")),
+        // The first number decides.
+        ("bin(11)+0xF", "18", Some("bin(10010)")),
+        ("1-hex(FF)", "-254", Some("-hex(FE)")),
+        ("1-0xFF", "-254", Some("-0xFE")),
+        ("2.5×4 to hex", "10", Some("hex(A)")),
+        // It is the number on the screen, and not the angle in radians.
+        ("asin(1) to hex", "90", Some("hex(5A)")),
+        ("b=hex(FF)", "255", Some("hex(FF)")),
+        ("hex(FF)/2", "255/2", None),
+        ("sqrt(0x2)", "sqrt(2)", None),
+        ("hex(F)x", "15x", None),
+        ("255", "255", None),
+        ("f(x)=hex(F)+x", "x + 15", None),
+    ] {
+        let mut keys = repl("");
+        keys.write(line).act(Action::Equals);
+        assert_eq!(keys.last(), format!("{line} → {answer}"));
+        assert_eq!(last_form(&keys).as_deref(), form, "{line}");
+        let again = Keys(Session::read(&keys.0.to_text()).0);
+        assert_eq!(last_form(&again).as_deref(), form, "{line}");
+        if let Some(form) = form {
+            keys.write(form).act(Action::Equals);
+            assert_eq!(keys.last(), format!("{form} → {answer}"));
+        }
+    }
+    let mut keys = repl("");
+    keys.write("bin(1)×2^300").act(Action::Equals);
+    assert_eq!(last_form(&keys), None, "more than 200 digits");
+
+    // The next line goes on from the ordinary number.
+    let keys = repl("1000 to hex\n+1\n");
+    assert_eq!(keys.last(), "ans+1 → 1001");
+    assert_eq!(last_form(&keys), None);
+}
+
+#[test]
+fn the_shown_answer_has_its_base() {
+    for mode in [Mode::Repl, Mode::Standard, Mode::Scientific] {
+        let mut keys = repl("");
+        keys.act(Action::Mode(mode)).type_in("2×hex(FF)");
+        // The value of the bracket that was just closed is shown.
+        assert_eq!(keys.0.in_base(), None, "{mode:?}");
+        keys.type_in("+1");
+        assert_eq!(keys.preview(), "511");
+        assert_eq!(keys.0.in_base().as_deref(), Some("hex(1FF)"), "{mode:?}");
+        keys.write("10 to hex");
+        assert_eq!(keys.0.in_base().as_deref(), Some("hex(A)"), "{mode:?}");
+        keys.act(Action::Equals);
+        let form = (mode != Mode::Repl).then_some("hex(A)");
+        assert_eq!(keys.0.in_base().as_deref(), form, "{mode:?}");
+    }
+}
+
+#[test]
+fn what_has_no_form_is_explained() {
+    for (line, message, part) in [
+        (
+            "1÷3 to hex",
+            "Only a whole number can be shown in hex",
+            "to hex",
+        ),
+        (
+            "√2 to bin",
+            "Only a whole number can be shown in binary",
+            "to bin",
+        ),
+        (
+            "x to oct",
+            "Only a whole number can be shown in octal",
+            "to oct",
+        ),
+        (
+            "2^300 to bin",
+            "The answer is too long to show in binary",
+            "to bin",
+        ),
+        (
+            "2^30000 to bin",
+            "The answer is too long to show in binary",
+            "to bin",
+        ),
+        ("a=255 to hex", "A definition cannot have to hex", "to hex"),
+        ("f(x)=x to oct", "A definition cannot have to oct", "to oct"),
+        ("1+ to hex", "Something is missing at the end", ""),
+        // What is wrong in the line comes first.
+        ("1÷0 to hex", "Cannot divide by zero", "0"),
+    ] {
+        let found = mistake(&mut repl(""), line);
+        assert_eq!(found, (message.into(), part.into()), "{line}");
+    }
+    let mut keys = repl("");
+    keys.act(Action::Mode(Mode::Converter));
+    let found = mistake(&mut keys, "5 to hex");
+    let message = "The converter cannot show hex";
+    assert_eq!(found, (message.into(), "to hex".into()));
+}
+
+#[test]
+fn to_hex_goes_on_from_the_answer() {
+    for mode in [Mode::Repl, Mode::Standard, Mode::Scientific] {
+        let mut keys = repl("1000\n");
+        keys.act(Action::Mode(mode)).type_in("to hex");
+        assert_eq!(keys.line(), "ans to hex", "{mode:?}");
+        keys.act(Action::Equals);
+        assert_eq!(last_form(&keys).as_deref(), Some("hex(3E8)"));
+    }
+    // A phone or the clipboard sends it at once.
+    let mut keys = repl("1000\n");
+    keys.write("to hex");
+    assert_eq!(keys.line(), "ans to hex");
+    keys.act(Action::Edit(Clear)).act(Action::Edit(Write {
+        text: "to ".into(),
+        anchor: 3,
+        cursor: 3,
+    }));
+    assert_eq!(keys.line(), "ans to ");
+
+    // There is no answer, or `to` is a variable.
+    assert_eq!(repl("to hex").line(), "to hex");
+    assert_eq!(repl("to=5\nto hex").line(), "to hex");
+    // It is in front of a line that was there.
+    let mut keys = repl("1\n2to 3");
+    keys.act(Action::Edit(Select {
+        anchor: 0,
+        cursor: 1,
+    }));
+    keys.act(Action::Edit(Delete));
+    assert_eq!(keys.line(), "to 3");
+}
+
+#[test]
+fn to_is_still_a_name() {
+    let mut keys = repl("to=5\n");
+    for (line, answer, form) in [
+        ("to+1", "6", None),
+        ("2to", "10", None),
+        ("to to hex", "5", Some("hex(5)")),
+    ] {
+        keys.type_in(line).act(Action::Equals);
+        assert_eq!(keys.last(), format!("{line} → {answer}"));
+        assert_eq!(last_form(&keys).as_deref(), form);
+    }
+}
+
+#[test]
+fn bases_complete_after_to() {
+    for (line, name, completed) in [
+        ("1000 to he", "hex", "1000 to hex"),
+        ("5 to bi", "bin", "5 to bin"),
+    ] {
+        let mut keys = repl(line);
+        let found = keys.0.suggestions();
+        assert_eq!((found.len(), &*found[0].name), (1, name));
+        assert!(found[0].forms.is_empty());
+        keys.act(Action::Edit(found[0].edit()));
+        assert_eq!(keys.line(), completed);
+    }
+    // Here it is a name like any other.
+    let edit = repl("5 two he").0.suggestions()[0].edit();
+    let mut keys = repl("5 two he");
+    keys.act(Action::Edit(edit));
+    assert_eq!(keys.line(), "5 two hex(");
+}

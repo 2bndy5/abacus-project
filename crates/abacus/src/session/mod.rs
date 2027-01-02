@@ -1,6 +1,7 @@
 //! Everything the calculator remembers, and how keys change it.
 
 mod answer;
+mod bases;
 mod complete;
 mod dates;
 mod graph;
@@ -1533,7 +1534,11 @@ impl Session {
             // `ans2` would be another name.
             self.line.edit(&Edit::Insert("×".into()));
         }
+        let is_start = "to".starts_with(self.line.text().trim());
         self.line.edit(edit);
+        if is_start && matches!(edit, Edit::Insert(_) | Edit::Write { .. }) {
+            self.convert_latest();
+        }
         if self.line == before {
             return None;
         }
@@ -1547,6 +1552,21 @@ impl Session {
             return None;
         }
         self.preview()
+    }
+
+    /// Puts `ans` before `to hex`, as soon as the word `to` is complete.
+    fn convert_latest(&mut self) {
+        let text = self.line.text();
+        let is_name = self.own.iter().any(|own| own.name == "to");
+        if !text.starts_with("to ") || is_name || self.latest.is_none() {
+            return;
+        }
+        let (anchor, cursor) = self.line.selection();
+        self.line.edit(&Edit::Write {
+            text: format!("ans {text}"),
+            anchor: anchor + 4,
+            cursor: cursor + 4,
+        });
     }
 
     /// Makes room for the next line, unless the edit repairs the finished one.
