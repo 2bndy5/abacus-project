@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2](https://github.com/2bndy5/abacus-project/compare/abacus-units/v0.1.1...abacus-units/v0.1.2) - 2027-01-02
+
+### 📦 Dependencies
+
+- Updated the following local packages: abacus-cas
+
 ## [0.1.1](https://github.com/2bndy5/abacus-project/compare/abacus-units/v0.1.0...abacus-units/v0.1.1) - 2026-12-27
 
 ### 🚀 Added
