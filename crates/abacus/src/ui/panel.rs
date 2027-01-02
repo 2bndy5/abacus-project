@@ -3,7 +3,7 @@
 use super::complete::cut;
 use super::keypad::{Button, Label, cell};
 use super::{Command, display, fonts, square, theme::Colors, words};
-use crate::session::{Action, Answer, Entry, ExactEntry, MemoryKey, Mode, Note, Session};
+use crate::session::{Action, Answer, Entry, ExactEntry, MemoryKey, Mode, Session};
 use abacus_icons::icons;
 use eframe::egui::{Align2, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
 
@@ -126,15 +126,7 @@ fn entry(
                     None => units,
                 }
             }),
-        Entry::Word(entry) => {
-            let tag = words::tag(entry.base, entry.kind);
-            let is_cut = |note: &Note| matches!(note, Note::Cut { .. });
-            if entry.answer.notes.iter().any(is_cut) {
-                format!("{tag}, cut")
-            } else {
-                tag
-            }
-        }
+        Entry::Word(entry) => words::entry_tag(entry),
     };
     let name = display::finished(&line, &answer);
     let name = if tag.is_empty() {

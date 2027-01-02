@@ -1,11 +1,13 @@
 //! Calculating a line.
 
 use super::{
-    Answer, Converted, DecimalText, Meaning, Mistake, Own, Pair, RateTable, line, names, units,
+    Answer, Converted, DecimalText, Meaning, Mistake, Own, Pair, RateTable,
+    bases::{self, Target},
+    line, names, units,
     worker::is_unwanted,
 };
 use abacus_cas::{
-    AngleUnit, Error, ErrorKind, Expr, Function, Limits, Names, Settings, Undefined, parse,
+    AngleUnit, Error, ErrorKind, Expr, Function, Limits, Names, Radix, Settings, Undefined, parse,
     parse_with,
 };
 use std::sync::Arc;
@@ -129,6 +131,23 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
     };
     let limits = &settings.limits;
     let definition = names::definition(&job.line).transpose()?;
+    let target = bases::target(&job.line);
+    if let Some(Target { radix, span }) = &target {
+        let name = radix.name();
+        let message = if definition.is_some() {
+            format!("A definition cannot have to {name}")
+        } else if job.must_convert {
+            format!("The converter cannot show {}", radix.adjective())
+        } else {
+            String::new()
+        };
+        if !message.is_empty() {
+            return Err(Mistake {
+                message,
+                span: Some(span.clone()),
+            });
+        }
+    }
     let start = (definition.as_ref()).map_or(0, |definition| definition.body.start);
     let parameters = definition.and_then(|definition| definition.parameters);
     let in_line = |error: Error| {
@@ -228,7 +247,7 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
     let functions: Vec<_> = functions.iter().map(|(name, one)| (*name, one)).collect();
 
     let typed = read(
-        &job.line[start..],
+        &bases::without_target(&job.line)[start..],
         parameters.as_deref().unwrap_or_default(),
     );
     let typed = typed.map_err(in_line)?;
@@ -245,6 +264,9 @@ fn answer(job: &Job) -> Result<(Answer, Option<Converted>), Mistake> {
     let converted = convert(&value.expr);
     // A value that has no decimal at all is explained as such.
     let answer = both_forms(value, job.angle, job.digits, limits).map_err(in_line)?;
+    if let Some(target) = target {
+        bases::check(&target, &answer)?;
+    }
     Ok((answer, converted?))
 }
 
@@ -325,6 +347,7 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
             "two numbers in a row need an operator" => "Two numbers in a row need a sign between",
             "a decimal point needs a digit" => "A decimal point needs a digit",
             "a number can only have one decimal point" => "A number has one decimal point at most",
+            "digits are missing" => "Digits are missing here",
             message => message,
         }
         .into(),
@@ -354,6 +377,17 @@ pub(super) fn explain(kind: &ErrorKind) -> String {
                 0 => format!("{function} takes {expected} {values}"),
                 _ => format!("{function} takes {expected} {values}, not {found}"),
             }
+        }
+        ErrorKind::WrongDigit { digit, radix } => {
+            let article = if *radix == Radix::Octal { "an" } else { "a" };
+            format!("{digit} is not {article} {} digit", radix.adjective())
+        }
+        ErrorKind::NotWhole(radix) => format!("Only whole numbers can be {}", radix.adjective()),
+        ErrorKind::NeedsDigits(radix) => {
+            let (kind, name) = (radix.adjective(), radix.name());
+            format!(
+                "Only {kind} digits can stand here. To show an answer in {kind}, end the line with to {name}"
+            )
         }
         ErrorKind::Undefined(reason) => match reason {
             Undefined::DivisionByZero => "Cannot divide by zero".into(),

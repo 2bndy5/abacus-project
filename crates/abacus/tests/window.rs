@@ -4649,7 +4649,7 @@ fn keys_wait_for_the_answer_in_the_repl() {
     let window = repl("5!=*2=");
     let session = window.state().session();
     let lines: Vec<_> = (session.pairs().into_iter())
-        .map(|(_, entry)| entry.line.as_str())
+        .map(|(_, entry)| entry.line())
         .collect();
     assert_eq!(lines, ["5!", "ans×2"]);
     assert_eq!((line(&window), answer(&window)), ("".into(), "240".into()));
@@ -4750,6 +4750,47 @@ fn the_repl_shows_pairs_and_the_input() {
         press(&mut window, Key::Escape);
         assert!(window.query_by_label("Answer: 0").is_none());
     }
+}
+
+#[test]
+fn a_second_form_shows_the_base() {
+    let mut window = repl("hex(FF)+1=");
+    window.get_by_label("hex(FF)+1 = 256, also hex(100)");
+    let texts = painted(&window);
+    assert!(texts.iter().any(|(text, ..)| text == "hex(100)"));
+    // It takes the place of the decimal.
+    type_in(&mut window, "10/2 to bin");
+    window.get_by_label("Answer: 5");
+    window.get_by_label("Also: bin(101)");
+
+    let mut window = scientific();
+    type_in(&mut window, "0xFF+1=");
+    window.get_by_label("Answer: 256");
+    window.get_by_label("Also: 0x100");
+}
+
+#[test]
+fn a_long_binary_form_wraps() {
+    let digits = format!("bin(1{})", "0".repeat(180));
+    let mut window = window_with((320.0, 580.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "2^180 to bin");
+    window.get_by_label(&format!("Also: {digits}"));
+    let texts = painted(&window);
+    let (_, place, clip) = (texts.iter())
+        .find(|(text, ..)| text.starts_with("bin(1") && text.ends_with('…'))
+        .unwrap();
+    assert!(clip.expand(0.5).contains_rect(*place), "{place} {clip}");
+
+    type_in(&mut window, "=7=");
+    let texts = painted(&window);
+    let (_, place, clip) = texts.iter().find(|(text, ..)| *text == digits).unwrap();
+    assert!(place.height() > 30.0, "{place}");
+    assert!(clip.expand(0.5).contains_rect(*place), "{place} {clip}");
+    let pair = window.get_by_label_contains(", also bin(1").rect();
+    let next = window.get_by_label("7 = 7").rect();
+    assert!(pair.expand(0.5).contains_rect(*place), "{place} {pair}");
+    assert!(pair.bottom() <= next.top(), "{pair} {next}");
 }
 
 #[test]
@@ -4983,9 +5024,23 @@ fn pictures_of_the_repl() {
     all.extend_harness(&mut window);
 }
 
+#[test]
+fn pictures_of_bases() {
+    let mut all = egui_kittest::SnapshotResults::new();
+    for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut window = with_word(window_with((360.0, 560.0), theme));
+        type_in(&mut window, "hex(FF)+1=");
+        type_in(&mut window, "0xFF+1=");
+        type_in(&mut window, "1000 to hex=");
+        type_in(&mut window, "0b101*2");
+        window.snapshot(format!("repl-bases-{name}"));
+        all.extend_harness(&mut window);
+    }
+}
+
 fn repl_lines(window: &Window) -> Vec<String> {
     let pairs = window.state().session().pairs().into_iter();
-    pairs.map(|(_, entry)| entry.line.clone()).collect()
+    pairs.map(|(_, entry)| entry.line().into()).collect()
 }
 
 #[test]
@@ -5010,6 +5065,89 @@ fn a_pair_has_a_menu() {
     assert!(repl_lines(&window).is_empty());
     type_in(&mut window, "+1");
     assert_eq!(line(&window), "4+1");
+}
+
+/// The REPL after `FF+1` in 8 bits of programmer mode, and `2+2`.
+fn with_word(mut window: Window) -> Window {
+    act(&mut window, Action::Mode(Mode::Programmer));
+    set_kind(&mut window, Size::Bits8, false);
+    act(&mut window, Action::Base(Base::Hex));
+    type_in(&mut window, "FF+1=");
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "2+2=");
+    window
+}
+
+const WORD: &str = "HEX, 8 bits, unsigned, cut: FF+1 = 0. Open in programmer mode";
+
+#[test]
+fn a_line_of_programmer_mode_opens_there() {
+    let mut window = with_word(window());
+    let pair = window.get_by_label(WORD).rect();
+    assert!(pair.bottom() < window.get_by_label("2+2 = 4").rect().top());
+    let texts = painted(&window);
+    let place = |text: &str| texts.iter().find(|(found, ..)| found == text).unwrap().1;
+    let (tag, line, answer) = (
+        place("HEX, 8 bits, unsigned, cut"),
+        place("FF+1"),
+        place("0"),
+    );
+    assert!(tag.bottom() <= line.top() && line.bottom() <= answer.top());
+    for place in [tag, line, answer] {
+        assert!(pair.contains_rect(place), "{pair} {place}");
+    }
+    assert!(answer.right() > pair.right() - 20.0);
+    click(&mut window, &[WORD]);
+    assert_eq!(window.state().session().mode(), Mode::Programmer);
+    assert_eq!(window.state().session().line().text(), "FF+1");
+}
+
+#[test]
+fn a_line_of_programmer_mode_leaves_mini_mode() {
+    let mut window = with_word(window_with((420.0, 640.0), Theme::Dark));
+    act(&mut window, Action::Mode(Mode::Scientific));
+    click(&mut window, &["Keep on top"]);
+    window.set_size(vec2(300.0, 400.0));
+    settle(&mut window);
+    window.get_by_label(WORD).click();
+    let commands = told(&mut window);
+    assert!(commands.contains("InnerSize([420.0 640.0])"), "{commands}");
+    window.set_size(vec2(420.0, 640.0));
+    settle(&mut window);
+    assert!(window.query_by_label("Back to full view").is_none());
+    assert_eq!(window.state().session().mode(), Mode::Programmer);
+    assert_eq!(line(&window), "FF+1");
+}
+
+#[test]
+fn programmer_lines_have_a_menu() {
+    let mut window = with_word(window());
+    right_click(&mut window, WORD);
+    window.get_by_label("Clear history");
+    assert_eq!(
+        copied_by(&mut window, "Copy answer").as_deref(),
+        Some("0x0")
+    );
+    right_click(&mut window, WORD);
+    assert_eq!(copied_by(&mut window, "Copy line").as_deref(), Some("FF+1"));
+    right_click(&mut window, WORD);
+    click(&mut window, &["Delete"]);
+    assert_eq!(repl_lines(&window), ["2+2"]);
+}
+
+#[test]
+fn long_words_are_whole_in_the_repl() {
+    let mut window = window_with((300.0, 460.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Programmer));
+    act(&mut window, Action::Base(Base::Binary));
+    type_in(&mut window, "~0=");
+    act(&mut window, Action::Mode(Mode::Repl));
+    let texts = painted(&window);
+    let (text, place, clip) = (texts.iter())
+        .find(|(text, ..)| text.starts_with("1111"))
+        .unwrap();
+    assert_eq!(text.matches('1').count(), 64);
+    assert!(clip.expand(0.5).contains_rect(*place), "{place} {clip}");
 }
 
 #[test]
@@ -5763,7 +5901,7 @@ fn mini(size: (f32, f32), text: &str) -> Window {
 /// The finished lines that the REPL has.
 fn pairs(window: &Window) -> Vec<String> {
     let pairs = window.state().session().pairs();
-    pairs.iter().map(|(_, entry)| entry.line.clone()).collect()
+    pairs.iter().map(|(_, entry)| entry.line().into()).collect()
 }
 
 #[test]

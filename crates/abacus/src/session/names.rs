@@ -1,7 +1,7 @@
 //! Variables and functions of the user, and reading the lines that define them.
 
 use super::line::{self, Kind, Line};
-use super::{Answer, Mistake};
+use super::{Answer, Mistake, bases};
 use abacus_cas::{ErrorKind, Limits, parse};
 use std::{collections::BTreeSet, ops::Range};
 
@@ -226,6 +226,7 @@ fn mentioned<'a>(text: &'a str, parameters: &[String]) -> Vec<(&'a str, Range<us
 
 /// The names that a line uses: for a definition, those of its value or formula.
 pub(super) fn used(text: &str) -> Vec<(&str, Range<usize>)> {
+    let text = bases::without_target(text);
     let Some(Ok(definition)) = definition(text) else {
         return line::names(text);
     };

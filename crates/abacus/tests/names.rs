@@ -52,7 +52,8 @@ impl Keys {
     fn pairs(&self) -> Vec<String> {
         let pairs = self.0.pairs().into_iter();
         pairs
-            .map(|(_, entry)| format!("{} → {}", entry.line, entry.answer.text().unwrap()))
+            .filter_map(|(_, entry)| entry.exact())
+            .map(|entry| format!("{} → {}", entry.line, entry.answer.text().unwrap()))
             .collect()
     }
 

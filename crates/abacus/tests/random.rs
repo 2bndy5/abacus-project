@@ -9,7 +9,8 @@ use proptest::prelude::*;
 fn text() -> impl Strategy<Value = String> {
     let parts = vec![
         "1", "2.5", "3e-4", "x", "e", "pi", "lo", "sin(", "√", "π", "−", "é", "+", "-", "×", "÷",
-        "^", "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}", "=", "f(", "a",
+        "^", "!", "%", "(", ")", ",", " ", ".", "🙂", "e\u{301}", "=", "f(", "a", "hex(", "bin(",
+        "0x", "0b", "F", "to hex", "to ",
     ];
     let part = proptest::sample::select(parts);
     proptest::collection::vec(part, 0..12).prop_map(|parts| parts.concat())
@@ -22,7 +23,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => (text(), 0..40usize, 0..40usize)
             .prop_map(|(text, anchor, cursor)| Write { text, anchor, cursor }),
         1 => proptest::sample::select(vec![Call("sin"), Call("√"), CallWith("mod")]),
-        2 => proptest::sample::select(vec![Complete("log"), Complete("mod"), Complete("pi")]),
+        2 => proptest::sample::select(vec![Complete("log"), Complete("mod"), Complete("pi"), Complete("hex")]),
         4 => proptest::sample::select(vec![
             Square, Cube, Reciprocal, Negate, Backspace, Delete, ClearEntry, Exponent, Open, Close,
         ]),
@@ -58,6 +59,9 @@ fn action() -> impl Strategy<Value = Action> {
         "f(x)=x",
         "f(x)=a×x",
         "x=1÷x",
+        "hex(FF)",
+        "0x1E",
+        "9 to hex",
     ];
     let signs = vec!["+", "-", "×", "÷", "^2", "^", "%", "!", ")", "(", "+10%"];
     let units = vec![AngleUnit::Degrees, AngleUnit::Radians, AngleUnit::Gradians];
@@ -78,6 +82,7 @@ fn action() -> impl Strategy<Value = Action> {
             ])
         }),
         1 => Just(Action::Mode(Mode::TiCalculator)),
+        1 => Just(Action::Mode(Mode::Programmer)),
         2 => Just(Action::Mode(Mode::Standard)),
         3 => Just(Action::Mode(Mode::Repl)),
         3 => proptest::sample::select(vec![Step::Older, Step::Newer, Step::To(1)])

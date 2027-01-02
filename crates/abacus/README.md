@@ -81,7 +81,27 @@ This mode has no keys. You type a line below the finished ones, and Enter moves 
   `ta` and press Tab for `tan(1+2)`.
 - Right-click a line, or press it long on a touch screen, to copy it or its answer, to delete it, or to clear the history.
 - A `)` without a partner can be typed here. Enter then says what is wrong.
-- Lines of programmer mode and the converter are not shown.
+- Lines of the converter are not shown. Those of programmer mode are, with their base and size. A click opens one there.
+
+### Hex, octal and binary
+
+![Answers with their hex form](tests/snapshots/repl-bases-dark.png)
+
+Whole numbers can be typed in another base, also in standard and scientific mode:
+
+| Line | Answer | Below it |
+|---|---|---|
+| `hex(FF)+1` | 256 | `hex(100)` |
+| `0xFF+1` | 256 | `0x100` |
+| `bin(0101)`, `0b0101` | 5 | `bin(101)`, `0b101` |
+| `oct(17)`, `0o17` | 15 | `oct(17)`, `0o17` |
+| `1000 to hex` | 1000 | `hex(3E8)` |
+
+- Only digits can stand in the brackets, so `hex(a)` is 10, even if you have a variable `a`. Spaces and `_` may separate
+  them.
+- `to hex`, `to oct` and `to bin` at the end of a line show its answer in that base. Alone, they show the last answer.
+- The form below the answer is there for whole numbers of up to 200 digits.
+- Words of a fixed size, `and`, `or` and shifts are in [programmer mode](#programmer-mode).
 
 ### Your own names
 

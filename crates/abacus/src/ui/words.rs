@@ -3,7 +3,9 @@
 use super::keypad::{self, Button, Label, cell};
 use super::{Command, display, fonts, theme::Colors};
 use crate::math::group_digits;
-use crate::session::{Action, Base, Exact, Kind, Note, Session, Size, Word, WordAnswer, WordShown};
+use crate::session::{
+    Action, Base, Exact, Kind, Note, Session, Size, Word, WordAnswer, WordEntry, WordShown,
+};
 use abacus_icons::icons;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align, Align2, Color32, FontId, Popup, Rect, Ui, pos2, vec2};
@@ -57,6 +59,17 @@ fn name(base: Base) -> &'static str {
 pub fn tag(base: Base, kind: Kind) -> String {
     let sign = if kind.signed { "" } else { ", unsigned" };
     format!("{}, {} bits{sign}", name(base), kind.size.bits())
+}
+
+/// The same for a finished line, with `cut` if a step did not fit.
+pub fn entry_tag(entry: &WordEntry) -> String {
+    let tag = tag(entry.base, entry.kind);
+    let is_cut = |note: &Note| matches!(note, Note::Cut { .. });
+    if entry.answer.notes.iter().any(is_cut) {
+        format!("{tag}, cut")
+    } else {
+        tag
+    }
 }
 
 /// The value of the line. An empty one counts as 0.

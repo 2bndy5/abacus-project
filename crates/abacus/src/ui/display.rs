@@ -379,6 +379,20 @@ pub fn finished(line: &str, answer: &str) -> String {
     }
 }
 
+/// A text, or its start and `…` if it has no room.
+fn cut(ctx: &Context, text: &str, room: f32, font: &FontId) -> String {
+    let fits = |text: &str| width(ctx, text, font.clone()) <= room;
+    if fits(text) {
+        return text.into();
+    }
+    let ends: Vec<_> = text.char_indices().map(|(end, _)| end).collect();
+    let cut = |end: &usize| format!("{}…", &text[..*end]);
+    let count = ends.partition_point(|end| fits(&cut(end)));
+    ends.get(count.saturating_sub(1))
+        .map(cut)
+        .unwrap_or_default()
+}
+
 /// Draws the main form of an answer in a list. If it is too long, a shorter decimal stands for it.
 /// Without a decimal, what does not fit is cut off.
 pub fn in_list(ui: &Ui, place: Rect, answer: &Answer, color: Color32) {
@@ -419,18 +433,28 @@ const BETWEEN_FORMS: f32 = 4.0;
 pub struct PairAnswer {
     main: Option<Layout>,
     other: Option<Layout>,
+    /// The answer in another base, which takes the place of the other form.
+    in_base: Option<Arc<Galley>>,
 }
 
 impl PairAnswer {
-    /// Arranges an answer for a width.
-    pub fn new(ctx: &Context, width: f32, answer: &Answer) -> Self {
+    /// Arranges an answer for a width, with its form in another base if it has one.
+    pub fn new(ctx: &Context, width: f32, answer: &Answer, in_base: Option<&str>) -> Self {
         const HIGHEST: f32 = 72.0;
         const SMALLEST: f32 = 11.0;
         let place = |height| Rect::from_min_size(Pos2::ZERO, vec2(width, height));
         let (main, is_short) = main_in(ctx, place(HIGHEST), answer).unzip();
         // A short decimal in place of the exact form is the other one already.
         let is_there = is_short == Some(true) && !answer.decimal_first;
-        let other = forms(answer).1.filter(|_| !is_there);
+        let in_base = in_base.map(|text| {
+            let mut job =
+                LayoutJob::simple(text.into(), fonts::text(13.0), Color32::PLACEHOLDER, width);
+            job.wrap.break_anywhere = true;
+            job.halign = Align::RIGHT;
+            ctx.fonts_mut(|fonts| fonts.layout_job(job))
+        });
+        let other = forms(answer).1;
+        let other = other.filter(|_| !is_there && in_base.is_none());
         let other = other.and_then(|form| {
             let layout = form.fit(ctx, place(HIGHEST / 2.0), 13.0, SMALLEST, fonts::text);
             if layout.size.0 <= width {
@@ -441,15 +465,24 @@ impl PairAnswer {
             let short = shortened(ctx, decimal, width, fonts::text(SMALLEST));
             Some(short.arrange(ctx, SMALLEST, fonts::text))
         });
-        Self { main, other }
+        Self {
+            main,
+            other,
+            in_base,
+        }
     }
 
     /// How much room both need.
     pub fn height(&self) -> f32 {
-        let height = |form: &Option<Layout>| form.as_ref().map_or(0.0, |form| form.size.1);
-        height(&self.main)
-            + self.other.as_ref().map_or(0.0, |_| BETWEEN_FORMS)
-            + height(&self.other)
+        let heights = [
+            self.main.as_ref().map(|form| form.size.1),
+            self.other.as_ref().map(|form| form.size.1),
+            self.in_base.as_ref().map(|galley| galley.size().y),
+        ];
+        let heights = heights.into_iter().flatten();
+        heights
+            .reduce(|above, below| above + BETWEEN_FORMS + below)
+            .unwrap_or_default()
     }
 
     /// Draws them at the right of a place, from its top.
@@ -465,6 +498,9 @@ impl PairAnswer {
             let x = place.left().max(place.right() - layout.size.0);
             draw(&painter, pos2(x, top), layout, font, color);
             top += layout.size.1 + BETWEEN_FORMS;
+        }
+        if let Some(galley) = &self.in_base {
+            painter.galley(pos2(place.right(), top), galley.clone(), colors.dim);
         }
     }
 }
@@ -568,6 +604,25 @@ pub fn answer(ui: &mut Ui, rect: Rect, session: &Session, is_slow: bool, colors:
                     &answer_name(session, &name(answer, form)),
                 );
             }
+            let in_base = session.in_base();
+            if let Some(text) = in_base.as_ref().filter(|_| !is_slow && !is_low) {
+                let size = if width(ui.ctx(), text, fonts::text(16.0)) <= below.width() {
+                    16.0
+                } else {
+                    13.0
+                };
+                let form = Form::Text(cut(ui.ctx(), text, below.width(), &fonts::text(size)));
+                show(
+                    ui,
+                    below,
+                    &form,
+                    size,
+                    size,
+                    colors.dim,
+                    &format!("Also: {text}"),
+                );
+            }
+            let other = other.filter(|_| in_base.is_none());
             if let Some(form) = other.filter(|_| !is_slow && !is_low) {
                 let name = format!("Also: {}", name(answer, &form));
                 show(ui, below, &form, 16.0, 13.0, colors.dim, &name);
