@@ -622,3 +622,13 @@ fn many_spaces_before_digits_take_no_time() {
     let time = start.elapsed();
     assert!(time < std::time::Duration::from_secs(1), "{time:?}");
 }
+
+#[test]
+fn names_complete_after_a_to_that_begins_the_line() {
+    for (line, name) in [("to si", "sin"), ("to to he", "hex"), ("2 to he", "hex")] {
+        let mut keys = repl("to = 5\n");
+        keys.write(line);
+        let found = keys.0.suggestions();
+        assert!(found.first().is_some_and(|one| one.name == name), "{line}");
+    }
+}

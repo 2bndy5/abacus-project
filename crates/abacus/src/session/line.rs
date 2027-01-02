@@ -264,7 +264,9 @@ impl Line {
         let end = self.selected().end;
         let letters = self.letters().map_or(0, str::len);
         let before = &self.text[..end - letters];
-        self.text[end..].trim().is_empty() && bases::before_to(before).is_some()
+        // A `to` that begins the line is a name of the user's own.
+        let converts = bases::before_to(before).is_some_and(|end| !before[..end].trim().is_empty());
+        self.text[end..].trim().is_empty() && converts
     }
 
     /// The name that ends at the cursor.
