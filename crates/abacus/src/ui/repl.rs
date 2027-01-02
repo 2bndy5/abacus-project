@@ -216,7 +216,9 @@ fn wrapped(ctx: &Context, width: f32, line: &str, colors: Option<&Colors>) -> Ar
 
 fn height_of(ctx: &Context, width: f32, entry: &ExactEntry) -> f32 {
     let line = wrapped(ctx, width, &entry.line, None).size().y;
-    let answer = display::PairAnswer::new(ctx, width - 2.0 * SIDE, &entry.answer);
+    let in_base = entry.in_base();
+    let width = width - 2.0 * SIDE;
+    let answer = display::PairAnswer::new(ctx, width, &entry.answer, in_base.as_deref());
     (2.0 * AROUND + line + BETWEEN_ROWS + answer.height()).round()
 }
 
@@ -284,7 +286,11 @@ fn menu(
 /// Draws a line and its answer.
 fn pair(ui: &mut Ui, rect: Rect, entry: &ExactEntry, is_chosen: bool, colors: &Colors) -> Response {
     let line = display::shown_as(&entry.line);
-    let name = display::finished(&line, &display::main_name(&entry.answer));
+    let in_base = entry.in_base();
+    let mut name = display::finished(&line, &display::main_name(&entry.answer));
+    if let Some(form) = &in_base {
+        name += &format!(", also {form}");
+    }
     let response = Button::new(Label::Text(""), &name).show(ui, rect, colors);
     if is_chosen {
         mark(ui, rect, colors);
@@ -293,6 +299,7 @@ fn pair(ui: &mut Ui, rect: Rect, entry: &ExactEntry, is_chosen: bool, colors: &C
     let galley = wrapped(ui.ctx(), rect.width(), &entry.line, Some(colors));
     let below = inside.with_min_y(inside.top() + galley.size().y + BETWEEN_ROWS);
     ui.painter().galley(inside.min, galley, colors.text);
-    display::PairAnswer::new(ui.ctx(), inside.width(), &entry.answer).draw(ui, below, colors);
+    display::PairAnswer::new(ui.ctx(), inside.width(), &entry.answer, in_base.as_deref())
+        .draw(ui, below, colors);
     response
 }

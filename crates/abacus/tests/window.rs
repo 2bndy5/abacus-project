@@ -4753,6 +4753,47 @@ fn the_repl_shows_pairs_and_the_input() {
 }
 
 #[test]
+fn a_second_form_shows_the_base() {
+    let mut window = repl("hex(FF)+1=");
+    window.get_by_label("hex(FF)+1 = 256, also hex(100)");
+    let texts = painted(&window);
+    assert!(texts.iter().any(|(text, ..)| text == "hex(100)"));
+    // It takes the place of the decimal.
+    type_in(&mut window, "10/2 to bin");
+    window.get_by_label("Answer: 5");
+    window.get_by_label("Also: bin(101)");
+
+    let mut window = scientific();
+    type_in(&mut window, "0xFF+1=");
+    window.get_by_label("Answer: 256");
+    window.get_by_label("Also: 0x100");
+}
+
+#[test]
+fn a_long_binary_form_wraps() {
+    let digits = format!("bin(1{})", "0".repeat(180));
+    let mut window = window_with((320.0, 580.0), Theme::Dark);
+    act(&mut window, Action::Mode(Mode::Repl));
+    type_in(&mut window, "2^180 to bin");
+    window.get_by_label(&format!("Also: {digits}"));
+    let texts = painted(&window);
+    let (_, place, clip) = (texts.iter())
+        .find(|(text, ..)| text.starts_with("bin(1") && text.ends_with('…'))
+        .unwrap();
+    assert!(clip.expand(0.5).contains_rect(*place), "{place} {clip}");
+
+    type_in(&mut window, "=7=");
+    let texts = painted(&window);
+    let (_, place, clip) = texts.iter().find(|(text, ..)| *text == digits).unwrap();
+    assert!(place.height() > 30.0, "{place}");
+    assert!(clip.expand(0.5).contains_rect(*place), "{place} {clip}");
+    let pair = window.get_by_label_contains(", also bin(1").rect();
+    let next = window.get_by_label("7 = 7").rect();
+    assert!(pair.expand(0.5).contains_rect(*place), "{place} {pair}");
+    assert!(pair.bottom() <= next.top(), "{pair} {next}");
+}
+
+#[test]
 fn a_whole_pair_is_pointed_at() {
     let mut window = repl("1/3=2/3=");
     let first = window.get_by_label("1÷3 = 1/3").rect();
