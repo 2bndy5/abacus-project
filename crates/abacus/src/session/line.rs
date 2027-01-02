@@ -30,7 +30,10 @@ impl Replaced {
     fn letters(&self, line: &str) -> Option<Range<usize>> {
         let (before, after) = (&self.text[..self.range.start], &self.text[self.range.end..]);
         let letters = line.strip_prefix(before)?.strip_suffix(after)?;
-        let is_word = !letters.is_empty() && letters.chars().all(|c| c.is_ascii_alphabetic());
+        let is_word = letters.starts_with(|c: char| c.is_ascii_alphabetic())
+            && letters
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
         is_word.then(|| before.len()..before.len() + letters.len())
     }
 }
@@ -334,7 +337,7 @@ impl Line {
                 self.replace(selected, &format!("{times}{name}"));
                 let after = self.text[self.cursor..].chars().next();
                 let joins = after.is_some_and(|c| c.is_ascii_alphanumeric() || "_(".contains(c));
-                if joins && name.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                if joins && name.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
                     // `m1` before `5` would be another name, and before `(` a function.
                     self.text.insert(self.cursor, '×');
                 }

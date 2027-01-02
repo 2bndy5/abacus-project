@@ -831,3 +831,33 @@ fn a_damaged_ans_is_the_one_of_the_history() {
         assert_eq!(keys.last(), "ans+1 → 5");
     }
 }
+
+#[test]
+fn names_with_signs_and_digits_behave_like_words() {
+    // `a_5` would be another name.
+    let mut keys = repl("a_=2\na_5=7\n5");
+    for to in ["(", "b", "5"] {
+        keys.write(to);
+        keys.act(Action::Edit(Select {
+            anchor: 0,
+            cursor: 0,
+        }));
+        keys.act(Action::UseName("a_".into()));
+        assert_eq!(keys.line(), format!("a_×{to}"));
+    }
+    keys.act(Action::Equals);
+    assert_eq!(keys.last(), "a_×5 → 10");
+
+    for name in ["f_1", "g2"] {
+        let mut keys = repl(&format!("{name}(x)=x+1\n"));
+        keys.write("2+5");
+        keys.act(Action::Edit(Select {
+            anchor: 2,
+            cursor: 3,
+        }));
+        keys.type_in(name);
+        let edit = keys.0.suggestions()[0].edit();
+        keys.act(Action::Edit(edit));
+        assert_eq!(keys.line(), format!("2+{name}(5)"));
+    }
+}

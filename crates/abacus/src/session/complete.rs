@@ -89,8 +89,9 @@ pub(super) fn suggestions(
     let all = constants.chain(ans).chain(functions).chain(own);
     let all = all.map(|one| (one.name.to_ascii_lowercase(), one));
     let mut found: Vec<_> = all.filter(|(name, _)| name.contains(&letters)).collect();
-    // What was typed in full is meant, in the same case if there are several. Of the others, those of the user come first, and the shorter
-    // name is the more likely one.
+    // What was typed in full is meant, in the same case if there are several. Then come names that
+    // start with it, so that `si` stays `sin` with a variable `mysine`. Of those that match equally
+    // well, the user's own come first, and then the shorter ones, which are more likely.
     found.sort_by_key(|(name, one)| {
         let starts = name.starts_with(&letters);
         let is_other = (one.name != typed, *name != letters);
