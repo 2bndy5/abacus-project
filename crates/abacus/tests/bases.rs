@@ -344,7 +344,11 @@ fn to_hex_goes_on_from_the_answer() {
         anchor: 3,
         cursor: 3,
     }));
-    assert_eq!(keys.line(), "ans to ");
+    assert_eq!(keys.line(), "to ", "it can still be a name");
+    keys.type_in("h");
+    assert_eq!(keys.line(), "ans to h");
+    keys.write(" to hex").act(Action::Equals);
+    assert_eq!(keys.last(), "ans to hex → 1000");
 
     // There is no answer, or `to` is a variable.
     assert_eq!(repl("to hex").line(), "to hex");
@@ -520,4 +524,49 @@ fn unfinished_lines_show_nothing_wrong() {
     let mut keys = repl("sin(hex(");
     keys.act(Action::Edit(Close)).act(Action::Edit(Close));
     assert_eq!(keys.line(), "sin(hex())");
+}
+
+#[test]
+fn to_can_be_defined_after_an_answer() {
+    for (line, answer) in [("to = 5", "5"), ("to (x)=x", "x")] {
+        let mut keys = repl("7\n");
+        for c in line.chars() {
+            match c {
+                '=' => keys.act(Action::EqualsSign),
+                c => keys.type_in(&c.to_string()),
+            };
+        }
+        keys.act(Action::Equals);
+        assert_eq!(keys.last(), format!("{line} → {answer}"));
+        // From the clipboard.
+        let mut keys = repl("7\n");
+        keys.write(line).act(Action::Equals);
+        assert_eq!(keys.last(), format!("{line} → {answer}"));
+    }
+}
+
+#[test]
+fn to_hex_over_an_old_line_takes_the_latest_answer() {
+    let mut keys = repl("5\n+1\n100\n");
+    keys.act(Action::Step(Step::Older));
+    keys.act(Action::Step(Step::Older));
+    assert_eq!(keys.line(), "ans+1");
+    keys.act(Action::Edit(Select {
+        anchor: 0,
+        cursor: 5,
+    }));
+    keys.type_in("to hex\n");
+    assert_eq!(keys.last(), "ans to hex → 100");
+}
+
+#[test]
+fn numbers_in_other_bases_have_no_exponent() {
+    for line in ["0xFF", "0x1", "0b1", "0o7", "hex(1", "bin(1", "oct(7"] {
+        let mut keys = repl(line);
+        keys.act(Action::Edit(Exponent));
+        assert_eq!(keys.line(), line);
+    }
+    let mut keys = repl("hex(1)+2");
+    keys.act(Action::Edit(Exponent));
+    assert_eq!(keys.line(), "hex(1)+2e");
 }

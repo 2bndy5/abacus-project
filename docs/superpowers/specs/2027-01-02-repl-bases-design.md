@@ -92,8 +92,8 @@ the [REPL](2026-12-31-repl-design.md).
 - The main answer and `ans` stay the ordinary number, so the next line can go on from it. Negative numbers are `−hex(FF)`.
 - It works in the REPL, mini mode, standard and scientific mode. The converter shows units instead, and graphs have no
   answer, so `to hex` is a mistake in both (call).
-- Right after an answer, `to hex` alone means `ans to hex`. `ans` is put in front when the word `to` and a space were typed,
-  as programmer mode does for `and` (call).
+- Right after an answer, `to hex` alone means `ans to hex`. `ans` is put in front when the first letter of a base follows
+  `to `, much as programmer mode does for `and` (call). Before that, it could still become `to = 5`.
 - `to` stays free as a name. Only `to` and one of the three names at the very end of a line mean this, where `hex` without
   brackets means nothing else.
 - A definition cannot end with it: `a = 255 to hex` says `A definition cannot have to hex` (call).

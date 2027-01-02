@@ -1592,19 +1592,25 @@ impl Session {
         self.preview()
     }
 
-    /// Puts `ans` before `to hex`, as soon as the word `to` is complete.
+    /// Puts `ans` before `to hex`, as soon as it can be told from `to = 5`.
     fn convert_latest(&mut self) {
         let text = self.line.text();
         let is_name = self.own.iter().any(|own| own.name == "to");
-        if !text.starts_with("to ") || is_name || self.latest.is_none() {
+        let base = text.trim_start().strip_prefix("to ").map(str::trim);
+        let is_base = base.is_some_and(bases::starts_name);
+        if !is_base || is_name || self.latest.is_none() {
             return;
         }
+        let space = if text.starts_with(' ') { "" } else { " " };
+        let before = format!("ans{space}");
         let (anchor, cursor) = self.line.selection();
         self.line.edit(&Edit::Write {
-            text: format!("ans {text}"),
-            anchor: anchor + 4,
-            cursor: cursor + 4,
+            text: format!("{before}{text}"),
+            anchor: anchor + before.len(),
+            cursor: cursor + before.len(),
         });
+        // An older line may have been there, with the answer before it.
+        self.forget_known();
     }
 
     /// Makes room for the next line, unless the edit repairs the finished one.

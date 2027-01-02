@@ -371,9 +371,12 @@ impl Line {
             Edit::Negate => self.negate(),
             Edit::Exponent => {
                 let items = Items::before(self);
-                if let Some((Kind::Number, number)) = items.tokens.last()
+                if let Some(((Kind::Number, number), before)) = items.tokens.split_last()
                     && number.end == self.cursor
                     && !self.text[number.clone()].contains(['e', 'E'])
+                    // There, it would be a digit.
+                    && with_prefix(&self.text[number.clone()]).is_none()
+                    && !is_after_base(before, &self.text)
                 {
                     self.replace(self.cursor..self.cursor, "e");
                 }

@@ -45,6 +45,11 @@ pub(super) fn before_to(text: &str) -> Option<usize> {
         .then_some(before.len())
 }
 
+/// Whether a text is the start of `hex`, `bin` or `oct`.
+pub(super) fn starts_name(text: &str) -> bool {
+    !text.is_empty() && Radix::ALL.iter().any(|one| one.name().starts_with(text))
+}
+
 /// A line without what its end asks for.
 pub(super) fn without_target(line: &str) -> &str {
     target(line).map_or(line, |target| &line[..target.span.start])
