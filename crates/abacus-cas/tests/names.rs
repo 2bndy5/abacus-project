@@ -3,15 +3,16 @@
 
 use std::collections::HashSet;
 
-use abacus_cas::{Builtin, Constant, Limits, Settings, TypedView, parse};
+use abacus_cas::{Builtin, Constant, Limits, Radix, Settings, TypedView, parse};
 
 #[test]
 fn every_name_is_listed_once() {
     let functions = Builtin::ALL.iter().map(|function| function.name());
     let constants = Constant::ALL.iter().map(|constant| constant.name());
-    let names: Vec<_> = functions.chain(constants).collect();
+    let bases = Radix::ALL.iter().map(|radix| radix.name());
+    let names: Vec<_> = functions.chain(constants).chain(bases).collect();
     let different: HashSet<_> = names.iter().collect();
-    assert_eq!((names.len(), different.len()), (30, 30));
+    assert_eq!((names.len(), different.len()), (33, 33));
     for constant in Constant::ALL {
         let typed = parse(constant.name(), &Limits::DEFAULT).unwrap();
         assert!(matches!(typed.view(), TypedView::Constant(found) if found == constant));
@@ -45,7 +46,8 @@ fn every_form_can_be_typed() {
 fn every_name_has_a_short_help() {
     let functions = Builtin::ALL.iter().map(|function| function.help());
     let constants = Constant::ALL.iter().map(|constant| constant.help());
-    for help in functions.chain(constants) {
+    let bases = Radix::ALL.iter().map(|radix| radix.help());
+    for help in functions.chain(constants).chain(bases) {
         assert!((1..=44).contains(&help.chars().count()), "{help}");
         assert!(!help.contains('`') && !help.ends_with('.'), "{help}");
     }

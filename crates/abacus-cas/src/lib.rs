@@ -25,4 +25,4 @@ pub use expr::{Expr, Head, Node};
 pub use function::{Function, Names};
 pub use number::{Decimal, Rational};
 pub use settings::{AngleUnit, Limits, Settings};
-pub use syntax::{Builtin, Constant, ProductOp, Sign, Typed, TypedView, parse, parse_with};
+pub use syntax::{Builtin, Constant, ProductOp, Radix, Sign, Typed, TypedView, parse, parse_with};
