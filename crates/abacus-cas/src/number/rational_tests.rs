@@ -143,6 +143,8 @@ fn whole_numbers_have_digits_in_other_bases() {
         ("1000", Radix::Hex, 200, Some("3E8")),
         ("-255", Radix::Hex, 200, Some("-FF")),
         ("0", Radix::Binary, 200, Some("0")),
+        ("0", Radix::Hex, 1, Some("0")),
+        ("0", Radix::Hex, 0, None),
         ("15", Radix::Octal, 200, Some("17")),
         ("15", Radix::Binary, 4, Some("1111")),
         ("-15", Radix::Binary, 4, Some("-1111")),

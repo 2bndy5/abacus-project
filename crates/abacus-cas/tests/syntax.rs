@@ -318,6 +318,11 @@ fn long_numbers_in_other_bases_have_a_limit() {
         let error = parse(&text, &Limits::DEFAULT).unwrap_err();
         assert_eq!(*error.kind(), ErrorKind::TooLarge);
     }
+    // The largest power of 2 with 10,000 decimal digits, and the next one.
+    for (zeros, fits) in [(33_219, true), (33_220, false)] {
+        let text = format!("0b1{}", "0".repeat(zeros));
+        assert_eq!(parse(&text, &Limits::DEFAULT).is_ok(), fits, "{zeros}");
+    }
     // Zeros in front do not count.
     let zeros = "0".repeat(20_000);
     assert_eq!(
